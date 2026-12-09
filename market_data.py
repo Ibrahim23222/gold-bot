@@ -20,7 +20,7 @@ async def main():
         lambda: client.send("Subscribe", [["XAUUSD"]])
     )
 
-    print("GOLD AI ELITE: Waiting for live gold prices...", flush=True)
+    print("Waiting for live gold prices...", flush=True)
     await client.run()
 
 if __name__ == "__main__":
