@@ -1,18 +1,31 @@
 
 import asyncio
+import logging
 from pysignalr.client import SignalRClient
 
-async def main():
-    client = SignalRClient("https://biquote.io/hubs/tick")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+
+URL = "https://biquote.io/hubs/tick"
+
+
+async def run_feed():
+    client = SignalRClient(URL)
 
     def on_tick(tick):
-        data = tick[0]
-        if data["symbol"] == "XAUUSD":
-            print(
-                f'XAUUSD | Bid: {data["bid"]} | '
-                f'Ask: {data["ask"]} | Mid: {data["mid"]}',
-                flush=True
-            )
+        try:
+            data = tick[0]
+
+            if data.get("symbol") == "XAUUSD":
+                print(
+                    f'XAUUSD | Bid: {data["bid"]} | '
+                    f'Ask: {data["ask"]} | Mid: {data["mid"]}',
+                    flush=True
+                )
+        except Exception:
+            logging.exception("Error processing gold price")
 
     client.on("ReceiveTick", on_tick)
 
@@ -20,8 +33,20 @@ async def main():
         lambda: client.send("Subscribe", [["XAUUSD"]])
     )
 
-    print("Waiting for live gold prices...", flush=True)
+    logging.info("Connecting to BiQuote...")
     await client.run()
+
+
+async def main():
+    while True:
+        try:
+            await run_feed()
+            logging.warning("Connection closed. Reconnecting...")
+        except Exception:
+            logging.exception("Market data connection failed")
+
+        await asyncio.sleep(5)
+
 
 if __name__ == "__main__":
     asyncio.run(main())
