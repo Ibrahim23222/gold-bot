@@ -1,9 +1,16 @@
 
 # GOLD AI ELITE
 # XAUUSD Multi-Level Analysis Engine
-# Experimental Version 2.0
+# Version 2.2
 
 SYMBOL = "XAUUSD"
+
+DEFAULT_SL = 10.0
+DEFAULT_TP1 = 5.0
+DEFAULT_TP2 = 10.0
+DEFAULT_TP3 = 15.0
+
+ATR_MULTIPLIER = 1.5
 
 
 def calculate_ema(values, period):
@@ -60,9 +67,9 @@ def calculate_atr(candles, period=14):
     ranges = []
 
     for i in range(1, len(candles)):
-        high = candles[i]["high"]
-        low = candles[i]["low"]
-        previous_close = candles[i - 1]["close"]
+        high = float(candles[i]["high"])
+        low = float(candles[i]["low"])
+        previous_close = float(candles[i - 1]["close"])
 
         true_range = max(
             high - low,
@@ -73,6 +80,41 @@ def calculate_atr(candles, period=14):
         ranges.append(true_range)
 
     return sum(ranges[-period:]) / period
+
+
+def calculate_risk_levels(entry, atr, direction):
+    volatility_distance = atr * ATR_MULTIPLIER
+
+    stop_distance = max(
+        DEFAULT_SL,
+        volatility_distance
+    )
+
+    scale = stop_distance / DEFAULT_SL
+
+    tp1_distance = DEFAULT_TP1 * scale
+    tp2_distance = DEFAULT_TP2 * scale
+    tp3_distance = DEFAULT_TP3 * scale
+
+    if direction == "BUY":
+        stop_loss = entry - stop_distance
+
+        targets = [
+            entry + tp1_distance,
+            entry + tp2_distance,
+            entry + tp3_distance
+        ]
+
+    else:
+        stop_loss = entry + stop_distance
+
+        targets = [
+            entry - tp1_distance,
+            entry - tp2_distance,
+            entry - tp3_distance
+        ]
+
+    return stop_loss, targets, stop_distance
 
 
 def analyze_gold(candles):
@@ -132,7 +174,6 @@ def analyze_gold(candles):
         and bullish_candle
     ):
         direction = "BUY"
-        stop_loss = entry - (atr * 1.5)
 
     elif (
         bearish_trend
@@ -140,7 +181,6 @@ def analyze_gold(candles):
         and bearish_candle
     ):
         direction = "SELL"
-        stop_loss = entry + (atr * 1.5)
 
     else:
         return {
@@ -154,20 +194,11 @@ def analyze_gold(candles):
             "atr": round(atr, 3)
         }
 
-    risk = abs(entry - stop_loss)
-
-    if direction == "BUY":
-        targets = [
-            entry + risk,
-            entry + (risk * 2),
-            entry + (risk * 3)
-        ]
-    else:
-        targets = [
-            entry - risk,
-            entry - (risk * 2),
-            entry - (risk * 3)
-        ]
+    stop_loss, targets, risk = calculate_risk_levels(
+        entry,
+        atr,
+        direction
+    )
 
     return {
         "symbol": SYMBOL,
