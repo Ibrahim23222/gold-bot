@@ -19,6 +19,7 @@ from analysis_engine import analyze_gold
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
 CANDLES = []
 current_candle = None
 
@@ -84,7 +85,7 @@ def process_price(data):
             flush=True
         )
 
-        if len(CANDLES) >= 50:
+        if len(CANDLES) >= 200:
             result = analyze_gold(CANDLES)
 
             print(
@@ -93,7 +94,7 @@ def process_price(data):
             )
         else:
             print(
-                f"Waiting for candles: {len(CANDLES)}/50",
+                f"Waiting for candles: {len(CANDLES)}/200",
                 flush=True
             )
 
