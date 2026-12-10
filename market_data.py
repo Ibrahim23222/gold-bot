@@ -1,12 +1,9 @@
-
 import asyncio
+import json
 import logging
 from pysignalr.client import SignalRClient
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
+logging.basicConfig(level=logging.INFO)
 
 URL = "https://biquote.io/hubs/tick"
 
@@ -19,11 +16,15 @@ async def run_feed():
             data = tick[0]
 
             if data.get("symbol") == "XAUUSD":
-                print(
-                    f'XAUUSD | Bid: {data["bid"]} | '
-                    f'Ask: {data["ask"]} | Mid: {data["mid"]}',
-                    flush=True
-                )
+                output = {
+                    "symbol": "XAUUSD",
+                    "bid": float(data["bid"]),
+                    "ask": float(data["ask"]),
+                    "mid": float(data["mid"])
+                }
+
+                print(json.dumps(output), flush=True)
+
         except Exception:
             logging.exception("Error processing gold price")
 
