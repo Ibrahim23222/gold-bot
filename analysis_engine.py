@@ -1,5 +1,7 @@
+
 # GOLD AI ELITE
-# XAUUSD Analysis Engine - Experimental Version
+# XAUUSD Multi-Level Analysis Engine
+# Experimental Version 2.0
 
 SYMBOL = "XAUUSD"
 
@@ -12,7 +14,7 @@ def calculate_ema(values, period):
     ema = sum(values[:period]) / period
 
     for price in values[period:]:
-        ema = (price * multiplier) + (ema * (1 - multiplier))
+        ema = price * multiplier + ema * (1 - multiplier)
 
     return ema
 
@@ -44,6 +46,9 @@ def calculate_rsi(values, period=14):
     if avg_loss == 0:
         return 100
 
+    if avg_gain == 0:
+        return 0
+
     rs = avg_gain / avg_loss
     return 100 - (100 / (1 + rs))
 
@@ -71,33 +76,82 @@ def calculate_atr(candles, period=14):
 
 
 def analyze_gold(candles):
-    if len(candles) < 50:
-        return {"signal": "WAIT", "reason": "Not enough data"}
 
-    closes = [c["close"] for c in candles]
+    if len(candles) < 200:
+        return {
+            "signal": "WAIT",
+            "reason": "Need 200 closed candles",
+            "candles": len(candles)
+        }
 
-    ema_fast = calculate_ema(closes, 9)
-    ema_slow = calculate_ema(closes, 21)
+    closes = [float(c["close"]) for c in candles]
+
+    ema9 = calculate_ema(closes, 9)
+    ema21 = calculate_ema(closes, 21)
+    ema50 = calculate_ema(closes, 50)
+    ema100 = calculate_ema(closes, 100)
+    ema200 = calculate_ema(closes, 200)
+
     rsi = calculate_rsi(closes)
     atr = calculate_atr(candles)
 
     entry = closes[-1]
+    current = candles[-1]
 
-    if None in (ema_fast, ema_slow, rsi, atr) or atr <= 0:
-        return {"signal": "WAIT", "reason": "Invalid data"}
+    if None in (
+        ema9, ema21, ema50,
+        ema100, ema200, rsi, atr
+    ) or atr <= 0:
 
-    if ema_fast > ema_slow and entry > ema_fast and 50 < rsi < 70:
+        return {
+            "signal": "WAIT",
+            "reason": "Invalid market data"
+        }
+
+    bullish_candle = (
+        float(current["close"]) > float(current["open"])
+    )
+
+    bearish_candle = (
+        float(current["close"]) < float(current["open"])
+    )
+
+    bullish_trend = (
+        ema9 > ema21 > ema50 > ema100 > ema200
+        and entry > ema50
+    )
+
+    bearish_trend = (
+        ema9 < ema21 < ema50 < ema100 < ema200
+        and entry < ema50
+    )
+
+    if (
+        bullish_trend
+        and 52 < rsi < 68
+        and bullish_candle
+    ):
         direction = "BUY"
         stop_loss = entry - (atr * 1.5)
 
-    elif ema_fast < ema_slow and entry < ema_fast and 30 < rsi < 50:
+    elif (
+        bearish_trend
+        and 32 < rsi < 48
+        and bearish_candle
+    ):
         direction = "SELL"
         stop_loss = entry + (atr * 1.5)
 
     else:
         return {
+            "symbol": SYMBOL,
             "signal": "WAIT",
-            "reason": "No clear trading opportunity"
+            "reason": "Trend or momentum confirmation missing",
+            "rsi": round(rsi, 2),
+            "ema50": round(ema50, 2),
+            "ema100": round(ema100, 2),
+            "ema200": round(ema200, 2),
+            "atr": round(atr, 3)
         }
 
     risk = abs(entry - stop_loss)
@@ -120,8 +174,15 @@ def analyze_gold(candles):
         "signal": direction,
         "entry": round(entry, 2),
         "stop_loss": round(stop_loss, 2),
-        "take_profit": [round(tp, 2) for tp in targets],
+        "take_profit": [
+            round(tp, 2) for tp in targets
+        ],
+        "risk": round(risk, 2),
         "rsi": round(rsi, 2),
-        "ema_fast": round(ema_fast, 2),
-        "ema_slow": round(ema_slow, 2)
+        "atr": round(atr, 3),
+        "ema9": round(ema9, 2),
+        "ema21": round(ema21, 2),
+        "ema50": round(ema50, 2),
+        "ema100": round(ema100, 2),
+        "ema200": round(ema200, 2)
     }
