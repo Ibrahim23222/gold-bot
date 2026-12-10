@@ -18,7 +18,7 @@ from analysis_engine import analyze_gold
 
 
 logging.basicConfig(level=logging.INFO)
-
+logging.getLogger("httpx").setLevel(logging.WARNING)
 CANDLES = []
 current_candle = None
 
