@@ -231,35 +231,29 @@ def calculate_entry_zone(entry, atr):
 
 
 def calculate_risk_levels(entry, atr, direction):
-    volatility_distance = atr * ATR_MULTIPLIER
+    """
+    Fixed risk levels calculated from the reference entry.
+    ATR does not change SL or TP distances.
+    """
 
-    stop_distance = max(
-        DEFAULT_SL,
-        volatility_distance
-    )
-
-    scale = stop_distance / DEFAULT_SL
-
-    tp1_distance = DEFAULT_TP1 * scale
-    tp2_distance = DEFAULT_TP2 * scale
-    tp3_distance = DEFAULT_TP3 * scale
+    stop_distance = DEFAULT_SL
 
     if direction == "BUY":
         stop_loss = entry - stop_distance
 
         targets = [
-            entry + tp1_distance,
-            entry + tp2_distance,
-            entry + tp3_distance
+            entry + DEFAULT_TP1,
+            entry + DEFAULT_TP2,
+            entry + DEFAULT_TP3
         ]
 
     else:
         stop_loss = entry + stop_distance
 
         targets = [
-            entry - tp1_distance,
-            entry - tp2_distance,
-            entry - tp3_distance
+            entry - DEFAULT_TP1,
+            entry - DEFAULT_TP2,
+            entry - DEFAULT_TP3
         ]
 
     return stop_loss, targets, stop_distance
