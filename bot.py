@@ -21,9 +21,10 @@ from analysis_engine import analyze_gold
 
 # ==========================================
 # GOLD AI ELITE
-# Version 3.2
+# Version 3.3
 # Entry Zone + Smart Entry Validation
 # Reply-Based Trade Alerts
+# Clean Trade Alert Messages
 # ==========================================
 
 logging.basicConfig(level=logging.INFO)
@@ -246,8 +247,6 @@ async def publish_signal(app, result, candle_time, live_price):
     if candle_time == last_signal_candle:
         return
 
-    # SMART ENTRY VALIDATION
-
     if not validate_entry_zone(result, live_price):
         return
 
@@ -260,7 +259,6 @@ async def publish_signal(app, result, candle_time, live_price):
 
     message = format_signal(result)
 
-    # Store each channel's original signal message ID.
     message_ids = {}
 
     # VIP CHANNEL
@@ -430,8 +428,7 @@ async def check_active_trade(app, price):
         if trade["protection_stage"] == 0:
 
             message = (
-                "🛑 GOLD AI ELITE\n"
-                "تم الوصول إلى وقف الخسارة الأصلي SL\n"
+                "🛑 تم الوصول إلى وقف الخسارة الأصلي SL\n"
                 f"السعر الحالي: {price:.2f}"
             )
 
@@ -443,8 +440,7 @@ async def check_active_trade(app, price):
         else:
 
             message = (
-                "🛡️ GOLD AI ELITE\n"
-                "تم إغلاق متابعة الصفقة عند مستوى الحماية.\n"
+                "🛡️ تم إغلاق متابعة الصفقة عند مستوى الحماية.\n"
                 "الصفقة حققت أهدافاً سابقة وتمت حماية أرباحها.\n"
                 f"مستوى الحماية: {current_stop:.2f}\n"
                 f"السعر الحالي: {price:.2f}"
@@ -485,8 +481,7 @@ async def check_active_trade(app, price):
 
         await send_trade_alert(
             app,
-            "🎯 GOLD AI ELITE\n"
-            f"تم تحقيق الهدف TP{index + 1} ✅\n"
+            "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\n"
             f"السعر الحالي: {price:.2f}"
         )
 
@@ -502,8 +497,7 @@ async def check_active_trade(app, price):
 
             await send_trade_alert(
                 app,
-                "🛡️ GOLD AI ELITE\n"
-                "تم تفعيل حماية الصفقة بعد TP1.\n"
+                "🛡️ تم تفعيل حماية الصفقة بعد TP1.\n"
                 "وقف الحماية انتقل إلى نقطة الدخول.\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
@@ -523,8 +517,7 @@ async def check_active_trade(app, price):
 
             await send_trade_alert(
                 app,
-                "🛡️ GOLD AI ELITE\n"
-                "تم رفع مستوى حماية الأرباح بعد TP2.\n"
+                "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\n"
                 "وقف الحماية انتقل إلى TP1.\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
@@ -540,8 +533,7 @@ async def check_active_trade(app, price):
 
         await send_trade_alert(
             app,
-            "🏆 GOLD AI ELITE\n"
-            "تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
+            "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
             "اكتملت متابعة الصفقة بنجاح."
         )
 
@@ -562,8 +554,6 @@ async def process_price(data, app):
     global current_candle
 
     price = float(data["mid"])
-
-    # MONITOR ACTIVE TRADE ON EVERY TICK
 
     await check_active_trade(
         app,
