@@ -21,12 +21,13 @@ from analysis_engine import analyze_gold
 
 # ==========================================
 # GOLD AI ELITE
-# Version 3.5
+# Version 3.6
 # Entry Zone + Smart Entry Validation
 # Reply-Based Trade Alerts
 # Public Results for All Trades
 # Persistent Trade State
 # TICK Diagnostic Logs
+# FadeHost Persistent Storage
 # ==========================================
 
 logging.basicConfig(level=logging.INFO)
@@ -43,10 +44,8 @@ PUBLIC_SIGNALS_DATE = None
 
 SAUDI_TZ = timezone(timedelta(hours=3))
 
-STATE_FILE = os.getenv(
-    "GOLD_STATE_FILE",
-    "gold_ai_state.json"
-)
+# FadeHost persistent storage
+STATE_FILE = "/data/gold_ai_state.json"
 
 HISTORY_URL = (
     "https://biquote.io/api/XAUUSD/ohlc"
@@ -90,6 +89,10 @@ def save_state():
         os.replace(
             temporary_file,
             STATE_FILE
+        )
+
+        logging.info(
+            "Persistent state saved successfully."
         )
 
     except Exception:
@@ -1058,7 +1061,7 @@ def main():
     )
 
     print(
-        "GOLD AI ELITE Version 3.5 is running...",
+        "GOLD AI ELITE Version 3.6 is running...",
         flush=True
     )
 
