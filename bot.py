@@ -8,7 +8,7 @@ import urllib.request
 
 from datetime import datetime, timezone, timedelta
 
-from telegram import Update
+from telegram import Update, ReplyParameters
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -21,9 +21,9 @@ from analysis_engine import analyze_gold
 
 # ==========================================
 # GOLD AI ELITE
-# Signal Delivery & Trade Protection
-# Version 3.1
+# Version 3.2
 # Entry Zone + Smart Entry Validation
+# Reply-Based Trade Alerts
 # ==========================================
 
 logging.basicConfig(level=logging.INFO)
@@ -260,18 +260,19 @@ async def publish_signal(app, result, candle_time, live_price):
 
     message = format_signal(result)
 
-    recipients = []
+    # Store each channel's original signal message ID.
+    message_ids = {}
 
     # VIP CHANNEL
 
     try:
 
-        await app.bot.send_message(
+        sent_message = await app.bot.send_message(
             chat_id=VIP_CHANNEL,
             text=message
         )
 
-        recipients.append(VIP_CHANNEL)
+        message_ids[VIP_CHANNEL] = sent_message.message_id
 
         print(
             "Signal sent to VIP",
@@ -290,12 +291,12 @@ async def publish_signal(app, result, candle_time, live_price):
 
         try:
 
-            await app.bot.send_message(
+            sent_message = await app.bot.send_message(
                 chat_id=PUBLIC_CHANNEL,
                 text=message
             )
 
-            recipients.append(PUBLIC_CHANNEL)
+            message_ids[PUBLIC_CHANNEL] = sent_message.message_id
 
             PUBLIC_SIGNALS_SENT += 1
 
@@ -310,7 +311,7 @@ async def publish_signal(app, result, candle_time, live_price):
                 "Public signal delivery failed"
             )
 
-    if not recipients:
+    if not message_ids:
 
         print(
             "Signal was not delivered to any channel",
@@ -346,7 +347,7 @@ async def publish_signal(app, result, candle_time, live_price):
 
         "protection_stage": 0,
 
-        "recipients": recipients
+        "message_ids": message_ids
     }
 
     last_signal_candle = candle_time
@@ -362,9 +363,14 @@ async def publish_signal(app, result, candle_time, live_price):
         flush=True
     )
 
+    print(
+        f"Original signal message IDs: {message_ids}",
+        flush=True
+    )
+
 
 # ==========================================
-# SEND TRADE ALERTS
+# SEND TRADE ALERTS AS REPLIES
 # ==========================================
 
 async def send_trade_alert(app, message):
@@ -372,19 +378,24 @@ async def send_trade_alert(app, message):
     if active_trade is None:
         return
 
-    for channel in active_trade["recipients"]:
+    message_ids = active_trade.get("message_ids", {})
+
+    for channel, original_message_id in message_ids.items():
 
         try:
 
             await app.bot.send_message(
                 chat_id=channel,
-                text=message
+                text=message,
+                reply_parameters=ReplyParameters(
+                    message_id=original_message_id
+                )
             )
 
         except Exception:
 
             logging.exception(
-                "Trade alert delivery failed to %s",
+                "Trade reply delivery failed to %s",
                 channel
             )
 
