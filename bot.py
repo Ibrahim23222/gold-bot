@@ -22,7 +22,8 @@ from analysis_engine import analyze_gold
 # ==========================================
 # GOLD AI ELITE
 # Signal Delivery & Trade Protection
-# Version 3.0
+# Version 3.1
+# Entry Zone + Smart Entry Validation
 # ==========================================
 
 logging.basicConfig(level=logging.INFO)
@@ -153,28 +154,26 @@ def format_signal(result):
 
     direction = result["signal"]
 
-    entry = result["entry"]
+    zone_low, zone_high = result["entry_zone"]
+
     stop = result["stop_loss"]
 
     tp1, tp2, tp3 = result["take_profit"]
 
     if direction == "BUY":
-
         title = "🟢 إشارة شراء XAUUSD"
-
     else:
-
         title = "🔴 إشارة بيع XAUUSD"
 
     return (
         "🥇 GOLD AI ELITE\n"
         "━━━━━━━━━━━━━━\n"
         f"{title}\n"
-        f"📍 الدخول: {entry}\n"
-        f"🛑 وقف الخسارة: {stop}\n"
-        f"🎯 TP1: {tp1}\n"
-        f"🎯 TP2: {tp2}\n"
-        f"🎯 TP3: {tp3}\n"
+        f"📍 منطقة الدخول: {zone_low:.2f} – {zone_high:.2f}\n"
+        f"🛑 وقف الخسارة: {stop:.2f}\n"
+        f"🎯 TP1: {tp1:.2f}\n"
+        f"🎯 TP2: {tp2:.2f}\n"
+        f"🎯 TP3: {tp3:.2f}\n"
         "━━━━━━━━━━━━━━\n"
         f"RSI: {result['rsi']}\n"
         f"ATR: {result['atr']}\n"
@@ -183,10 +182,49 @@ def format_signal(result):
 
 
 # ==========================================
+# SMART ENTRY VALIDATION
+# ==========================================
+
+def validate_entry_zone(result, live_price):
+
+    zone = result.get("entry_zone")
+
+    if not isinstance(zone, (list, tuple)) or len(zone) != 2:
+        return False
+
+    zone_low = float(zone[0])
+    zone_high = float(zone[1])
+    live_price = float(live_price)
+
+    if zone_low >= zone_high:
+        return False
+
+    if not zone_low <= live_price <= zone_high:
+
+        print(
+            "Smart Entry Validation: signal cancelled. "
+            f"Live price {live_price:.2f} is outside "
+            f"entry zone {zone_low:.2f}-{zone_high:.2f}",
+            flush=True
+        )
+
+        return False
+
+    print(
+        "Smart Entry Validation: passed. "
+        f"Live price {live_price:.2f} is inside "
+        f"entry zone {zone_low:.2f}-{zone_high:.2f}",
+        flush=True
+    )
+
+    return True
+
+
+# ==========================================
 # SEND NEW SIGNAL
 # ==========================================
 
-async def publish_signal(app, result, candle_time):
+async def publish_signal(app, result, candle_time, live_price):
 
     global active_trade
     global last_signal_candle
@@ -206,6 +244,11 @@ async def publish_signal(app, result, candle_time):
         return
 
     if candle_time == last_signal_candle:
+        return
+
+    # SMART ENTRY VALIDATION
+
+    if not validate_entry_zone(result, live_price):
         return
 
     today = datetime.now(SAUDI_TZ).date()
@@ -277,12 +320,18 @@ async def publish_signal(app, result, candle_time):
         return
 
     # INITIAL TRADE STATE
+    # All levels use the zone midpoint as reference entry.
 
     active_trade = {
 
         "direction": result["signal"],
 
         "entry": float(result["entry"]),
+
+        "entry_zone": [
+            float(result["entry_zone"][0]),
+            float(result["entry_zone"][1])
+        ],
 
         "stop_loss": float(result["stop_loss"]),
 
@@ -304,6 +353,12 @@ async def publish_signal(app, result, candle_time):
 
     print(
         "Trade monitoring started",
+        flush=True
+    )
+
+    print(
+        f"Reference entry: {active_trade['entry']:.2f} | "
+        f"Entry zone: {active_trade['entry_zone']}",
         flush=True
     )
 
@@ -417,12 +472,10 @@ async def check_active_trade(app, price):
         if not reached:
             break
 
-        target_number = index + 1
-
         await send_trade_alert(
             app,
             "🎯 GOLD AI ELITE\n"
-            f"تم تحقيق الهدف TP{target_number} ✅\n"
+            f"تم تحقيق الهدف TP{index + 1} ✅\n"
             f"السعر الحالي: {price:.2f}"
         )
 
@@ -430,7 +483,7 @@ async def check_active_trade(app, price):
 
         # AFTER TP1: MOVE STOP TO ENTRY
 
-        if target_number == 1:
+        if index == 0:
 
             trade["current_stop"] = trade["entry"]
 
@@ -451,7 +504,7 @@ async def check_active_trade(app, price):
 
         # AFTER TP2: MOVE STOP TO TP1
 
-        elif target_number == 2:
+        elif index == 1:
 
             trade["current_stop"] = targets[0]
 
@@ -578,7 +631,8 @@ async def process_price(data, app):
             await publish_signal(
                 app,
                 result,
-                closed_candle["time"]
+                closed_candle["time"],
+                price
             )
 
         else:
