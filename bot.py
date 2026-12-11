@@ -6,7 +6,7 @@ import asyncio
 import logging
 import urllib.request
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 
 from telegram import Update, ReplyParameters
 from telegram.ext import (
@@ -21,10 +21,12 @@ from analysis_engine import analyze_gold
 
 # ==========================================
 # GOLD AI ELITE
-# Version 3.3
+# Version 3.5
 # Entry Zone + Smart Entry Validation
 # Reply-Based Trade Alerts
-# Clean Trade Alert Messages
+# Public Results for All Trades
+# Persistent Trade State
+# TICK Diagnostic Logs
 # ==========================================
 
 logging.basicConfig(level=logging.INFO)
@@ -41,10 +43,171 @@ PUBLIC_SIGNALS_DATE = None
 
 SAUDI_TZ = timezone(timedelta(hours=3))
 
+STATE_FILE = os.getenv(
+    "GOLD_STATE_FILE",
+    "gold_ai_state.json"
+)
+
 HISTORY_URL = (
     "https://biquote.io/api/XAUUSD/ohlc"
     "?interval=1m&limit=201"
 )
+
+
+# ==========================================
+# PERSISTENT STATE
+# ==========================================
+
+def save_state():
+
+    state = {
+        "active_trade": active_trade,
+        "last_signal_candle": last_signal_candle,
+        "public_signals_sent": PUBLIC_SIGNALS_SENT,
+        "public_signals_date": (
+            PUBLIC_SIGNALS_DATE.isoformat()
+            if PUBLIC_SIGNALS_DATE else None
+        )
+    }
+
+    temporary_file = STATE_FILE + ".tmp"
+
+    try:
+
+        with open(
+            temporary_file,
+            "w",
+            encoding="utf-8"
+        ) as file:
+
+            json.dump(
+                state,
+                file,
+                ensure_ascii=False,
+                indent=2
+            )
+
+        os.replace(
+            temporary_file,
+            STATE_FILE
+        )
+
+    except Exception:
+
+        logging.exception(
+            "Could not save persistent bot state"
+        )
+
+        try:
+            if os.path.exists(temporary_file):
+                os.remove(temporary_file)
+        except OSError:
+            pass
+
+
+def load_state():
+
+    global active_trade
+    global last_signal_candle
+    global PUBLIC_SIGNALS_SENT
+    global PUBLIC_SIGNALS_DATE
+
+    if not os.path.exists(STATE_FILE):
+
+        print(
+            "No previous state file. Starting fresh.",
+            flush=True
+        )
+
+        return
+
+    try:
+
+        with open(
+            STATE_FILE,
+            "r",
+            encoding="utf-8"
+        ) as file:
+
+            state = json.load(file)
+
+        if not isinstance(state, dict):
+            raise ValueError("Invalid state file format")
+
+        saved_trade = state.get("active_trade")
+
+        if isinstance(saved_trade, dict):
+
+            required_keys = (
+                "direction",
+                "entry",
+                "entry_zone",
+                "stop_loss",
+                "current_stop",
+                "targets",
+                "next_target",
+                "protection_stage",
+                "message_ids"
+            )
+
+            if all(key in saved_trade for key in required_keys):
+
+                active_trade = saved_trade
+
+            else:
+
+                logging.error(
+                    "Saved trade state is incomplete. "
+                    "Active trade was not restored."
+                )
+
+        last_signal_candle = state.get(
+            "last_signal_candle"
+        )
+
+        saved_count = state.get(
+            "public_signals_sent",
+            0
+        )
+
+        PUBLIC_SIGNALS_SENT = max(
+            0,
+            min(2, int(saved_count))
+        )
+
+        saved_date = state.get(
+            "public_signals_date"
+        )
+
+        if saved_date:
+
+            PUBLIC_SIGNALS_DATE = date.fromisoformat(
+                saved_date
+            )
+
+        print(
+            "Persistent state loaded successfully.",
+            flush=True
+        )
+
+        if active_trade is not None:
+
+            print(
+                "An active trade was restored.",
+                flush=True
+            )
+
+        print(
+            f"Restored public signals count: "
+            f"{PUBLIC_SIGNALS_SENT}/2",
+            flush=True
+        )
+
+    except Exception:
+
+        logging.exception(
+            "Could not load persistent bot state"
+        )
 
 
 # ==========================================
@@ -59,6 +222,7 @@ def load_historical_candles():
     )
 
     with urllib.request.urlopen(request, timeout=20) as response:
+
         payload = json.loads(
             response.read().decode("utf-8")
         )
@@ -66,6 +230,7 @@ def load_historical_candles():
     bars = payload.get("bars")
 
     if not isinstance(bars, list):
+
         raise RuntimeError(
             "Invalid BiQuote candle response"
         )
@@ -82,6 +247,7 @@ def load_historical_candles():
         )
 
         if candle_time.tzinfo is None:
+
             candle_time = candle_time.replace(
                 tzinfo=timezone.utc
             )
@@ -91,10 +257,15 @@ def load_historical_candles():
         ).replace(second=0, microsecond=0)
 
         historical.append({
+
             "time": candle_time.isoformat(),
+
             "open": float(bar["open"]),
+
             "high": float(bar["high"]),
+
             "low": float(bar["low"]),
+
             "close": float(bar["close"])
         })
 
@@ -105,6 +276,7 @@ def load_historical_candles():
     historical = historical[-200:]
 
     if len(historical) != 200:
+
         raise RuntimeError(
             f"Expected 200 closed candles, got {len(historical)}"
         )
@@ -135,12 +307,14 @@ async def test_channels(app):
     for channel in (PUBLIC_CHANNEL, VIP_CHANNEL):
 
         try:
+
             await app.bot.send_message(
                 chat_id=channel,
                 text=message
             )
 
         except Exception:
+
             logging.exception(
                 "Could not send test message to %s",
                 channel
@@ -257,11 +431,14 @@ async def publish_signal(app, result, candle_time, live_price):
         PUBLIC_SIGNALS_DATE = today
         PUBLIC_SIGNALS_SENT = 0
 
+        save_state()
+
     message = format_signal(result)
 
     message_ids = {}
 
     # VIP CHANNEL
+    # VIP receives every new entry signal.
 
     try:
 
@@ -283,7 +460,8 @@ async def publish_signal(app, result, candle_time, live_price):
             "VIP signal delivery failed"
         )
 
-    # PUBLIC CHANNEL - MAXIMUM TWO SIGNALS DAILY
+    # PUBLIC CHANNEL
+    # Maximum two entry signals per Saudi calendar day.
 
     if PUBLIC_SIGNALS_SENT < 2:
 
@@ -297,6 +475,8 @@ async def publish_signal(app, result, candle_time, live_price):
             message_ids[PUBLIC_CHANNEL] = sent_message.message_id
 
             PUBLIC_SIGNALS_SENT += 1
+
+            save_state()
 
             print(
                 f"Public signals today: {PUBLIC_SIGNALS_SENT}/2",
@@ -350,6 +530,8 @@ async def publish_signal(app, result, candle_time, live_price):
 
     last_signal_candle = candle_time
 
+    save_state()
+
     print(
         "Trade monitoring started",
         flush=True
@@ -368,7 +550,9 @@ async def publish_signal(app, result, candle_time, live_price):
 
 
 # ==========================================
-# SEND TRADE ALERTS AS REPLIES
+# SEND TRADE ALERTS
+# REPLY IF ENTRY MESSAGE EXISTS
+# OTHERWISE SEND STANDALONE RESULT
 # ==========================================
 
 async def send_trade_alert(app, message):
@@ -376,24 +560,48 @@ async def send_trade_alert(app, message):
     if active_trade is None:
         return
 
-    message_ids = active_trade.get("message_ids", {})
+    message_ids = active_trade.get(
+        "message_ids",
+        {}
+    )
 
-    for channel, original_message_id in message_ids.items():
+    # Both channels receive every trade result.
+    # If a channel received the entry signal,
+    # the result is sent as a reply to that signal.
+    # Otherwise, the result is sent as a new message.
+
+    channels = (VIP_CHANNEL, PUBLIC_CHANNEL)
+
+    for channel in channels:
+
+        original_message_id = message_ids.get(
+            channel,
+            message_ids.get(str(channel))
+        )
 
         try:
 
-            await app.bot.send_message(
-                chat_id=channel,
-                text=message,
-                reply_parameters=ReplyParameters(
-                    message_id=original_message_id
+            if original_message_id is not None:
+
+                await app.bot.send_message(
+                    chat_id=channel,
+                    text=message,
+                    reply_parameters=ReplyParameters(
+                        message_id=original_message_id
+                    )
                 )
-            )
+
+            else:
+
+                await app.bot.send_message(
+                    chat_id=channel,
+                    text=message
+                )
 
         except Exception:
 
             logging.exception(
-                "Trade reply delivery failed to %s",
+                "Trade result delivery failed to %s",
                 channel
             )
 
@@ -457,6 +665,8 @@ async def check_active_trade(app, price):
         )
 
         active_trade = None
+
+        save_state()
 
         return
 
@@ -527,6 +737,8 @@ async def check_active_trade(app, price):
                 flush=True
             )
 
+        save_state()
+
     # AFTER TP3: COMPLETE TRADE
 
     if trade["next_target"] == 3:
@@ -543,6 +755,8 @@ async def check_active_trade(app, price):
         )
 
         active_trade = None
+
+        save_state()
 
 
 # ==========================================
@@ -722,18 +936,32 @@ async def monitor_market_data(app):
 
                     data = json.loads(message)
 
-                    if data.get("symbol") == "XAUUSD":
+                    if (
+                        isinstance(data, dict)
+                        and data.get("symbol") == "XAUUSD"
+                    ):
 
                         await process_price(
                             data,
                             app
                         )
 
-                except (
-                    json.JSONDecodeError,
-                    ValueError,
-                    KeyError
-                ):
+                except json.JSONDecodeError:
+
+                    if "TICK |" in message:
+
+                        print(
+                            message,
+                            flush=True
+                        )
+
+                    continue
+
+                except (ValueError, KeyError, TypeError):
+
+                    logging.exception(
+                        "Error processing market data"
+                    )
 
                     continue
 
@@ -793,6 +1021,8 @@ async def post_shutdown(app):
             return_exceptions=True
         )
 
+    save_state()
+
 
 # ==========================================
 # MAIN
@@ -807,6 +1037,8 @@ def main():
         raise RuntimeError(
             "BOT_TOKEN is missing"
         )
+
+    load_state()
 
     app = (
 
@@ -826,7 +1058,7 @@ def main():
     )
 
     print(
-        "GOLD AI ELITE is running...",
+        "GOLD AI ELITE Version 3.5 is running...",
         flush=True
     )
 
