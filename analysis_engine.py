@@ -1,7 +1,7 @@
 
 # GOLD AI ELITE
 # XAUUSD Multi-Level Analysis Engine
-# Version 2.3
+# Version 2.4
 
 SYMBOL = "XAUUSD"
 
@@ -11,6 +11,11 @@ DEFAULT_TP2 = 15.0
 DEFAULT_TP3 = 20.0
 
 ATR_MULTIPLIER = 1.5
+
+# Entry Zone Settings
+ENTRY_ZONE_ATR_MULTIPLIER = 0.5
+MIN_ENTRY_ZONE_WIDTH = 1.0
+MAX_ENTRY_ZONE_WIDTH = 3.0
 
 
 def calculate_ema(values, period):
@@ -80,6 +85,28 @@ def calculate_atr(candles, period=14):
         ranges.append(true_range)
 
     return sum(ranges[-period:]) / period
+
+
+def calculate_entry_zone(entry, atr):
+    width = atr * ENTRY_ZONE_ATR_MULTIPLIER
+
+    width = max(
+        MIN_ENTRY_ZONE_WIDTH,
+        min(MAX_ENTRY_ZONE_WIDTH, width)
+    )
+
+    half_width = width / 2
+
+    zone_low = entry - half_width
+    zone_high = entry + half_width
+
+    reference_entry = (zone_low + zone_high) / 2
+
+    return (
+        round(zone_low, 2),
+        round(zone_high, 2),
+        round(reference_entry, 2)
+    )
 
 
 def calculate_risk_levels(entry, atr, direction):
@@ -194,8 +221,13 @@ def analyze_gold(candles):
             "atr": round(atr, 3)
         }
 
-    stop_loss, targets, risk = calculate_risk_levels(
+    zone_low, zone_high, reference_entry = calculate_entry_zone(
         entry,
+        atr
+    )
+
+    stop_loss, targets, risk = calculate_risk_levels(
+        reference_entry,
         atr,
         direction
     )
@@ -203,7 +235,11 @@ def analyze_gold(candles):
     return {
         "symbol": SYMBOL,
         "signal": direction,
-        "entry": round(entry, 2),
+        "entry": reference_entry,
+        "entry_zone": [
+            zone_low,
+            zone_high
+        ],
         "stop_loss": round(stop_loss, 2),
         "take_profit": [
             round(tp, 2) for tp in targets
