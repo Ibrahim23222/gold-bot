@@ -1,7 +1,7 @@
 
 # GOLD AI ELITE
 # XAUUSD Multi-Level Analysis Engine
-# Version 2.4
+# Version 2.5
 
 SYMBOL = "XAUUSD"
 
@@ -16,6 +16,10 @@ ATR_MULTIPLIER = 1.5
 ENTRY_ZONE_ATR_MULTIPLIER = 0.5
 MIN_ENTRY_ZONE_WIDTH = 1.0
 MAX_ENTRY_ZONE_WIDTH = 3.0
+
+# ADX Settings
+ADX_PERIOD = 14
+ADX_MINIMUM = 20.0
 
 
 def calculate_ema(values, period):
@@ -87,6 +91,123 @@ def calculate_atr(candles, period=14):
     return sum(ranges[-period:]) / period
 
 
+def calculate_adx(candles, period=14):
+    """
+    Wilder ADX calculation.
+    Returns ADX, +DI and -DI.
+    """
+
+    if len(candles) < (period * 2 + 1):
+        return None
+
+    true_ranges = []
+    plus_dm_values = []
+    minus_dm_values = []
+
+    for i in range(1, len(candles)):
+        current_high = float(candles[i]["high"])
+        current_low = float(candles[i]["low"])
+
+        previous_high = float(candles[i - 1]["high"])
+        previous_low = float(candles[i - 1]["low"])
+        previous_close = float(candles[i - 1]["close"])
+
+        up_move = current_high - previous_high
+        down_move = previous_low - current_low
+
+        plus_dm = (
+            up_move
+            if up_move > down_move and up_move > 0
+            else 0.0
+        )
+
+        minus_dm = (
+            down_move
+            if down_move > up_move and down_move > 0
+            else 0.0
+        )
+
+        true_range = max(
+            current_high - current_low,
+            abs(current_high - previous_close),
+            abs(current_low - previous_close)
+        )
+
+        true_ranges.append(true_range)
+        plus_dm_values.append(plus_dm)
+        minus_dm_values.append(minus_dm)
+
+    smoothed_tr = sum(true_ranges[:period])
+    smoothed_plus_dm = sum(plus_dm_values[:period])
+    smoothed_minus_dm = sum(minus_dm_values[:period])
+
+    dx_values = []
+
+    plus_di = 0.0
+    minus_di = 0.0
+
+    for i in range(period - 1, len(true_ranges)):
+
+        if i >= period:
+            smoothed_tr = (
+                smoothed_tr
+                - smoothed_tr / period
+                + true_ranges[i]
+            )
+
+            smoothed_plus_dm = (
+                smoothed_plus_dm
+                - smoothed_plus_dm / period
+                + plus_dm_values[i]
+            )
+
+            smoothed_minus_dm = (
+                smoothed_minus_dm
+                - smoothed_minus_dm / period
+                + minus_dm_values[i]
+            )
+
+        if smoothed_tr <= 0:
+            continue
+
+        plus_di = (
+            100 * smoothed_plus_dm / smoothed_tr
+        )
+
+        minus_di = (
+            100 * smoothed_minus_dm / smoothed_tr
+        )
+
+        di_sum = plus_di + minus_di
+
+        if di_sum <= 0:
+            dx = 0.0
+        else:
+            dx = (
+                100
+                * abs(plus_di - minus_di)
+                / di_sum
+            )
+
+        dx_values.append(dx)
+
+    if len(dx_values) < period:
+        return None
+
+    adx = sum(dx_values[:period]) / period
+
+    for dx in dx_values[period:]:
+        adx = (
+            adx * (period - 1) + dx
+        ) / period
+
+    return {
+        "adx": adx,
+        "plus_di": plus_di,
+        "minus_di": minus_di
+    }
+
+
 def calculate_entry_zone(entry, atr):
     width = atr * ENTRY_ZONE_ATR_MULTIPLIER
 
@@ -153,7 +274,10 @@ def analyze_gold(candles):
             "candles": len(candles)
         }
 
-    closes = [float(c["close"]) for c in candles]
+    closes = [
+        float(c["close"])
+        for c in candles
+    ]
 
     ema9 = calculate_ema(closes, 9)
     ema21 = calculate_ema(closes, 21)
@@ -163,19 +287,28 @@ def analyze_gold(candles):
 
     rsi = calculate_rsi(closes)
     atr = calculate_atr(candles)
+    adx_data = calculate_adx(candles, ADX_PERIOD)
 
     entry = closes[-1]
     current = candles[-1]
 
-    if None in (
-        ema9, ema21, ema50,
-        ema100, ema200, rsi, atr
-    ) or atr <= 0:
-
+    if (
+        None in (
+            ema9, ema21, ema50,
+            ema100, ema200, rsi, atr
+        )
+        or atr <= 0
+        or adx_data is None
+    ):
         return {
+            "symbol": SYMBOL,
             "signal": "WAIT",
-            "reason": "Invalid market data"
+            "reason": "Invalid market data or indicators"
         }
+
+    adx = adx_data["adx"]
+    plus_di = adx_data["plus_di"]
+    minus_di = adx_data["minus_di"]
 
     bullish_candle = (
         float(current["close"]) > float(current["open"])
@@ -195,8 +328,29 @@ def analyze_gold(candles):
         and entry < ema50
     )
 
+    strong_trend = adx >= ADX_MINIMUM
+
+    bullish_di = plus_di > minus_di
+    bearish_di = minus_di > plus_di
+
+    common_data = {
+        "symbol": SYMBOL,
+        "adx": round(adx, 2),
+        "plus_di": round(plus_di, 2),
+        "minus_di": round(minus_di, 2),
+        "rsi": round(rsi, 2),
+        "atr": round(atr, 3),
+        "ema9": round(ema9, 2),
+        "ema21": round(ema21, 2),
+        "ema50": round(ema50, 2),
+        "ema100": round(ema100, 2),
+        "ema200": round(ema200, 2)
+    }
+
     if (
         bullish_trend
+        and strong_trend
+        and bullish_di
         and 52 < rsi < 68
         and bullish_candle
     ):
@@ -204,6 +358,8 @@ def analyze_gold(candles):
 
     elif (
         bearish_trend
+        and strong_trend
+        and bearish_di
         and 32 < rsi < 48
         and bearish_candle
     ):
@@ -211,14 +367,9 @@ def analyze_gold(candles):
 
     else:
         return {
-            "symbol": SYMBOL,
+            **common_data,
             "signal": "WAIT",
-            "reason": "Trend or momentum confirmation missing",
-            "rsi": round(rsi, 2),
-            "ema50": round(ema50, 2),
-            "ema100": round(ema100, 2),
-            "ema200": round(ema200, 2),
-            "atr": round(atr, 3)
+            "reason": "Trend, ADX, DI or momentum confirmation missing"
         }
 
     zone_low, zone_high, reference_entry = calculate_entry_zone(
@@ -233,7 +384,7 @@ def analyze_gold(candles):
     )
 
     return {
-        "symbol": SYMBOL,
+        **common_data,
         "signal": direction,
         "entry": reference_entry,
         "entry_zone": [
@@ -244,12 +395,5 @@ def analyze_gold(candles):
         "take_profit": [
             round(tp, 2) for tp in targets
         ],
-        "risk": round(risk, 2),
-        "rsi": round(rsi, 2),
-        "atr": round(atr, 3),
-        "ema9": round(ema9, 2),
-        "ema21": round(ema21, 2),
-        "ema50": round(ema50, 2),
-        "ema100": round(ema100, 2),
-        "ema200": round(ema200, 2)
+        "risk": round(risk, 2)
     }
