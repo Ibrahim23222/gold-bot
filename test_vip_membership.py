@@ -326,6 +326,9 @@ class VipMembershipTests(unittest.TestCase):
         self.assertEqual(invite_action,"done")
         self.assertIsNotNone(removal)
         self.assertEqual(removal["status"],"pending")
+        # Clearing the flag before the worker runs must not silently undo the
+        # already-queued owner suspension or restore VIP access.
+        admin_panel.set_user_blocked(9001,7001,False)
         bot=FakeBot()
         result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
         self.assertEqual(result["outcome"],"removed_blocked_account")
@@ -335,10 +338,9 @@ class VipMembershipTests(unittest.TestCase):
             pending_invites=conn.execute("SELECT COUNT(*) AS total FROM vip_membership_actions WHERE action_type='create_invite' AND status IN ('pending','retryable')").fetchone()["total"]
         self.assertEqual(member["status"],"removed")
         self.assertEqual(pending_invites,0)
-        admin_panel.set_user_blocked(9001,7001,False)
         with admin_database.connect(self.db) as conn:
-            pending_after_unblock=conn.execute("SELECT COUNT(*) AS total FROM vip_membership_actions WHERE action_type='create_invite' AND status IN ('pending','retryable')").fetchone()["total"]
-        self.assertEqual(pending_after_unblock,0)
+            blocked_after=conn.execute("SELECT is_blocked FROM users WHERE telegram_id=7001").fetchone()["is_blocked"]
+        self.assertEqual(blocked_after,0)
 
     def test_block_during_invite_creation_revokes_link_and_never_sends_it(self):
         class BlockingCreateBot(FakeBot):
