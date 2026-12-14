@@ -104,6 +104,22 @@ class TradeLedgerTests(unittest.TestCase):
             self.assertEqual(row["status"], "open")
             self.assertIsNone(row["final_outcome"])
 
+    def test_idempotent_close_retry_detects_canonical_event_tampering(self):
+        trade = self.make_trade()
+        args = dict(
+            trade_id=trade["id"], outcome="TP1_BE", points=10,
+            close_price=2001, close_reason="TP1_BE_PROTECTED",
+            db_path=self.db,
+        )
+        trade_ledger.close_trade(**args)
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "UPDATE trade_events SET price=2002 WHERE event_key=?",
+                (f"trade:{trade['id']}:final:TP1_BE",),
+            )
+        with self.assertRaisesRegex(ValueError, "Final trade event key"):
+            trade_ledger.close_trade(**args)
+
     def test_close_reason_must_match_outcome(self):
         trade = self.make_trade()
         with self.assertRaisesRegex(ValueError, "does not match"):
