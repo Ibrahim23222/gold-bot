@@ -155,10 +155,12 @@ class VipMembershipTests(unittest.TestCase):
         with admin_database.connect(self.db) as conn:
             action=conn.execute("SELECT status,last_error FROM vip_membership_actions").fetchone()
             member=conn.execute("SELECT status,last_error FROM vip_memberships WHERE telegram_id=7001").fetchone()
-        self.assertEqual(action["status"],"done")
+        self.assertEqual(action["status"],"uncertain")
         self.assertIn("manual review",action["last_error"])
         self.assertEqual(member["status"],"manual_review")
         self.assertIn("manual review",member["last_error"])
+        visible=vip_membership.list_uncertain_invite_actions(9001,db_path=self.db)
+        self.assertEqual([item["id"] for item in visible],[1])
 
     def test_future_subscription_invite_is_deferred_until_start(self):
         future=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
