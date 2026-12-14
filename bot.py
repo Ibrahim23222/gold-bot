@@ -120,7 +120,7 @@ def halt_on_ambiguous_telegram_delivery(channel, cause):
         logging.critical(
             "Could not persist the Telegram uncertainty marker; an external "
             "restart gate is still required; error_type=%s",
-            type(PersistenceError).__name__
+            PersistenceError.__name__
         )
     logging.critical("Trading halted after ambiguous Telegram delivery to %s", channel)
     raise error from cause
