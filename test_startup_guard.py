@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from startup_guard import StartupStateBlocked, require_valid_startup_state
+from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
 
 
 class StartupGuardTests(unittest.TestCase):
@@ -26,6 +26,14 @@ class StartupGuardTests(unittest.TestCase):
             "public_signals_sent": 1,
             "public_signals_date": "2026-12-14",
         }
+
+    def test_start_hold_is_fail_closed_and_requires_explicit_release(self):
+        self.assertTrue(start_hold_enabled("1"))
+        self.assertTrue(start_hold_enabled("true"))
+        self.assertTrue(start_hold_enabled("unexpected"))
+        self.assertFalse(start_hold_enabled("0"))
+        self.assertFalse(start_hold_enabled("false"))
+        self.assertFalse(start_hold_enabled(""))
 
     def test_missing_state_blocks_by_default(self):
         with self.assertRaises(StartupStateBlocked):
