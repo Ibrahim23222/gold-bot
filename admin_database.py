@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def get_db_path() -> str:
@@ -171,6 +171,25 @@ CREATE TABLE IF NOT EXISTS trades (
 
 CREATE INDEX IF NOT EXISTS idx_trades_status_opened
     ON trades(status, opened_at_utc);
+
+CREATE TABLE IF NOT EXISTS trade_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_id INTEGER NOT NULL REFERENCES trades(id),
+    event_key TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL CHECK (event_type IN (
+        'signal_created','signal_published','tp1_reached','tp2_reached',
+        'tp3_reached','stop_loss_reached','protection_activated',
+        'early_exit','friday_protection','news_protection',
+        'maintenance_cancelled','trade_closed','recovery_note'
+    )),
+    price REAL,
+    points REAL,
+    details_json TEXT,
+    occurred_at_utc TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_trade_events_trade_time
+    ON trade_events(trade_id, occurred_at_utc, id);
 
 CREATE TABLE IF NOT EXISTS trade_publications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
