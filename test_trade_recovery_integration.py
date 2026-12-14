@@ -165,5 +165,107 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
         self.assertIsNone(public["reply_to_message_id"])
 
 
+    def test_tp1_update_survives_restart_after_telegram_acceptance_without_duplicate(self):
+        created = trade_runtime.create_signal_record(
+            self.signal_result(), "2026-12-14T12:00:00Z",
+            "EXACT ENTRY TEMPLATE", public_allowed=False, db_path=self.db,
+        )
+        trade_id = created["trade"]["id"]
+        self.deliver_claimed(trade_outbox.claim_notifications(limit=1, db_path=self.db))
+
+        update = trade_runtime.enqueue_trade_update(
+            trade_id=trade_id, event_key=f"trade:{trade_id}:tp1-restart",
+            event_type="tp1_reached", message_text="EXACT TP1 TEMPLATE",
+            price=2011, points=10, db_path=self.db,
+        )
+        notification_id = update[0]["id"]
+        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+        self.assertEqual(claimed[0]["id"], notification_id)
+
+        # Remote acceptance happened; the process lost the acknowledgement.
+        self.telegram.send_message(claimed[0])
+        self.assertTrue(trade_outbox.mark_uncertain(
+            notification_id, claimed[0]["claim_token"],
+            "worker stopped after Telegram accepted TP1",
+            db_path=self.db,
+        ))
+
+        # A new worker must quarantine this row, not send it a second time.
+        self.assertEqual(trade_outbox.claim_notifications(limit=10, db_path=self.db), [])
+        repeated = trade_runtime.enqueue_trade_update(
+            trade_id=trade_id, event_key=f"trade:{trade_id}:tp1-restart",
+            event_type="tp1_reached", message_text="EXACT TP1 TEMPLATE",
+            price=2011, points=10, db_path=self.db,
+        )
+        self.assertEqual([row["id"] for row in repeated], [notification_id])
+        self.assertEqual(
+            trade_outbox.get_notification(notification_id, db_path=self.db)["status"],
+            "uncertain",
+        )
+        with admin_database.connect(self.db) as conn:
+            event_count = conn.execute(
+                "SELECT COUNT(*) FROM trade_events WHERE event_key=?",
+                (f"trade:{trade_id}:tp1-restart",),
+            ).fetchone()[0]
+        self.assertEqual(event_count, 1)
+        self.assertEqual(
+            len([x for x in self.telegram.accepted if x["notification_id"] == notification_id]),
+            1,
+        )
+
+    def test_final_close_is_durable_when_result_send_is_ambiguous_after_restart(self):
+        created = trade_runtime.create_signal_record(
+            self.signal_result(), "2026-12-14T13:00:00Z",
+            "EXACT ENTRY TEMPLATE", public_allowed=False, db_path=self.db,
+        )
+        trade_id = created["trade"]["id"]
+        self.deliver_claimed(trade_outbox.claim_notifications(limit=1, db_path=self.db))
+
+        args = dict(
+            trade_id=trade_id, outcome="TP1_BE", points=10, close_price=2001,
+            close_reason="TP1 then protection", message_text="EXACT FINAL TEMPLATE",
+            db_path=self.db,
+        )
+        final = trade_runtime.finalize_trade(**args)
+        self.assertEqual(final["trade"]["status"], "closed")
+        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+        self.assertEqual(claimed[0]["notification_type"], "final_result")
+        notification_id = claimed[0]["id"]
+
+        # Telegram accepted the final result but its acknowledgement was lost.
+        self.telegram.send_message(claimed[0])
+        self.assertTrue(trade_outbox.mark_uncertain(
+            notification_id, claimed[0]["claim_token"],
+            "worker stopped after Telegram accepted final result",
+            db_path=self.db,
+        ))
+
+        # Re-entering finalization after restart is idempotent and never
+        # re-queues a second final message or changes the saved outcome.
+        replay = trade_runtime.finalize_trade(**args)
+        self.assertEqual(replay["trade"]["status"], "closed")
+        self.assertEqual(replay["trade"]["final_outcome"], "TP1_BE")
+        self.assertEqual(trade_outbox.claim_notifications(limit=10, db_path=self.db), [])
+        with admin_database.connect(self.db) as conn:
+            final_events = conn.execute(
+                "SELECT COUNT(*) FROM trade_events WHERE trade_id=? AND event_type='trade_closed'",
+                (trade_id,),
+            ).fetchone()[0]
+            final_rows = conn.execute(
+                "SELECT id,status FROM trade_notifications WHERE trade_id=? AND notification_type='final_result'",
+                (trade_id,),
+            ).fetchall()
+        self.assertEqual(final_events, 1)
+        self.assertEqual(len(final_rows), 2)
+        self.assertEqual(
+            next(row["status"] for row in final_rows if row["id"] == notification_id),
+            "uncertain",
+        )
+        self.assertEqual(
+            len([x for x in self.telegram.accepted if x["notification_id"] == notification_id]),
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
