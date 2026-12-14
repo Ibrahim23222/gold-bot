@@ -1,0 +1,299 @@
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import importlib.util
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = Path(__file__).resolve().parent
+DB_SPEC = importlib.util.spec_from_file_location(
+    "admin_database", ROOT / "admin_database.py"
+)
+db_module = importlib.util.module_from_spec(DB_SPEC)
+sys.modules["admin_database"] = db_module
+DB_SPEC.loader.exec_module(db_module)
+
+import admin_panel as panel
+
+
+class AdminPanel412SecurityTests(unittest.TestCase):
+    def test_secret_configuration_and_comparison(self):
+        secret = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        old = os.environ.get(panel.TRON_INTEGRATION_SECRET_ENV)
+        try:
+            os.environ.pop(panel.TRON_INTEGRATION_SECRET_ENV, None)
+            with self.assertRaises(PermissionError):
+                panel.authenticate_tron_integration(secret)
+
+            os.environ[panel.TRON_INTEGRATION_SECRET_ENV] = "too-short"
+            with self.assertRaises(PermissionError):
+                panel.authenticate_tron_integration(secret)
+
+            os.environ[panel.TRON_INTEGRATION_SECRET_ENV] = " " * 40
+            with self.assertRaises(PermissionError):
+                panel.authenticate_tron_integration(secret)
+
+            os.environ[panel.TRON_INTEGRATION_SECRET_ENV] = secret
+            panel.authenticate_tron_integration(secret)
+            with self.assertRaises(PermissionError):
+                panel.authenticate_tron_integration("wrong-secret-that-is-long-enough-123")
+            with self.assertRaises(PermissionError):
+                panel.authenticate_tron_integration("123456789")
+        finally:
+            if old is None:
+                os.environ.pop(panel.TRON_INTEGRATION_SECRET_ENV, None)
+            else:
+                os.environ[panel.TRON_INTEGRATION_SECRET_ENV] = old
+
+    def test_strict_block_number_validation(self):
+        for value in (True, False, 12.8, 12.0, None, "12.8", "-1", 0, "", "１２", 2**63, str(2**63)):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    panel.validate_block_number(value)
+        self.assertEqual(panel.validate_block_number(12), 12)
+        self.assertEqual(panel.validate_block_number("12"), 12)
+        self.assertEqual(panel.validate_block_number(" 12 "), 12)
+
+    def test_legacy_owner_id_rejected_before_database_access(self):
+        # Configure a valid integration secret so this proves the legacy owner
+        # Telegram ID is not accepted as an authentication substitute.
+        key = panel.TRON_INTEGRATION_SECRET_ENV
+        old = os.environ.get(key)
+        os.environ[key] = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        try:
+            with self.assertRaises(PermissionError):
+                panel.record_chain_verification(
+                    "123456789", 1, "tron_provider", "a" * 64, "success",
+                    "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE",
+                    "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY",
+                    "50", panel.utc_now_string(),
+                    panel.OFFICIAL_USDT_TRC20_CONTRACT, True, 123
+                )
+        finally:
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
+    def test_authenticated_integration_audit_and_payment_flow(self):
+        secret = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        owner_secret = "TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        receiver = "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+        sender = "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "test.sqlite3")
+            old_db = os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+            old_owner = os.environ.get("GOLD_AI_OWNER_SETUP_SECRET")
+            old_integration = os.environ.get(panel.TRON_INTEGRATION_SECRET_ENV)
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"] = db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"] = owner_secret
+                os.environ[panel.TRON_INTEGRATION_SECRET_ENV] = secret
+
+                panel.initialize_database()
+                panel.initialize_owner(123456789, owner_secret)
+                panel.add_or_update_user(555001, username="security_test")
+                panel.set_tron_receiver_address(123456789, receiver)
+                request = panel.create_payment_request(555001, "monthly")
+                txid = "c" * 64
+                panel.submit_payment_txid(555001, request["payment_request_id"], txid)
+
+                result = panel.record_chain_verification(
+                    secret, request["payment_request_id"], "tron_provider",
+                    txid, "success", sender, receiver, "50",
+                    panel.utc_now_string(), panel.OFFICIAL_USDT_TRC20_CONTRACT,
+                    True, "123456"
+                )
+                self.assertTrue(result["success"])
+
+                subscription = panel.confirm_payment(123456789, request["payment_request_id"])
+                self.assertTrue(subscription["success"])
+
+                with sqlite3.connect(db_path) as conn:
+                    row = conn.execute(
+                        "SELECT admin_telegram_id, details FROM admin_logs "
+                        "WHERE action='chain_verification_attempt' ORDER BY id DESC LIMIT 1"
+                    ).fetchone()
+                    self.assertIsNotNone(row)
+                    self.assertEqual(row[0], 0)
+                    details = json.loads(row[1])
+                    self.assertEqual(details["actor_type"], "authenticated_tron_integration")
+                    self.assertNotIn(secret, row[1])
+                    count = conn.execute(
+                        "SELECT COUNT(*) FROM subscriptions WHERE payment_request_id=?",
+                        (request["payment_request_id"],)
+                    ).fetchone()[0]
+                    self.assertEqual(count, 1)
+            finally:
+                for key, value in (
+                    ("GOLD_AI_ADMIN_DB_PATH", old_db),
+                    ("GOLD_AI_OWNER_SETUP_SECRET", old_owner),
+                    (panel.TRON_INTEGRATION_SECRET_ENV, old_integration),
+                ):
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+
+    def test_strict_positive_identifiers_reject_bool_float_and_bad_strings(self):
+        for value in (True, False, 1.0, 1.9, 0, -1, "", "  ", "١٢", None, [], {}):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    panel.positive_int(value, "test ID")
+        self.assertEqual(panel.positive_int(123, "test ID"), 123)
+        self.assertEqual(panel.positive_int(" 123 ", "test ID"), 123)
+
+    def test_role_boundaries_and_owner_only_confirmation(self):
+        owner_secret = "TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "roles.sqlite3")
+            keys = {k: os.environ.get(k) for k in ("GOLD_AI_ADMIN_DB_PATH", "GOLD_AI_OWNER_SETUP_SECRET")}
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"] = db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"] = owner_secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789, owner_secret)
+                panel.add_admin(123456789, 222222, "admin")
+                panel.add_admin(123456789, 333333, "support")
+                panel.add_or_update_user(555001, username="roles_test")
+                panel.set_tron_receiver_address(123456789, "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY")
+                # Support and admin can read, but only the owner can block users.
+                self.assertEqual(len(panel.list_users(333333)), 1)
+                with self.assertRaises(PermissionError):
+                    panel.set_user_blocked(333333, 555001, True)
+                with self.assertRaises(PermissionError):
+                    panel.set_user_blocked(222222, 555001, True)
+                panel.set_user_blocked(123456789, 555001, True)
+                panel.set_user_blocked(123456789, 555001, False)
+                request = panel.create_payment_request(555001, "monthly")
+                with self.assertRaises(PermissionError):
+                    panel.confirm_payment(222222, request["payment_request_id"])
+                with self.assertRaises(PermissionError):
+                    panel.confirm_payment(333333, request["payment_request_id"])
+                with self.assertRaises(PermissionError):
+                    panel.add_admin(222222, 444444, "admin")
+            finally:
+                for k, v in keys.items():
+                    if v is None: os.environ.pop(k, None)
+                    else: os.environ[k] = v
+
+
+    def test_payment_request_wallet_snapshot_survives_wallet_rotation(self):
+        owner_secret = "TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        wallet_a = "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+        wallet_b = "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE"
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "wallet_snapshot.sqlite3")
+            old_db = os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+            old_owner = os.environ.get("GOLD_AI_OWNER_SETUP_SECRET")
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"] = db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"] = owner_secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789, owner_secret)
+                panel.add_or_update_user(555010)
+                panel.set_tron_receiver_address(123456789, wallet_a)
+                req = panel.create_payment_request(555010, "monthly")
+                self.assertEqual(req["receiver_address"], wallet_a)
+                panel.set_tron_receiver_address(123456789, wallet_b)
+                with panel.db_session() as conn:
+                    row = conn.execute("SELECT receiver_address_snapshot FROM payment_requests WHERE id=?", (req["payment_request_id"],)).fetchone()
+                self.assertEqual(row["receiver_address_snapshot"], wallet_a)
+            finally:
+                if old_db is None: os.environ.pop("GOLD_AI_ADMIN_DB_PATH", None)
+                else: os.environ["GOLD_AI_ADMIN_DB_PATH"] = old_db
+                if old_owner is None: os.environ.pop("GOLD_AI_OWNER_SETUP_SECRET", None)
+                else: os.environ["GOLD_AI_OWNER_SETUP_SECRET"] = old_owner
+
+    def test_invalid_payment_ids_are_rejected_before_database_work(self):
+        key = panel.TRON_INTEGRATION_SECRET_ENV
+        old = os.environ.get(key)
+        os.environ[key] = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        try:
+            for value in (True, False, 1.5, 0, -1, "١٢", None):
+                with self.subTest(value=value):
+                    with self.assertRaises(ValueError):
+                        panel.record_chain_verification(
+                            "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789", value,
+                            "tron_provider", "a" * 64, "success",
+                            "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE",
+                            "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY", "50",
+                            panel.utc_now_string(), panel.OFFICIAL_USDT_TRC20_CONTRACT,
+                            True, 123
+                        )
+        finally:
+            if old is None: os.environ.pop(key, None)
+            else: os.environ[key] = old
+
+    def test_bounded_audit_text_and_reason_validation(self):
+        with self.assertRaises(ValueError):
+            panel.bounded_text("x" * 501, "reason", 500)
+        with self.assertRaises(ValueError):
+            panel.bounded_text("   ", "reason", 500)
+        with self.assertRaises(ValueError):
+            panel.positive_int(True, "Telegram ID")
+
+
+    def test_duplicate_confirmation_and_subscription_lifecycle(self):
+        secret = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        owner_secret = "TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        receiver = "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+        sender = "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE"
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "lifecycle.sqlite3")
+            env_keys = ("GOLD_AI_ADMIN_DB_PATH", "GOLD_AI_OWNER_SETUP_SECRET", panel.TRON_INTEGRATION_SECRET_ENV)
+            old = {k: os.environ.get(k) for k in env_keys}
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"] = db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"] = owner_secret
+                os.environ[panel.TRON_INTEGRATION_SECRET_ENV] = secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789, owner_secret)
+                panel.add_or_update_user(555002)
+                panel.set_tron_receiver_address(123456789, receiver)
+                req = panel.create_payment_request(555002, "monthly")
+                txid = "d" * 64
+                panel.submit_payment_txid(555002, req["payment_request_id"], txid)
+                verified = panel.record_chain_verification(
+                    secret, req["payment_request_id"], "tron_provider", txid, "success",
+                    sender, receiver, "50", panel.utc_now_string(),
+                    panel.OFFICIAL_USDT_TRC20_CONTRACT, True, "987654"
+                )
+                self.assertTrue(verified["success"])
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures = [pool.submit(panel.confirm_payment, 123456789, req["payment_request_id"]) for _ in range(2)]
+                    outcomes = []
+                    for future in futures:
+                        try: outcomes.append(("success", future.result()))
+                        except ValueError as exc: outcomes.append(("rejected", str(exc)))
+                successful = [item[1] for item in outcomes if item[0] == "success"]
+                rejected = [item for item in outcomes if item[0] == "rejected"]
+                self.assertEqual(len(successful), 1)
+                self.assertEqual(len(rejected), 1)
+                sub = successful[0]
+                extended = panel.extend_subscription(123456789, sub["subscription_id"], 10, "test extension")
+                self.assertTrue(extended["success"])
+                self.assertEqual(extended["extra_days"], 10)
+                self.assertTrue(panel.cancel_subscription(123456789, sub["subscription_id"], "test cancellation"))
+                with self.assertRaises(ValueError):
+                    panel.extend_subscription(123456789, sub["subscription_id"], 5, "should fail")
+                with sqlite3.connect(db_path) as conn:
+                    count = conn.execute("SELECT COUNT(*) FROM subscriptions WHERE payment_request_id=?", (req["payment_request_id"],)).fetchone()[0]
+                    status = conn.execute("SELECT status FROM subscriptions WHERE payment_request_id=?", (req["payment_request_id"],)).fetchone()[0]
+                    self.assertEqual(count, 1)
+                    self.assertEqual(status, "cancelled")
+                    audit_count = conn.execute("SELECT COUNT(*) FROM admin_logs WHERE action IN ('payment_confirmed_and_subscription_created','subscription_extended','subscription_cancelled')").fetchone()[0]
+                    self.assertEqual(audit_count, 3)
+            finally:
+                for k, v in old.items():
+                    if v is None: os.environ.pop(k, None)
+                    else: os.environ[k] = v
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
