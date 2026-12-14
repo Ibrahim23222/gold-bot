@@ -601,3 +601,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Any non-empty value other than an explicit false value is fail-closed as HOLD. Unit tests cover the flag parser.
 - This is a supplemental application-level latch controlled by FadeHost environment configuration outside `/data`. It is **not** an independent platform-level gate: it depends on the deployed code and can be bypassed by an old build or changed start command.
 - The operator procedure is documented in `docs/operations/EXTERNAL_RESTART_GATE_RUNBOOK.md`. No FadeHost environment variable or process was changed during this review. The independent host-level HOLD/NO-START requirement remains open.
+
+
+### 54. Sanitized legacy-state review utility — 2026-12-14
+
+- Added `sanitize_state_review.py`: validates the original JSON with the strict importer, refuses symlink input and overwrite, never modifies the source, redacts Telegram channel/chat keys and message IDs, writes a new mode-`0600` review copy, and fsyncs the output and parent directory.
+- Added regression tests for redaction, schema preservation, source immutability, permissions, symlink rejection, and overwrite refusal.
+- The review copy is deliberately **not migratable/startable** because Telegram message IDs are placeholders. The actual FadeHost `/data/gold_ai_state.json` remains unavailable; the utility makes safe owner-side preparation possible but does not prove the live state is valid.
+- Exact operator command is documented in `docs/integration/LEGACY_BOT_OUTBOX_MIGRATION.md`. No FadeHost terminal or file was accessed.
