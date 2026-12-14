@@ -211,7 +211,7 @@ def list_uncertain_notifications(owner_telegram_id: int, *, limit: int = 5,
         if owner is None:
             raise PermissionError("Only the active owner may inspect uncertain notifications")
         rows = conn.execute(
-            """SELECT id,trade_id,channel_type,notification_type,message_text,
+            """SELECT id,trade_id,channel_type,notification_type,message_text,status,
                       attempts,last_error,created_at_utc
                FROM trade_notifications WHERE status='uncertain'
                ORDER BY id LIMIT ?""",
