@@ -349,3 +349,23 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression tests proving raw exception messages such as simulated transport-response text are not persisted in trade/report delivery records.
 - VIP membership worker paths already classify delivery failures by exception type; owner-console display also hides stored raw `last_error` values.
 - Detailed provider diagnostics must be captured only in a separately access-controlled, explicitly redacted operational logging system before production activation.
+
+
+### 24. VIP invite worker-death and join-approval race hardening
+
+- Expired leases for both `sending` and `link_created` invite actions now become `uncertain` even when the invite URL is already saved. A saved link does not prove whether the private Telegram message was accepted.
+- Expired invite delivery is no longer automatically reclaimed. Only an explicit owner-reviewed reconciliation can move an uncertain invite to retryable.
+- Added regression tests for worker death with a known invite URL in both `sending` and `link_created` states; expired leases remain quarantined and no second worker claims them.
+- After Telegram approves a VIP join request, the handler now rechecks the user's currently active subscription inside a write transaction. If cancellation/expiry raced the approval, it marks the membership for manual review, revokes the invite best-effort, and ensures a removal action is pending after the approval.
+- If a removal action is already pending, it is reused; if an older removal is already in flight or complete, a new post-approval removal action is queued so an earlier kick cannot be mistaken for a later approval.
+- Added a mocked cancellation-during-approval regression test. These tests do not prove Telegram or FadeHost end-to-end behavior.
+
+### 25. Remaining payment/referral and owner-console privacy controls
+
+- Discounted payment-request audit events no longer duplicate the customer's Telegram ID; the payment request remains the authoritative record.
+- VIP invite, report-delivery, and trade-notification reconciliation audit events now store decision/boolean metadata rather than free-form operator text, customer IDs, or Telegram message IDs.
+- Retry error fields use fixed operational descriptions instead of copying free-form reasons.
+- The owner console now requires the owner to type an exact confirmation phrase after manually inspecting the target channel/private chat before authorizing a retry for an uncertain VIP invite, report, or trade notification. A wrong phrase does not trigger a retry.
+- Added regression tests for audit data minimization and the explicit retry phrase.
+- The referral reward test now exercises the complete path: register referral, submit a payment TXID, verify a solidified official USDT transfer, and prove neither reward exists until owner confirmation; after confirmation, separate 20% rewards are created for both parties.
+- These are isolated backend and mocked tests only. No live Telegram account, wallet, production DB, or FadeHost service was used.
