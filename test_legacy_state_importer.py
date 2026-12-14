@@ -87,5 +87,12 @@ class LegacyStateImporterTests(unittest.TestCase):
             validate_legacy_state(state)
 
 
+    def test_unknown_active_trade_key_fails_closed(self):
+        state = self.valid_state()
+        state["active_trade"]["unexpected_runtime_field"] = "unknown"
+        with self.assertRaises(ValueError):
+            validate_legacy_state(state)
+
+
 if __name__ == "__main__":
     unittest.main()
