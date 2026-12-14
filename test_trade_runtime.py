@@ -112,6 +112,31 @@ class TradeRuntimeTests(unittest.TestCase):
                 self.assertIn(outcome, event["details_json"])
                 self.assertEqual(queued, 2)
 
+    def test_finalize_rejects_close_reason_that_conflicts_with_outcome(self):
+        record = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "entry",
+            public_allowed=False, db_path=self.db,
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            trade_runtime.finalize_trade(
+                trade_id=record["trade"]["id"], outcome="SL", points=-10,
+                close_price=1991, close_reason="TP1_BE_PROTECTED",
+                message_text="exact result", db_path=self.db,
+            )
+
+    def test_event_outcome_must_match_specialized_event_type(self):
+        record = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "entry",
+            public_allowed=False, db_path=self.db,
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            trade_runtime.enqueue_trade_update(
+                trade_id=record["trade"]["id"], event_key="mismatched:exit",
+                event_type="early_exit", message_text="exact result",
+                details={"outcome": "FRIDAY_PROTECTION", "reason_code": "EARLY_EXIT"},
+                db_path=self.db,
+            )
+
     def test_finalize_requires_controlled_close_reason_code(self):
         record=trade_runtime.create_signal_record(
             self.result(),"2026-12-14T10:00:00Z","entry",
