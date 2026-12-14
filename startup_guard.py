@@ -1,8 +1,10 @@
 """Fail-closed startup preflight for the legacy JSON trade state.
 
-This module is not wired into bot.py. It never creates, rewrites, or migrates
-the state file. Missing state is blocked by default and can be treated as a
-fresh install only when an operator explicitly opts in.
+The development-branch bot calls this before starting signal generation.
+The live FadeHost deployment has not been updated or validated with this guard.
+It never creates, rewrites, or migrates the state file. Missing state is
+blocked by default and can be treated as a fresh install only when an operator
+explicitly opts in.
 """
 from __future__ import annotations
 
