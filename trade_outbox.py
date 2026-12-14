@@ -196,6 +196,30 @@ def get_notification(notification_id: int, *, db_path: Optional[str] = None) -> 
         return dict(row) if row else None
 
 
+def list_uncertain_notifications(owner_telegram_id: int, *, limit: int = 5,
+                                 db_path: Optional[str] = None) -> list[dict]:
+    """List ambiguous trade-notification sends for the active owner only."""
+    if type(owner_telegram_id) is not int or owner_telegram_id <= 0:
+        raise PermissionError("An active owner account is required")
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("limit must be between 1 and 20")
+    with admin_database.connect(db_path) as conn:
+        owner = conn.execute(
+            "SELECT 1 FROM admins WHERE telegram_id=? AND role='owner' AND is_active=1",
+            (owner_telegram_id,),
+        ).fetchone()
+        if owner is None:
+            raise PermissionError("Only the active owner may inspect uncertain notifications")
+        rows = conn.execute(
+            """SELECT id,trade_id,channel_type,notification_type,message_text,
+                      attempts,last_error,created_at_utc
+               FROM trade_notifications WHERE status='uncertain'
+               ORDER BY id LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 
 def _require_owner_and_audit(conn, owner_telegram_id: int, action: str,
                              notification_id: int, details: dict) -> None:
