@@ -253,3 +253,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Regression tests cover active-owner-only listing, invalid list limits, existing outbox owner reconciliation, and publication-pointer conflict rollback.
 - This improves operator reconciliation only. The outbox sender remains disconnected from the legacy `bot.py` lifecycle, and the console remains unregistered. No live message delivery path changed.
 - The startup-guard module documentation now accurately distinguishes development-branch wiring from the unmodified FadeHost deployment.
+
+
+### 16. Startup channel-connectivity message and restart diagnosis
+
+- In the current development-branch `bot.py`, `Application.post_init` calls `test_channels(app)` before starting the market monitor.
+- `test_channels` sends the existing text **«قنواتنا متصلة بنجاح»** once to the public channel and once to VIP on every successful application startup. This explains why the two channel messages reappear after a process restart; it is an intentional startup hook, not a trade signal or a market-monitor tick.
+- The function catches and logs send errors independently. It does not persist a "connectivity message already sent" marker and does not deduplicate across restarts.
+- This code path explains the repeated messages, but it does **not** identify why FadeHost restarted. The restart cause must be correlated with host lifecycle events and process logs (exit code, signal, memory/resource limit, health check, deployment/restart action, or uncaught exception).
+- No message template or runtime behavior was changed in this review. A future change to suppress or deduplicate the connectivity notice requires explicit owner approval and should preserve a deliberate manual health-check path.
