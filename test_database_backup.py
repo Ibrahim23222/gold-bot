@@ -56,6 +56,18 @@ class DatabaseBackupTests(unittest.TestCase):
             )
         self.assertEqual(target.read_bytes(), b"keep-this")
 
+    def test_restore_refuses_to_replace_existing_empty_target_without_flag(self):
+        backup = database_backup.create_backup(
+            source_path=self.source, backup_dir=str(self.root / "backups")
+        )
+        target = self.root / "empty-existing.sqlite3"
+        target.write_bytes(b"")
+        with self.assertRaises(FileExistsError):
+            database_backup.restore_backup(
+                backup_path=backup["path"], target_path=str(target)
+            )
+        self.assertEqual(target.read_bytes(), b"")
+
     def test_corrupt_backup_is_rejected(self):
         corrupt = self.root / "corrupt.sqlite3"
         corrupt.write_bytes(b"not a sqlite database")
