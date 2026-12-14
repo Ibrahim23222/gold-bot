@@ -440,7 +440,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - `vip_membership.py` applies the same rule to uncertain, retryable, and terminal membership-action error fields. Only known exception classes from expected operation prefixes are retained; all other values become a fixed generic label.
 - `trade_outbox.py` now enforces the same persistence-boundary rule for retryable, uncertain, and dead trade notifications; raw caller-supplied text cannot be written to `last_error`.
 - Added regression tests that pass simulated authorization/header/provider-response secrets directly to all three persistence helpers and verify that no supplied sensitive text is stored.
-- Latest validation is pending for the newest trade-outbox hardening commit; previous report/VIP helper validation passed on Python 3.10, 3.11, and 3.12.
+- The first matrix run exposed a missing safe exception-class allowlist entry for `TimeoutError`; the allowlist was corrected without permitting arbitrary text. At code/test head **dc2835b0ebbe3eba713471f64221fcdea630acb1**, push run **49224678170** and PR run **49224687590** both passed compile and all unit tests on Python 3.10, 3.11, and 3.12.
 - These are isolated unit tests; no Telegram account, production database, or FadeHost process was used.
 
 ### 34. Payment, referral, trade, and admin audit review
