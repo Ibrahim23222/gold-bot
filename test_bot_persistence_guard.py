@@ -113,6 +113,19 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 bot.save_state()
         writer.assert_not_called()
 
+    def test_market_monitor_does_not_start_or_reconnect_after_latch(self):
+        bot.PERSISTENCE_GUARD.trip(OSError("previous disk failure"))
+        with mock.patch.object(bot.asyncio, "create_subprocess_exec") as spawn:
+            with self.assertRaises(PersistenceError):
+                asyncio.run(bot.monitor_market_data(None))
+        spawn.assert_not_called()
+
+    def test_shutdown_skips_state_write_after_latch(self):
+        bot.PERSISTENCE_GUARD.trip(OSError("previous disk failure"))
+        with mock.patch.object(bot, "atomic_write_json") as writer:
+            asyncio.run(bot.post_shutdown(types.SimpleNamespace(bot_data={})))
+        writer.assert_not_called()
+
     def test_startup_refuses_to_load_state_while_marker_exists(self):
         bot.write_failure_marker(str(self.state_path), "unresolved lifecycle write")
         with self.assertRaises(PersistenceError):
