@@ -240,3 +240,16 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 
 
 - Report metrics are now frozen once a Telegram delivery enters `sending`, `uncertain`, or `sent`. This prevents a later ledger/report refresh from changing the stored figures while the channel may already contain an earlier report. Explicit `retryable` states remain refreshable because Telegram has explicitly rejected the send.
+
+
+
+### 15. Owner reconciliation for ambiguous trade notifications
+
+- `trade_outbox.py` now exposes an active-owner-only read path for uncertain trade notifications. It returns a bounded list and rejects support/admin accounts.
+- The private `/goldadmin` console displays the trade ID, channel, notification type, short message preview, attempt count, and last error.
+- If the message exists, the owner must enter its actual Telegram message ID. For entry notifications, the outbox acknowledgement and channel publication pointer are restored in one SQLite transaction; a conflicting pointer rolls the transaction back and leaves the notification uncertain.
+- If the message is absent, the owner may explicitly authorize retry after inspecting the target channel. The action is audited and changes the row to retryable; the console itself does not send the message.
+- Pending text-input prompts are cleared when the owner starts a different reconciliation action, preventing a message ID intended for one workflow from being consumed by another.
+- Regression tests cover active-owner-only listing, invalid list limits, existing outbox owner reconciliation, and publication-pointer conflict rollback.
+- This improves operator reconciliation only. The outbox sender remains disconnected from the legacy `bot.py` lifecycle, and the console remains unregistered. No live message delivery path changed.
+- The startup-guard module documentation now accurately distinguishes development-branch wiring from the unmodified FadeHost deployment.
