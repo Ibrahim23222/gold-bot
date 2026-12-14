@@ -56,12 +56,15 @@ Required before integration:
 
 ### 2. Trade runtime operations span multiple database transactions
 
-`trade_runtime.create_signal_record` creates the trade, appends the creation event, and enqueues channel notifications through separate calls. `finalize_trade` closes the trade, records an event, then enqueues final notifications. These operations are idempotent in important places, but they are not one atomic transaction.
+`trade_runtime.create_signal_record`, `enqueue_trade_update`, and `finalize_trade` now use one `BEGIN IMMEDIATE` transaction each. Trade row changes, immutable lifecycle events, and all VIP/public outbox rows commit or roll back together. A failure during the second channel enqueue cannot leave a partially recorded signal, update, or final result.
 
-Required before live integration:
-- Crash-injection tests cover failures during entry outbox enqueue and final-result enqueue; retrying the same idempotent operation can repair missing notifications without changing signal identity or message text.
-- This is caller-driven recovery only. An autonomous startup/reconciliation worker is still required, and tests must expand to failures after every individual channel enqueue and Telegram acknowledgement boundary.
-- Prefer a single transaction for trade state, lifecycle event, and outbox insertion where feasible.
+The Telegram network call itself remains outside SQLite (it cannot participate in a DB transaction). After Telegram returns a message ID, `trade_outbox.mark_sent` atomically records the notification acknowledgement and, for entry messages, the channel publication pointer. If a conflicting publication ID exists, both DB writes roll back and the notification remains in-flight for expiry to uncertain/manual review.
+
+Automated crash-injection tests now verify rollback after the first channel outbox insert for entry, update, and final-result paths; retrying the same operation then repairs cleanly without duplicate trades/events or message-template changes. Separate tests verify atomic acknowledgement/publication persistence and conflict rollback.
+
+Remaining before live integration:
+- Add autonomous startup reconciliation for committed ledger/outbox rows and interrupted jobs; no automatic resend of uncertain Telegram sends.
+- Expand process-kill/restart tests around the network send boundary, including Telegram acceptance followed by lost response and the manual owner reconciliation path.
 - Ensure final-result delivery remains queued independently for VIP and public, including public results for VIP-only entries.
 
 ### 3. Telegram delivery has an unavoidable ambiguous-send window
