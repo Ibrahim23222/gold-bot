@@ -29,8 +29,8 @@ GitHub Actions runs the compile and unit-test suite on Python 3.10, 3.11 and 3.1
 
 ### Not yet production-integrated
 - The admin/payment system, trade ledger, outbox, reports, backup helpers and VIP membership worker are not started by `bot.py` yet.
-- Telegram payment UI, VIP invite/revoke, expiry worker, delivery worker and report scheduler remain pending.
-- Discount/referral tables are schema foundations only; reward creation, redemption, one-use and non-stacking enforcement remain pending.
+- Telegram payment UI, starting the VIP membership worker in bot.py, expiry scheduling, outbox delivery worker and report scheduler remain pending.
+- Discount/referral business rules are implemented in the isolated backend; payment and referral UI in Telegram is still pending.
 - Live trade monitoring still needs a carefully tested adapter that persists state before/after notifications without changing the existing Arabic message templates.
 - Backup files are plaintext SQLite. Production requires encrypted/off-host storage, restricted access and tested recovery procedures.
 - Smart Early Exit, Friday protection, high-impact news filter, SMC/ICT and VIP D1 chart/report remain pending.
