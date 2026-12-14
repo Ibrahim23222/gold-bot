@@ -86,3 +86,11 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - Trade, report, and VIP delivery records must contain only bounded operational classifications, not raw Telegram/provider exception bodies, authorization headers, request/response payloads, or credentials.
 - The report and VIP persistence helpers now enforce this at the database-write boundary. Known exception classes may be retained with a fixed generic operation label; all unrecognized text is replaced by a generic instruction to inspect a separately protected operational log.
 - The owner console does not display raw exception text. Do not copy secrets or customer/payment data into support messages or ordinary operational notes.
+
+
+## Stale invite cleanup after cancellation or expiry
+
+- If an owner-authorized VIP invite retry reaches the worker after its subscription has become inactive, the worker attempts to revoke the saved invite link before completing the action.
+- On successful revocation, the saved URL and expiry are cleared from both the action and matching membership record.
+- If Telegram rejects/fails the revocation, the action records a fixed manual-review warning and a pending membership is moved to `manual_review`. The link remains stored for controlled operator follow-up; it is not sent again automatically.
+- This is covered by mocked tests on the development branch. It does not prove real Telegram revocation behavior or production worker operation.
