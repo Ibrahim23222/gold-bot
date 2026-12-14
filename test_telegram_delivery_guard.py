@@ -1,5 +1,7 @@
 """Regression tests for Telegram accepted-then-client-error ambiguity."""
 import asyncio
+from contextlib import redirect_stdout
+from io import StringIO
 import importlib
 import sys
 import tempfile
@@ -63,6 +65,30 @@ class AmbiguousTelegramDeliveryTests(unittest.TestCase):
         self.assertTrue(bot.PERSISTENCE_GUARD.failed)
         self.assertTrue(failure_marker_path(bot.STATE_FILE).exists())
         self.assertIsNone(bot.active_trade)
+
+    def test_signal_log_does_not_expose_channel_or_message_ids(self):
+        sender = mock.AsyncMock(side_effect=[
+            SimpleNamespace(message_id=101),
+            SimpleNamespace(message_id=202),
+        ])
+        app = SimpleNamespace(bot=SimpleNamespace(send_message=sender))
+        result = {
+            "signal": "BUY", "entry": 2001.0, "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0, "take_profit": [2011.0, 2016.0, 2021.0],
+            "rsi": 55, "atr": 3.2,
+        }
+        output = StringIO()
+        with redirect_stdout(output):
+            asyncio.run(bot.publish_signal(
+                app, result, "2026-12-14T10:00:00+00:00", 2001.0
+            ))
+        rendered = output.getvalue()
+        self.assertIn("Original signal publication references saved.", rendered)
+        self.assertNotIn("101", rendered)
+        self.assertNotIn("202", rendered)
+        self.assertNotIn(str(bot.PUBLIC_CHANNEL), rendered)
+        self.assertNotIn(str(bot.VIP_CHANNEL), rendered)
+        self.assertEqual(sender.await_count, 2)
 
     def test_trade_result_accepted_then_client_error_stops_other_channel(self):
         bot.active_trade = {"message_ids": {}}
