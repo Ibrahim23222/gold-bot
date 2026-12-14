@@ -1,0 +1,64 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import admin_database
+import trade_runtime
+import trade_ledger
+
+
+class TradeRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.db=str(Path(self.tmp.name)/"runtime.sqlite3")
+        admin_database.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def result(self):
+        return {"signal":"BUY","entry":2001,"entry_zone":[2000,2002],
+            "stop_loss":1991,"take_profit":[2011,2016,2021]}
+
+    def test_signal_recording_is_idempotent_and_preserves_exact_message(self):
+        message="🥇 GOLD AI ELITE\nقالب الإشارة الأصلي"
+        first=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z",message,public_allowed=True,db_path=self.db)
+        second=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00+00:00",message,public_allowed=True,db_path=self.db)
+        self.assertEqual(first["trade"]["id"],second["trade"]["id"])
+        self.assertEqual(first["queued_channels"],["vip","public"])
+        with admin_database.connect(self.db) as conn:
+            trades=conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+            notifications=conn.execute("SELECT channel_type,message_text FROM trade_notifications ORDER BY channel_type").fetchall()
+        self.assertEqual(trades,1)
+        self.assertEqual(len(notifications),2)
+        self.assertTrue(all(row["message_text"]==message for row in notifications))
+
+    def test_updates_reply_only_to_channels_with_saved_entry_message(self):
+        record=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","original",public_allowed=True,db_path=self.db)
+        trade_id=record["trade"]["id"]
+        trade_ledger.mark_published(trade_id=trade_id,channel_type="vip",entry_message_id=1234,db_path=self.db)
+        queued=trade_runtime.enqueue_trade_update(
+            trade_id=trade_id,event_key="signal:tp1",event_type="tp1_reached",
+            message_text="🎯 TP1 original result template",price=2011,points=10,db_path=self.db)
+        self.assertEqual(len(queued),1)
+        self.assertEqual(queued[0]["channel_type"],"vip")
+        self.assertEqual(queued[0]["reply_to_message_id"],1234)
+
+    def test_final_result_is_idempotent_and_queued_to_published_channels(self):
+        record=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","original",public_allowed=True,db_path=self.db)
+        trade_id=record["trade"]["id"]
+        trade_ledger.mark_published(trade_id=trade_id,channel_type="vip",entry_message_id=100,db_path=self.db)
+        trade_ledger.mark_published(trade_id=trade_id,channel_type="public",entry_message_id=200,db_path=self.db)
+        first=trade_runtime.finalize_trade(trade_id=trade_id,outcome="TP1_BE",points=0,
+            close_price=2001,close_reason="TP1 then BE",message_text="existing final template",db_path=self.db)
+        second=trade_runtime.finalize_trade(trade_id=trade_id,outcome="TP1_BE",points=0,
+            close_price=2001,close_reason="TP1 then BE",message_text="existing final template",db_path=self.db)
+        self.assertEqual(first["queued_channels"],["vip","public"])
+        self.assertEqual(len(second["queued_channels"]),2)
+        with admin_database.connect(self.db) as conn:
+            rows=conn.execute("SELECT COUNT(*) FROM trade_notifications WHERE notification_type='final_result'").fetchone()[0]
+        self.assertEqual(rows,2)
+
+
+if __name__=="__main__":
+    unittest.main()
