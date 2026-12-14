@@ -50,26 +50,27 @@ def claim_next_action(*, db_path: Optional[str]=None, lease_seconds: int=90) -> 
     lease=_iso(now+timedelta(seconds=lease_seconds))
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        expired=conn.execute("""SELECT id,action_type,invite_link FROM vip_membership_actions
-            WHERE status='sending' AND lease_until_utc<=?""",(now_text,)).fetchall()
+        expired=conn.execute("""SELECT id,action_type FROM vip_membership_actions
+            WHERE status IN ('sending','link_created')
+              AND lease_until_utc IS NOT NULL AND lease_until_utc<=?""",(now_text,)).fetchall()
         for row in expired:
-            if row["action_type"]=="create_invite" and not row["invite_link"]:
+            if row["action_type"]=="create_invite":
+                # The worker may have died before, during, or after Telegram
+                # accepted the private message. A known invite link does not
+                # prove whether the message was delivered; quarantine it.
                 status="uncertain"
-                error="worker lease expired while invite-link creation result was unknown"
+                error="worker lease expired during private invite delivery; outcome unknown"
             else:
                 status="retryable"
-                error="worker lease expired; action is safe to retry"
+                error="worker lease expired during membership removal"
             conn.execute("""UPDATE vip_membership_actions SET status=?,claim_token=NULL,
-                lease_until_utc=NULL,last_error=? WHERE id=? AND status='sending'""",
+                lease_until_utc=NULL,last_error=? WHERE id=? AND status IN ('sending','link_created')""",
                 (status,error,row["id"]))
-        # A link_created action may still be owned by a worker that is
-        # delivering the private message. Do not let another worker claim it
-        # until that worker's lease has expired (or it explicitly released it).
+        # Invite delivery is never reclaimed automatically after a worker
+        # lease expires. Only an owner-reviewed retry can move it to retryable.
         candidates=conn.execute("""SELECT * FROM vip_membership_actions
             WHERE status IN ('pending','retryable')
-               OR (status='link_created'
-                   AND (lease_until_utc IS NULL OR lease_until_utc<=?))
-            ORDER BY id""",(now_text,)).fetchall()
+            ORDER BY id""").fetchall()
         row=None
         for candidate in candidates:
             try:
@@ -83,7 +84,7 @@ def claim_next_action(*, db_path: Optional[str]=None, lease_seconds: int=90) -> 
         token=uuid.uuid4().hex
         cur=conn.execute("""UPDATE vip_membership_actions SET status='sending',
             attempts=attempts+1,claim_token=?,lease_until_utc=?
-            WHERE id=? AND status IN ('pending','retryable','link_created')""",
+            WHERE id=? AND status IN ('pending','retryable')""",
             (token,lease,row["id"]))
         if cur.rowcount!=1:
             return None
@@ -384,17 +385,45 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
             except (TypeError,ValueError):
                 valid=False
     if valid:
+        approved_at=_now()
+        subscription_id=int(row["subscription_id"])
         await bot.approve_chat_join_request(chat_id=channel,user_id=user_id)
+        still_authorized=False
+        checked_at=_now()
         with admin_database.connect(db_path) as conn:
-            conn.execute("UPDATE vip_memberships SET status='joined',joined_at_utc=?,updated_at_utc=? WHERE telegram_id=? AND invite_link=?",
-                (_iso(_now()),_iso(_now()),user_id,invite_link))
+            conn.execute("BEGIN IMMEDIATE")
+            active=conn.execute("""SELECT id FROM subscriptions
+                WHERE telegram_id=? AND status='active'
+                  AND starts_at_utc<=? AND ends_at_utc>?
+                ORDER BY ends_at_utc DESC LIMIT 1""",
+                (user_id,_iso(checked_at),_iso(checked_at))).fetchone()
+            if active is not None:
+                still_authorized=True
+                conn.execute("""UPDATE vip_memberships SET subscription_id=?,
+                    status='joined',joined_at_utc=?,removed_at_utc=NULL,
+                    updated_at_utc=?,last_error=NULL
+                    WHERE telegram_id=? AND invite_link=?""",
+                    (active["id"],_iso(approved_at),_iso(checked_at),user_id,invite_link))
+            else:
+                conn.execute("""UPDATE vip_memberships SET status='manual_review',
+                    last_error='inactive subscription detected after join approval; removal queued',
+                    updated_at_utc=? WHERE telegram_id=? AND invite_link=?""",
+                    (_iso(checked_at),user_id,invite_link))
+                # Approval already reached Telegram. Queue a fresh removal
+                # event even if cancellation had an older removal in flight;
+                # that older kick may have completed before this approval.
+                conn.execute("""INSERT INTO vip_membership_actions(
+                    action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+                ) VALUES(?,?,?,'remove_member','pending',?)""",
+                    (f"vip:{subscription_id}:post-approval-remove:{uuid.uuid4().hex}",
+                     subscription_id,user_id,_iso(checked_at)))
         try:
             await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
         except Exception:
-            # Join authorization is already recorded; a leaked link remains
-            # protected by the per-user join-request check.
+            # Join authorization is bound to the exact user and DB state. The
+            # revoked/expired link is still checked on every later request.
             pass
-        return True
+        return still_authorized
     await bot.decline_chat_join_request(chat_id=chat_id,user_id=user_id)
     return False
 
