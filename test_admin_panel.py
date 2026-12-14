@@ -292,8 +292,12 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 with sqlite3.connect(db_path) as conn:
                     count = conn.execute("SELECT COUNT(*) FROM subscriptions WHERE payment_request_id=?", (req["payment_request_id"],)).fetchone()[0]
                     status = conn.execute("SELECT status FROM subscriptions WHERE payment_request_id=?", (req["payment_request_id"],)).fetchone()[0]
+                    create_action = conn.execute("SELECT status FROM vip_membership_actions WHERE subscription_id=? AND action_type='create_invite'",(sub["subscription_id"],)).fetchone()[0]
+                    remove_action = conn.execute("SELECT status FROM vip_membership_actions WHERE subscription_id=? AND action_type='remove_member'",(sub["subscription_id"],)).fetchone()[0]
                     self.assertEqual(count, 1)
                     self.assertEqual(status, "cancelled")
+                    self.assertEqual(create_action, "done")
+                    self.assertEqual(remove_action, "pending")
                     audit_count = conn.execute("SELECT COUNT(*) FROM admin_logs WHERE action IN ('payment_confirmed_and_subscription_created','subscription_extended','subscription_cancelled')").fetchone()[0]
                     self.assertEqual(audit_count, 3)
             finally:
