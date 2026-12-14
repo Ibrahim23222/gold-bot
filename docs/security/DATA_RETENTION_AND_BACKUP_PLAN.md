@@ -1,0 +1,56 @@
+# Data Retention, Erasure, and Backup Protection Plan
+
+Status: design-only. This document does not enable deletion, encryption, backup upload, or production jobs.
+
+## 1. Current state
+
+- The admin SQLite database contains account identifiers and profile fields, subscription records, payment requests and chain-verification metadata, referral/discount records, operational notifications, and audit events.
+- Payment requests retain the TXID, sender/receiver addresses, amount, token contract, network/chain metadata, and receiver-address snapshot needed for reconciliation and accounting.
+- Audit details have been minimized in the development branch: payment confirmation does not duplicate TXID or customer Telegram ID; referral reward events do not duplicate beneficiary IDs; user block events redact the customer ID; payment rejection and subscription events record that a reason was supplied without copying the free-form reason into audit details.
+- Local backup files are currently plaintext. Local file permissions and integrity checks do not provide encryption, off-host disaster recovery, or protection from a compromised host administrator.
+- No retention durations are configured or assumed by this plan.
+
+## 2. Data classes and retention decision required
+
+| Data class | Examples | Proposed handling | Retention decision |
+| --- | --- | --- | --- |
+| Account/profile | Telegram ID, username, first/last name, blocked status | Collect only fields needed for account support and subscription delivery; remove or anonymize when no longer needed and no active entitlement or hold remains | Owner/accounting/legal review required |
+| Payment evidence | TXID, sender/receiver addresses, amount, contract, chain status, timestamps, receiver snapshot | Preserve the minimum evidence needed to reconcile payments, prevent duplicate claims, resolve disputes, and satisfy applicable accounting obligations | Must be set with qualified local advice before production |
+| Subscription/access | Package, start/end, status, VIP membership action | Retain while access is active and for the approved post-expiry dispute/accounting window | Owner decision required |
+| Audit/security events | Actor, action, internal target, timestamp, limited reason metadata | Append-only; avoid copying customer identifiers, secrets, TXIDs, wallet addresses, or free-form user content into details | Set a review window; do not silently delete security evidence |
+| Delivery/operational records | Outbox text, Telegram message IDs, retry/error states | Keep only as long as required for reconciliation, reliability analysis, and incident review; redact provider error strings before display | Owner decision required |
+| Secrets | Bot token, integration/bootstrap secrets, backup encryption keys | Never store in database, source control, logs, or backup metadata; use a dedicated secret manager/environment injection | Rotate on exposure and on a documented schedule |
+
+## 3. Erasure workflow — not implemented
+
+1. Accept an authenticated owner request and identify the account internally.
+2. Check active subscriptions, unsettled payment requests, disputes, fraud/duplicate-payment investigations, legal holds, and any applicable recordkeeping obligations.
+3. Produce a dry-run report listing affected tables and dependent records without changing data.
+4. Separate profile data from records that must be retained. Where permitted, delete or anonymize profile fields while retaining the minimum payment/accounting evidence under a non-public internal reference.
+5. Apply the approved changes transactionally with foreign-key and referential-integrity checks. Never cascade-delete payment evidence or audit events by default.
+6. Write a minimal audit event containing the action, actor, timestamp, and internal request reference; do not reinsert the deleted Telegram ID or free-form personal data into the audit event.
+7. Verify that active access is revoked where required, that no orphan rows remain, and that user-facing systems no longer expose erased profile data.
+8. Propagate deletion/anonymization to backups according to their lifecycle. If immediate selective deletion from immutable backups is impractical, document the backup expiry window and prevent restoration from reintroducing erased data without replaying the erasure ledger.
+9. Record completion and any retained categories with the reason and approved retention basis.
+
+No automated erasure endpoint or retention scheduler may be enabled until the owner approves a table-by-table retention schedule and a qualified review confirms the applicable obligations.
+
+## 4. Encrypted off-host backup target architecture — not implemented
+
+- Generate a fresh data-encryption key for each backup; use authenticated encryption from a vetted cryptographic library (for example AES-256-GCM) and a unique nonce per encryption key.
+- Wrap each data key with a key-encryption key held in a separate managed key service or equivalent isolated secret manager. The decryption key must not live beside the backup or solely on the same FadeHost volume.
+- Encrypt before transfer. Avoid plaintext staging files; use restrictive temporary-file permissions and securely remove temporary plaintext after successful verification.
+- Upload to a separate account/provider with private access, TLS, least-privilege credentials, versioning/object lock where supported, and a documented retention/lifecycle policy.
+- Store only non-sensitive backup metadata (backup ID, creation time, schema version, ciphertext checksum, encryption key version, and integrity result). Never put bot tokens, wallet private keys, customer IDs, TXIDs, or raw payment data in object names or metadata.
+- Verify ciphertext checksum and authenticated decryption in an isolated restore environment; run SQLite integrity checks and application-level reconciliation before accepting a restore.
+- Test key rotation, revoked credentials, unavailable key service, partial upload, corrupted ciphertext, and recovery from a separate operator identity.
+- Define backup frequency, recovery-point objective, recovery-time objective, retention, and deletion propagation only after the owner approves the operational and recordkeeping requirements.
+
+## 5. Release gates
+
+- Approved retention schedule by data class and recordkeeping basis.
+- Approved erasure and legal-hold process with dry-run and rollback tests.
+- Encrypted off-host backup implementation with separate key custody.
+- Successful isolated restore drill and reconciliation report.
+- Monitoring for backup age, upload failures, integrity failures, and restore readiness.
+- Explicit owner approval before any production data mutation or FadeHost integration.
