@@ -18,7 +18,13 @@ from telegram.ext import (
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from analysis_engine import analyze_gold
 from startup_guard import StartupStateBlocked, require_valid_startup_state
-from state_persistence import PersistenceError, TradingPersistenceGuard, atomic_write_json
+from state_persistence import (
+    PersistenceError,
+    TradingPersistenceGuard,
+    atomic_write_json,
+    ensure_no_failure_marker,
+    write_failure_marker,
+)
 
 
 # ==========================================
@@ -78,6 +84,14 @@ def save_state():
         atomic_write_json(STATE_FILE, state)
     except PersistenceError as exc:
         PERSISTENCE_GUARD.trip(exc)
+        try:
+            write_failure_marker(STATE_FILE, repr(exc))
+        except PersistenceError:
+            logging.critical(
+                "Could not persist the failure marker; automatic restart safety "
+                "cannot be guaranteed.",
+                exc_info=True
+            )
         logging.critical(
             "PERSISTENCE FAILURE: trading is latched off until process restart "
             "and successful state validation.",
@@ -97,6 +111,8 @@ def load_state():
     # A missing state file is not silently treated as a fresh install.
     # The owner must explicitly set GOLD_AI_ALLOW_EMPTY_STATE=1 for that case.
     allow_empty_state = os.getenv("GOLD_AI_ALLOW_EMPTY_STATE") == "1"
+
+    ensure_no_failure_marker(STATE_FILE)
 
     try:
         preview = require_valid_startup_state(
