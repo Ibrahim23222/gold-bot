@@ -218,7 +218,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 return
             raise ValueError("إجراء غير معروف")
         except Exception as exc:
-            await query.edit_message_text(f"تعذر تنفيذ العملية: {str(exc)[:300]}")
+            await query.edit_message_text("تعذر تنفيذ العملية. راجع السجل التشغيلي الداخلي.")
 
     async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
         if not _is_owner(update,owner_telegram_id):
@@ -235,7 +235,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     f"تم تسجيل الإشعار #{trade_id} كمرسل برقم الرسالة {message_id}.")
             except Exception as exc:
                 await update.effective_message.reply_text(
-                    f"تعذر المطابقة: {str(exc)[:250]} أرسل رقم رسالة صحيحاً بعد التحقق.")
+                    "تعذر المطابقة. تحقق من رقم الرسالة ثم راجع السجل التشغيلي الداخلي.")
             return
         report_id=context.user_data.get("owner_console_report_sent_id")
         if report_id is not None:
@@ -251,7 +251,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     f"تم تسجيل التقرير #{report_id} كمرسل برقم الرسالة {message_id}.")
             except Exception as exc:
                 await update.effective_message.reply_text(
-                    f"تعذر المطابقة: {str(exc)[:250]} أرسل رقم رسالة صحيحاً بعد التحقق.")
+                    "تعذر المطابقة. تحقق من رقم الرسالة ثم راجع السجل التشغيلي الداخلي.")
             return
         target_id=context.user_data.get("owner_console_reject_payment_id")
         if target_id is None:
@@ -262,7 +262,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             context.user_data.pop("owner_console_reject_payment_id",None)
             await update.effective_message.reply_text(f"تم رفض طلب الدفع #{target_id} وتحرير الخصم المرتبط به إن وجد.")
         except Exception as exc:
-            await update.effective_message.reply_text(f"تعذر رفض الطلب: {str(exc)[:300]} أرسل سبباً صحيحاً للمحاولة مجدداً.")
+            await update.effective_message.reply_text("تعذر رفض الطلب. تحقق من سبب الرفض ثم راجع السجل التشغيلي الداخلي.")
 
     application.add_handler(CommandHandler("goldadmin",show_console))
     application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:|report:|trade:)"))
