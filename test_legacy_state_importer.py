@@ -52,6 +52,40 @@ class LegacyStateImporterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_legacy_state(state)
 
+    def test_current_stop_must_match_protection_stage(self):
+        state = self.valid_state()
+        state["active_trade"]["current_stop"] = 2001
+        with self.assertRaises(ValueError):
+            validate_legacy_state(state)
+
+    def test_tp1_protection_state_is_valid(self):
+        state = self.valid_state()
+        state["active_trade"]["current_stop"] = 2001
+        state["active_trade"]["next_target"] = 1
+        state["active_trade"]["protection_stage"] = 1
+        result = validate_legacy_state(state)
+        self.assertEqual(result["active_trade"]["protection_stage"], 1)
+
+    def test_tp2_protection_state_is_valid(self):
+        state = self.valid_state()
+        state["active_trade"]["current_stop"] = 2011
+        state["active_trade"]["next_target"] = 2
+        state["active_trade"]["protection_stage"] = 2
+        result = validate_legacy_state(state)
+        self.assertEqual(result["active_trade"]["current_stop"], 2011.0)
+
+    def test_active_trade_requires_last_signal_candle(self):
+        state = self.valid_state()
+        state["last_signal_candle"] = None
+        with self.assertRaises(ValueError):
+            validate_legacy_state(state)
+
+    def test_public_count_requires_date(self):
+        state = self.valid_state()
+        state["public_signals_date"] = None
+        with self.assertRaises(ValueError):
+            validate_legacy_state(state)
+
 
 if __name__ == "__main__":
     unittest.main()
