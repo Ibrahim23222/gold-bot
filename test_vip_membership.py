@@ -50,6 +50,25 @@ class VipMembershipTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+
+    def test_link_created_action_is_not_reclaimed_before_lease_expires(self):
+        claimed=vip_membership.claim_next_action(db_path=self.db,lease_seconds=90)
+        self.assertIsNotNone(claimed)
+        future=(datetime.now(timezone.utc)+timedelta(seconds=120)).isoformat()
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""UPDATE vip_membership_actions
+                SET status='link_created',invite_link=?,lease_until_utc=?
+                WHERE id=?""",("https://t.me/+ONE_TIME_TEST_LINK",future,claimed["id"]))
+        self.assertIsNone(vip_membership.claim_next_action(db_path=self.db))
+        past=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
+        with admin_database.connect(self.db) as conn:
+            conn.execute("UPDATE vip_membership_actions SET lease_until_utc=? WHERE id=?",
+                (past,claimed["id"]))
+        retry=vip_membership.claim_next_action(db_path=self.db)
+        self.assertIsNotNone(retry)
+        self.assertEqual(retry["id"],claimed["id"])
+        self.assertEqual(retry["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
+
     def test_invite_is_join_request_and_is_sent_privately(self):
         bot=FakeBot()
         result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
