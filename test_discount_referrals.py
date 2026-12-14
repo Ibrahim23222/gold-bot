@@ -42,6 +42,10 @@ class DiscountReferralTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             discount_referrals.create_payment_request_with_discount(1001,"monthly",discount_code="SAVE20",referral_reward_code="REFTEST")
 
+    def test_full_discount_is_rejected_because_paid_subscriptions_require_positive_payment(self):
+        with self.assertRaises(ValueError):
+            discount_referrals.create_discount_code(123456789,"FREE100",100,max_uses=1)
+
     def test_discounted_payment_audit_omits_customer_identifier(self):
         discount_referrals.create_discount_code(123456789,"AUDIT20",20,max_uses=1)
         request=discount_referrals.create_payment_request_with_discount(
