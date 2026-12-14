@@ -17,6 +17,16 @@ import admin_database
 UTC = timezone.utc
 MAX_ATTEMPTS = 8
 MAX_BACKOFF_SECONDS = 3600
+_SAFE_EXCEPTION_TYPES = {"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimedOut","NetworkError","TelegramError"}
+
+
+def _safe_delivery_error(error: str) -> str:
+    """Persist only a known exception class paired with a fixed description."""
+    if isinstance(error,str):
+        exception_type,separator,description=error.partition(": ")
+        if separator and description=="Telegram delivery failed" and exception_type in _SAFE_EXCEPTION_TYPES:
+            return f"{exception_type}: Telegram delivery failed"
+    return "Telegram delivery failed; inspect protected operational logs"
 
 
 def _now() -> datetime:
@@ -142,7 +152,7 @@ def mark_sent(notification_id: int, claim_token: str, telegram_message_id: int,
 def mark_retryable(notification_id: int, claim_token: str, error: str,
                    *, db_path: Optional[str] = None) -> bool:
     token = _text(claim_token, "claim token", 64)
-    reason = _text(error, "error", 500)
+    reason = _safe_delivery_error(error)
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("""SELECT attempts FROM trade_notifications
@@ -167,7 +177,7 @@ def mark_retryable(notification_id: int, claim_token: str, error: str,
 def mark_uncertain(notification_id: int, claim_token: str, reason: str,
                    *, db_path: Optional[str] = None) -> bool:
     token = _text(claim_token, "claim token", 64)
-    message = _text(reason, "uncertain reason", 500)
+    message = _safe_delivery_error(reason)
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute("""UPDATE trade_notifications SET status='uncertain',
