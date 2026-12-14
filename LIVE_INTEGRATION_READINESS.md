@@ -113,3 +113,18 @@ Required before deployment:
 ## Acceptance gate
 
 Do not merge or deploy until every blocker above has an implementation, automated tests, reviewed recovery behavior, and a documented owner-approved operational procedure. No item in this review changes the live bot or its message templates.
+
+
+### 6. State persistence failure handling is being isolated before bot wiring
+
+A standalone `state_persistence.py` primitive now performs same-directory temporary-file writes, UTF-8 JSON serialization with non-finite numbers rejected, file flush/fsync, atomic replacement, and parent-directory fsync. It raises `PersistenceError` on every reported failure instead of logging and silently returning. Unit tests cover successful replacement, serialization rejection, write/fsync failure, and replace failure preserving the previous state file.
+
+**Important boundary:** this primitive is not yet called by `bot.py`. It is not evidence that the running bot now stops safely on a persistence failure. The next integration change must:
+- Replace the existing swallowed exception in `save_state()` with explicit failure propagation.
+- Put the bot into a latched persistence-failed state and stop processing market ticks, signal generation, and trade transitions; a transient monitor-loop retry must not resume trading in the same process.
+- Avoid sending a trade-result notification and then continuing as if its state transition were durably recorded. The Telegram send boundary requires separate uncertain-delivery reconciliation.
+- Ensure shutdown does not mask the original persistence failure or imply a successful final save.
+- Add bot-level tests for failed daily quota reset, entry persistence, TP/protection persistence, stop-loss/final close persistence, and shutdown persistence.
+- Confirm filesystem/directory fsync behavior on the actual FadeHost persistent volume before relying on durability guarantees.
+
+Until these integration tests and the sanitized real FadeHost state review are complete, do not deploy this helper or connect the new ledger/outbox to the live bot.
