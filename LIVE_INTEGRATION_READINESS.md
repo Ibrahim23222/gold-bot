@@ -299,3 +299,13 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The first CI attempt exposed a fixture-time overlap with the independent scheduled-report worker (the selected timestamp correctly triggered two report sends). The test clock was moved to 00:05 Asia/Riyadh, before the daily report window; no production code change was needed.
 - GitHub Actions push run **49213489695** and pull-request run **49213495865** passed compile and unit tests on Python 3.10, 3.11, and 3.12.
 - This remains an isolated fake-transport test. It does not start the worker from `bot.py`, use real Telegram credentials, or prove FadeHost deployment readiness.
+
+### 19. SQLite backup/restore filesystem hardening
+
+- Backup source, backup files, and restore targets are required to be regular non-symlink files. A symlinked backup directory is rejected.
+- Backup directories are created/restricted to mode `0700`; backup and restored database files use mode `0600`.
+- Backup and restore now explicitly read the result of SQLite `PRAGMA integrity_check` and refuse to promote a copy unless it returns `ok`.
+- The completed temporary database file is fsynced before atomic replacement, and the containing directory is fsynced after replacement.
+- Restore refuses a symlink target even when overwrite is explicitly allowed.
+- Added regression coverage for symlink source/directory/target, symlink entries in backup listings, restrictive directory/file permissions, round-trip integrity, and existing retention/overwrite behavior.
+- These controls improve local filesystem handling; they do not encrypt database contents, create an off-host copy, protect against a compromised host/root account, or prove FadeHost storage durability. Production backup encryption, off-host retention, access control, and a real restore drill remain mandatory.
