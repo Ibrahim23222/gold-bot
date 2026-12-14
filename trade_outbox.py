@@ -6,6 +6,7 @@ accepted a message before the process lost its response.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -171,3 +172,97 @@ def get_notification(notification_id: int, *, db_path: Optional[str] = None) -> 
     with admin_database.connect(db_path) as conn:
         row = conn.execute("SELECT * FROM trade_notifications WHERE id=?", (notification_id,)).fetchone()
         return dict(row) if row else None
+
+
+
+def _require_owner_and_audit(conn, owner_telegram_id: int, action: str,
+                             notification_id: int, details: dict) -> None:
+    if type(owner_telegram_id) is not int or owner_telegram_id <= 0:
+        raise PermissionError("An active owner account is required")
+    owner = conn.execute(
+        "SELECT 1 FROM admins WHERE telegram_id=? AND role='owner' AND is_active=1",
+        (owner_telegram_id,),
+    ).fetchone()
+    if owner is None:
+        raise PermissionError("Only the active owner may reconcile uncertain notifications")
+    conn.execute(
+        """INSERT INTO admin_logs(
+            admin_telegram_id,action,target_type,target_id,details,created_at
+        ) VALUES(?,?,?,?,?,?)""",
+        (owner_telegram_id, action, "trade_notification", str(notification_id),
+         json.dumps(details, ensure_ascii=False, sort_keys=True), _iso(_now())),
+    )
+
+
+def resolve_uncertain_as_sent(owner_telegram_id: int, notification_id: int,
+                              telegram_message_id: int, *,
+                              db_path: Optional[str] = None) -> dict:
+    """Owner confirms a message exists in Telegram and records its message ID."""
+    if type(notification_id) is not int or notification_id <= 0:
+        raise ValueError("Invalid notification ID")
+    if type(telegram_message_id) is not int or telegram_message_id <= 0:
+        raise ValueError("Invalid Telegram message ID")
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_owner_and_audit(
+            conn, owner_telegram_id, "uncertain_notification_confirmed_sent",
+            notification_id, {"telegram_message_id": telegram_message_id},
+        )
+        row = conn.execute(
+            "SELECT status,telegram_message_id FROM trade_notifications WHERE id=?",
+            (notification_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Notification not found")
+        if row["status"] != "uncertain":
+            raise ValueError("Only uncertain notifications can be reconciled as sent")
+        if row["telegram_message_id"] is not None and row["telegram_message_id"] != telegram_message_id:
+            raise ValueError("Notification already has a different Telegram message ID")
+        conn.execute(
+            """UPDATE trade_notifications SET status='sent',telegram_message_id=?,
+                sent_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+                WHERE id=? AND status='uncertain'""",
+            (telegram_message_id, _iso(_now()), notification_id),
+        )
+        updated = conn.execute(
+            "SELECT * FROM trade_notifications WHERE id=?", (notification_id,)
+        ).fetchone()
+        return dict(updated)
+
+
+def authorize_uncertain_retry(owner_telegram_id: int, notification_id: int,
+                              confirmation: str, reason: str, *,
+                              db_path: Optional[str] = None) -> dict:
+    """Owner-only retry after manually confirming the message was not delivered.
+
+    The explicit confirmation phrase is a guard against accidental retries.
+    It does not replace the owner's required manual channel inspection.
+    """
+    if type(notification_id) is not int or notification_id <= 0:
+        raise ValueError("Invalid notification ID")
+    if confirmation != "I_CONFIRMED_NOT_SENT":
+        raise PermissionError("Explicit not-sent confirmation is required")
+    explanation = _text(reason, "owner reconciliation reason", 500)
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_owner_and_audit(
+            conn, owner_telegram_id, "uncertain_notification_retry_authorized",
+            notification_id, {"reason": explanation, "manual_not_sent_confirmation": True},
+        )
+        row = conn.execute(
+            "SELECT status FROM trade_notifications WHERE id=?", (notification_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Notification not found")
+        if row["status"] != "uncertain":
+            raise ValueError("Only uncertain notifications can be authorized for retry")
+        conn.execute(
+            """UPDATE trade_notifications SET status='retryable',available_at_utc=?,
+                claim_token=NULL,lease_until_utc=NULL,last_error=?
+                WHERE id=? AND status='uncertain'""",
+            (_iso(_now()), f"Owner-authorized retry: {explanation}", notification_id),
+        )
+        updated = conn.execute(
+            "SELECT * FROM trade_notifications WHERE id=?", (notification_id,)
+        ).fetchone()
+        return dict(updated)
