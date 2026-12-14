@@ -232,6 +232,34 @@ class TradeRuntimeTests(unittest.TestCase):
             price=2011, points=10, db_path=self.db,
         )), 2)
 
+    def test_conflicting_canonical_final_event_key_rolls_back_finalization(self):
+        record = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "entry",
+            public_allowed=True, db_path=self.db,
+        )
+        trade_id = record["trade"]["id"]
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO trade_events(trade_id,event_key,event_type,price,points,details_json,occurred_at_utc) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (trade_id, f"trade:{trade_id}:final:TP1_BE", "trade_closed",
+                 2002, 10, '{"outcome":"TP2","reason_code":"TP2_REACHED"}',
+                 "2026-12-14T10:10:00+00:00"),
+            )
+        with self.assertRaisesRegex(ValueError, "event_key already exists"):
+            trade_runtime.finalize_trade(
+                trade_id=trade_id, outcome="TP1_BE", points=10,
+                close_price=2001, close_reason="TP1_BE_PROTECTED",
+                message_text="exact final", db_path=self.db,
+            )
+        with admin_database.connect(self.db) as conn:
+            row = conn.execute("SELECT status,final_outcome FROM trades WHERE id=?", (trade_id,)).fetchone()
+            self.assertEqual(row["status"], "open")
+            self.assertIsNone(row["final_outcome"])
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM trade_notifications WHERE notification_type='final_result'"
+            ).fetchone()[0], 0)
+
     def test_atomic_finalization_rolls_back_close_event_and_both_results(self):
         record = trade_runtime.create_signal_record(
             self.result(), "2026-12-14T10:00:00Z", "entry",
