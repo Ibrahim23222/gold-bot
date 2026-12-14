@@ -143,6 +143,36 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                     self.assertNotIn(txid, audit_text)
                     self.assertNotIn(sender, audit_text)
                     self.assertNotIn(receiver, audit_text)
+
+                # Unknown provider labels and contract text are reduced to
+                # fixed safe values before entering payment/audit records.
+                request2 = panel.create_payment_request(555001, "monthly")
+                txid2 = "d" * 64
+                panel.submit_payment_txid(555001, request2["payment_request_id"], txid2)
+                source_secret = "PROVIDER_RESPONSE_SECRET_SOURCE"
+                status_secret = "PROVIDER_RESPONSE_SECRET_STATUS"
+                contract_secret = "PROVIDER_RESPONSE_SECRET_CONTRACT"
+                rejected = panel.record_chain_verification(
+                    secret, request2["payment_request_id"], source_secret,
+                    txid2, status_secret, sender, receiver, "50",
+                    panel.utc_now_string(), contract_secret, True, 123456
+                )
+                self.assertFalse(rejected["success"])
+                self.assertEqual(rejected["chain_status"], "unknown")
+                with sqlite3.connect(db_path) as conn:
+                    stored = conn.execute(
+                        "SELECT chain_status,token_contract FROM payment_requests WHERE id=?",
+                        (request2["payment_request_id"],)
+                    ).fetchone()
+                    audit = conn.execute(
+                        "SELECT details FROM admin_logs WHERE action='chain_verification_attempt' "
+                        "ORDER BY id DESC LIMIT 1"
+                    ).fetchone()[0]
+                self.assertEqual(stored, ("unknown", None))
+                self.assertNotIn(source_secret, audit)
+                self.assertNotIn(status_secret, audit)
+                self.assertNotIn(contract_secret, audit)
+                self.assertEqual(json.loads(audit)["verification_source"], "unapproved")
             finally:
                 for key, value in (
                     ("GOLD_AI_ADMIN_DB_PATH", old_db),
