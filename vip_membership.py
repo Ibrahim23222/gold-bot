@@ -469,7 +469,7 @@ def reconcile_uncertain_invite(owner_telegram_id: int, action_id: int,
             status="retryable"
             completed=None
             available=_iso(now)
-            error="Owner authorized one retry after inspection: "+reason.strip()
+            error="Owner authorized retry after manual inspection"
         cur=conn.execute("""UPDATE vip_membership_actions SET status=?,
             available_at_utc=?,completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
             last_error=? WHERE id=? AND status='uncertain'""",
