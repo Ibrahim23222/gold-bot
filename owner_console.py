@@ -56,6 +56,16 @@ def _console_view(owner_id: int):
     else:
         text+="\n\nلا توجد دفعات موثقة بانتظار قرار المالك."
 
+    needs_review=admin_panel.list_payment_requests(
+        owner_id,status="needs_review",limit=5)
+    if needs_review:
+        text+="\\n\\nمدفوعات بانتظار فحص TRON (لا يمكن تأكيدها من هنا):"
+        for item in needs_review:
+            txid=(item.get("txid") or "")
+            text+=(f"\\nطلب #{item['id']} — حساب {item['telegram_id']}"
+                   f" | {item['expected_amount_usdt']} USDT"
+                   f"\\nTXID: {txid[:12]}…")
+
     uncertain=vip_membership.list_uncertain_invite_actions(owner_id,limit=10)
     if uncertain:
         text+="\n\nدعوات VIP التي تحتاج مراجعة يدوية:"
