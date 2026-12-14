@@ -231,8 +231,11 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
         if active is not None:
             conn.execute("UPDATE vip_memberships SET subscription_id=?,updated_at_utc=? WHERE telegram_id=?",
                 (active["id"],_iso(now),action["telegram_id"]))
-            _mark_done(action,db_path=db_path)
-            return "skipped_active_subscription"
+            cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
+                completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+                WHERE id=? AND status='sending' AND claim_token=?""",
+                (_iso(now),action["id"],action["claim_token"]))
+            return "skipped_active_subscription" if cur.rowcount==1 else "claim_lost"
     try:
         await bot.ban_chat_member(chat_id=channel,user_id=action["telegram_id"])
         await bot.unban_chat_member(chat_id=channel,user_id=action["telegram_id"],only_if_banned=True)
