@@ -9,6 +9,7 @@ explicitly opts in.
 from __future__ import annotations
 
 from pathlib import Path
+import stat
 from typing import Any
 
 from legacy_state_importer import inspect_state_file
@@ -32,7 +33,11 @@ def require_valid_startup_state(path: str | Path, *, allow_missing: bool = False
     if type(allow_missing) is not bool:
         raise ValueError("allow_missing must be boolean")
     source = Path(path)
-    if not source.exists():
+    if source.parent.is_symlink():
+        raise StartupStateBlocked("Trade state directory is a symbolic link; trading startup is blocked.")
+    try:
+        source_info = source.lstat()
+    except FileNotFoundError:
         if not allow_missing:
             raise StartupStateBlocked(
                 "Trade state file is missing; trading startup is blocked until an operator verifies the state location."
@@ -45,8 +50,10 @@ def require_valid_startup_state(path: str | Path, *, allow_missing: bool = False
             "startup_mode": "EXPLICIT_EMPTY_INSTALL",
             "trading_start_allowed": True,
         }
-    if not source.is_file():
-        raise StartupStateBlocked("Trade state path is not a regular file; trading startup is blocked.")
+    except OSError as exc:
+        raise StartupStateBlocked("Trade state path cannot be inspected; trading startup is blocked.") from exc
+    if stat.S_ISLNK(source_info.st_mode) or not stat.S_ISREG(source_info.st_mode):
+        raise StartupStateBlocked("Trade state path is not a regular non-symlink file; trading startup is blocked.")
     try:
         preview = inspect_state_file(source)
     except Exception as exc:
