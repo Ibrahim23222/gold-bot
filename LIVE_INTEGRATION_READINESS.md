@@ -617,3 +617,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - This is a potential short-window off-node copy, but the documentation reviewed does not establish customer-controlled encryption, independent key custody, immutable retention, or long-term retention.
 - Restore stops the app and starts it again if it was running; do not use restore against the live bot during an open trade or without a verified HOLD/NO-START and rollback procedure.
 - The feature has not been enabled or tested. Owner must decide whether to purchase/enable it as an interim secondary copy. It does not replace encrypted backup with independent key custody.
+
+
+### 56. GitHub main-branch protection owner checklist
+
+- Added `docs/operations/GITHUB_MAIN_BRANCH_PROTECTION.md` with the exact ruleset settings and required CI checks: PR-only changes, all three Python matrix checks, conversation resolution, no force-push, and no branch deletion.
+- The linked repository metadata reports admin permission, but the available GitHub connection exposes no write action for branch protection/rulesets. Ruleset listing returned empty; the legacy protection endpoint returned 403, so classic protection remains unverified.
+- No rule was changed. Owner must apply and verify the ruleset in GitHub Settings before production.
