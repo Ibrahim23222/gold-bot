@@ -337,7 +337,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 
 - Added `docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md` as a design-only plan covering data classes, retention decisions, erasure workflow, encrypted off-host backup architecture, and release gates. No retention duration was invented; no deletion, encryption, or off-host job was enabled.
 - Added `docs/security/BRANCH_PROTECTION_BASELINE.md` with recommended `main` and development-branch rules and manual verification steps.
-- Branch protection remains disabled according to the latest recorded repository review. The connected GitHub actions do not expose branch-protection/ruleset controls, so it has not been enabled or independently verified in this workflow.
+- Branch-protection status is inconclusive: the rulesets listing returned an empty list, but the legacy `main` protection endpoint returned HTTP 403 due to integration permissions. This does not prove protection is disabled. The owner must verify `main` and the development branch manually in repository Settings; no protection setting was changed by this review.
 - Backups remain plaintext and local. Encrypted off-host storage, separate key custody, retention/lifecycle controls, and a real restore drill remain release blockers.
 
 
