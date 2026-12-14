@@ -90,5 +90,96 @@ class TradeRuntimeTests(unittest.TestCase):
         with admin_database.connect(self.db) as conn:
             count=conn.execute("SELECT COUNT(*) FROM trade_notifications WHERE notification_type=?",("final_result",)).fetchone()[0]
         self.assertEqual(count,2)
+
+    def test_atomic_entry_rolls_back_trade_event_and_both_outbox_rows(self):
+        original = trade_runtime._enqueue
+        calls = {"count": 0}
+        def fail_second(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise RuntimeError("injected second channel failure")
+            return original(*args, **kwargs)
+        with patch.object(trade_runtime, "_enqueue", side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                trade_runtime.create_signal_record(
+                    self.result(), "2026-12-14T10:00:00Z", "exact entry",
+                    public_allowed=True, db_path=self.db,
+                )
+        with admin_database.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trade_events").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trade_notifications").fetchone()[0], 0)
+        repaired = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "exact entry",
+            public_allowed=True, db_path=self.db,
+        )
+        self.assertEqual(repaired["queued_channels"], ["vip", "public"])
+
+    def test_atomic_update_rolls_back_event_and_both_channel_rows(self):
+        record = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "entry",
+            public_allowed=True, db_path=self.db,
+        )
+        original = trade_runtime._enqueue
+        calls = {"count": 0}
+        def fail_second(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise RuntimeError("injected update failure")
+            return original(*args, **kwargs)
+        with patch.object(trade_runtime, "_enqueue", side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                trade_runtime.enqueue_trade_update(
+                    trade_id=record["trade"]["id"], event_key="atomic:tp1",
+                    event_type="tp1_reached", message_text="exact TP1",
+                    price=2011, points=10, db_path=self.db,
+                )
+        with admin_database.connect(self.db) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM trade_events WHERE event_key='atomic:tp1'"
+            ).fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM trade_notifications WHERE idempotency_key LIKE 'atomic:tp1:%'"
+            ).fetchone()[0], 0)
+        self.assertEqual(len(trade_runtime.enqueue_trade_update(
+            trade_id=record["trade"]["id"], event_key="atomic:tp1",
+            event_type="tp1_reached", message_text="exact TP1",
+            price=2011, points=10, db_path=self.db,
+        )), 2)
+
+    def test_atomic_finalization_rolls_back_close_event_and_both_results(self):
+        record = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "entry",
+            public_allowed=True, db_path=self.db,
+        )
+        original = trade_runtime._enqueue
+        calls = {"count": 0}
+        def fail_second(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise RuntimeError("injected final result failure")
+            return original(*args, **kwargs)
+        args = dict(
+            trade_id=record["trade"]["id"], outcome="TP1_BE", points=10,
+            close_price=2001, close_reason="TP1 then protection",
+            message_text="exact final", db_path=self.db,
+        )
+        with patch.object(trade_runtime, "_enqueue", side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                trade_runtime.finalize_trade(**args)
+        with admin_database.connect(self.db) as conn:
+            trade = conn.execute("SELECT status FROM trades WHERE id=?", (record["trade"]["id"],)).fetchone()
+            self.assertEqual(trade["status"], "open")
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM trade_notifications WHERE notification_type='final_result'"
+            ).fetchone()[0], 0)
+        result = trade_runtime.finalize_trade(**args)
+        self.assertEqual(result["trade"]["status"], "closed")
+        with admin_database.connect(self.db) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM trade_notifications WHERE notification_type='final_result'"
+            ).fetchone()[0], 2)
+
+
 if __name__=="__main__":
     unittest.main()
