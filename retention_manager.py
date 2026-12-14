@@ -1,0 +1,246 @@
+"""Owner-controlled, test-only retention primitives.
+
+No scheduler imports this module. Production deletion is deliberately blocked.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
+
+import admin_database
+
+UTC = timezone.utc
+HOLD_SCOPES = {"global", "trade", "trade_notification", "payment_request", "user", "admin_log"}
+HOLD_REASONS = {
+    "dispute", "investigation", "legal_request", "regulatory_duty",
+    "fraud_review", "owner_review",
+}
+APPLY_CONFIRMATION = "PURGE_TEST_DATABASE"
+
+
+def _now(value: Optional[datetime] = None) -> datetime:
+    result = value or datetime.now(UTC)
+    if not isinstance(result, datetime) or result.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime")
+    return result.astimezone(UTC)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat()
+
+
+def _ensure_schema(conn) -> None:
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS retention_holds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope_type TEXT NOT NULL CHECK(scope_type IN
+            ('global','trade','trade_notification','payment_request','user','admin_log')),
+        scope_id TEXT,
+        reason_code TEXT NOT NULL CHECK(reason_code IN
+            ('dispute','investigation','legal_request','regulatory_duty','fraud_review','owner_review')),
+        created_by INTEGER NOT NULL,
+        created_at_utc TEXT NOT NULL,
+        released_by INTEGER,
+        released_at_utc TEXT,
+        CHECK ((scope_type='global' AND scope_id IS NULL) OR
+               (scope_type!='global' AND scope_id IS NOT NULL))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_active_hold
+      ON retention_holds(scope_type, COALESCE(scope_id,'')) WHERE released_at_utc IS NULL;
+    CREATE TABLE IF NOT EXISTS retention_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mode TEXT NOT NULL CHECK(mode IN ('dry_run','test_apply')),
+        started_at_utc TEXT NOT NULL,
+        finished_at_utc TEXT NOT NULL,
+        summary_json TEXT NOT NULL
+    );
+    """)
+
+
+def _require_owner(conn, owner_id: int) -> None:
+    if type(owner_id) is not int or owner_id <= 0:
+        raise PermissionError("Active owner authorization is required.")
+    row = conn.execute(
+        "SELECT 1 FROM admins WHERE telegram_id=? AND role='owner' AND is_active=1",
+        (owner_id,),
+    ).fetchone()
+    if row is None:
+        raise PermissionError("Only the active owner may manage retention holds.")
+
+
+def add_hold(*, owner_telegram_id: int, scope_type: str, scope_id=None,
+             reason_code: str, db_path: Optional[str] = None,
+             now: Optional[datetime] = None) -> int:
+    if scope_type not in HOLD_SCOPES or reason_code not in HOLD_REASONS:
+        raise ValueError("Unsupported retention hold scope or reason.")
+    if scope_type == "global":
+        if scope_id is not None:
+            raise ValueError("Global hold must not have a scope ID.")
+    elif scope_id is None or not str(scope_id).strip() or len(str(scope_id)) > 128:
+        raise ValueError("A bounded scope ID is required.")
+    instant = _iso(_now(now))
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_schema(conn)
+        _require_owner(conn, owner_telegram_id)
+        cur = conn.execute(
+            "INSERT INTO retention_holds(scope_type,scope_id,reason_code,created_by,created_at_utc) "
+            "VALUES(?,?,?,?,?)",
+            (scope_type, None if scope_id is None else str(scope_id), reason_code,
+             owner_telegram_id, instant),
+        )
+        return int(cur.lastrowid)
+
+
+def release_hold(*, owner_telegram_id: int, hold_id: int,
+                 db_path: Optional[str] = None,
+                 now: Optional[datetime] = None) -> bool:
+    if type(hold_id) is not int or hold_id <= 0:
+        raise ValueError("Invalid hold ID.")
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_schema(conn)
+        _require_owner(conn, owner_telegram_id)
+        cur = conn.execute(
+            "UPDATE retention_holds SET released_by=?,released_at_utc=? "
+            "WHERE id=? AND released_at_utc IS NULL",
+            (owner_telegram_id, _iso(_now(now)), hold_id),
+        )
+        return cur.rowcount == 1
+
+
+def _is_held(conn, scope_type: str, scope_id, trade_id=None) -> bool:
+    if conn.execute(
+        "SELECT 1 FROM retention_holds WHERE scope_type='global' AND released_at_utc IS NULL LIMIT 1"
+    ).fetchone():
+        return True
+    keys = [(scope_type, str(scope_id))]
+    if trade_id is not None:
+        keys.append(("trade", str(trade_id)))
+    for kind, value in keys:
+        if conn.execute(
+            "SELECT 1 FROM retention_holds WHERE scope_type=? AND scope_id=? "
+            "AND released_at_utc IS NULL LIMIT 1", (kind, value)
+        ).fetchone():
+            return True
+    return False
+
+
+def _build_plan(conn, instant: datetime) -> dict:
+    _ensure_schema(conn)
+    outbox_cutoff = _iso(instant - timedelta(days=45))
+    trade_cutoff = _iso(instant - timedelta(days=365))
+    message_candidates = []
+    for row in conn.execute(
+        "SELECT id,trade_id,sent_at_utc FROM trade_notifications "
+        "WHERE status='sent' AND sent_at_utc IS NOT NULL AND sent_at_utc<=? "
+        "AND message_text!='' ORDER BY id", (outbox_cutoff,)
+    ).fetchall():
+        if not _is_held(conn, "trade_notification", row["id"], row["trade_id"]):
+            message_candidates.append(int(row["id"]))
+
+    trade_candidates = []
+    trade_blocked_by_outbox = []
+    for row in conn.execute(
+        "SELECT id,status,closed_at_utc FROM trades "
+        "WHERE status IN ('closed','cancelled_maintenance') "
+        "AND closed_at_utc IS NOT NULL AND closed_at_utc<=? ORDER BY id",
+        (trade_cutoff,),
+    ).fetchall():
+        trade_id = int(row["id"])
+        if _is_held(conn, "trade", trade_id):
+            continue
+        child = conn.execute(
+            "SELECT 1 FROM trade_notifications WHERE trade_id=? LIMIT 1", (trade_id,)
+        ).fetchone()
+        if child:
+            trade_blocked_by_outbox.append(trade_id)
+        else:
+            trade_candidates.append(trade_id)
+
+    return {
+        "read_only": True,
+        "cutoffs_utc": {"outbox_text_45_days": outbox_cutoff, "closed_trade_365_days": trade_cutoff},
+        "erase_outbox_message_text_ids": message_candidates,
+        "delete_closed_trade_ids": trade_candidates,
+        "trades_retained_pending_outbox_metadata": trade_blocked_by_outbox,
+        "audit_logs": "retained: hash-chain checkpoint/segmented-chain design is not implemented",
+        "payment_requests": "retained: payment evidence and statutory retention mapping require separate verified workflow",
+        "customer_profiles": "retained: foreign-key-safe anonymization workflow is not implemented",
+        "other_data_classes": "retained: table/column mapping is not yet approved for automated erasure",
+    }
+
+
+def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
+    """Read-only dry-run; returns identifiers/counts only, never message/customer data."""
+    instant = _now(now)
+    with admin_database.connect(db_path) as conn:
+        plan = _build_plan(conn, instant)
+        summary = {
+            "erase_outbox_message_text": len(plan["erase_outbox_message_text_ids"]),
+            "delete_closed_trades": len(plan["delete_closed_trade_ids"]),
+            "trades_blocked_by_outbox_metadata": len(plan["trades_retained_pending_outbox_metadata"]),
+        }
+        conn.execute(
+            "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
+            "VALUES('dry_run',?,?,?)",
+            (_iso(instant), _iso(instant), json.dumps(summary, sort_keys=True)),
+        )
+        return plan
+
+
+def apply_test_retention(*, db_path: str, environment: str,
+                         confirmation: str, now: Optional[datetime] = None) -> dict:
+    """Apply only the implemented, non-financial retention actions to an isolated test DB.
+
+    This function intentionally refuses production paths and has no scheduler integration.
+    """
+    path = Path(db_path).expanduser().resolve()
+    if environment != "test" or confirmation != APPLY_CONFIRMATION:
+        raise PermissionError("Test environment and explicit confirmation are required.")
+    if str(path) == "/data" or str(path).startswith("/data/") or os.getenv("FADEHOST"):
+        raise PermissionError("Retention deletion is blocked on production hosting paths.")
+    instant = _now(now)
+    with admin_database.connect(str(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        plan = _build_plan(conn, instant)
+        for notification_id in plan["erase_outbox_message_text_ids"]:
+            conn.execute(
+                "UPDATE trade_notifications SET message_text='' "
+                "WHERE id=? AND status='sent' AND sent_at_utc<=?",
+                (notification_id, plan["cutoffs_utc"]["outbox_text_45_days"]),
+            )
+        deleted_trades = 0
+        for trade_id in plan["delete_closed_trade_ids"]:
+            # Recheck the state and dependencies under the same write transaction.
+            row = conn.execute(
+                "SELECT status,closed_at_utc FROM trades WHERE id=?", (trade_id,)
+            ).fetchone()
+            if row is None or row["status"] not in {"closed", "cancelled_maintenance"}:
+                continue
+            if _is_held(conn, "trade", trade_id):
+                continue
+            if conn.execute(
+                "SELECT 1 FROM trade_notifications WHERE trade_id=? LIMIT 1", (trade_id,)
+            ).fetchone():
+                continue
+            conn.execute("DELETE FROM trade_events WHERE trade_id=?", (trade_id,))
+            conn.execute("DELETE FROM trade_publications WHERE trade_id=?", (trade_id,))
+            cur = conn.execute(
+                "DELETE FROM trades WHERE id=? AND status IN ('closed','cancelled_maintenance')",
+                (trade_id,),
+            )
+            deleted_trades += cur.rowcount
+        summary = {
+            "outbox_message_text_erased": len(plan["erase_outbox_message_text_ids"]),
+            "closed_trades_deleted": deleted_trades,
+        }
+        conn.execute(
+            "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
+            "VALUES('test_apply',?,?,?)",
+            (_iso(instant), _iso(instant), json.dumps(summary, sort_keys=True)),
+        )
+        return {"applied": True, "environment": "test", **summary}
