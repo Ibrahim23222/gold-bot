@@ -491,12 +491,16 @@ def reject_payment(admin_telegram_id,payment_request_id,reason):
         cur=c.execute("UPDATE payment_requests SET status='rejected',rejection_reason=? WHERE id=? AND status NOT IN ('confirmed','rejected','expired')",(reason,positive_int(payment_request_id, "Payment request ID")))
         if cur.rowcount!=1: raise ValueError("Payment rejection failed.")
         if req["discount_code_id"]:
-            c.execute("DELETE FROM discount_redemptions WHERE payment_request_id=? AND discount_code_id=?",
+            released=c.execute("DELETE FROM discount_redemptions WHERE payment_request_id=? AND discount_code_id=?",
                 (positive_int(payment_request_id, "Payment request ID"),req["discount_code_id"]))
-            c.execute("UPDATE discount_codes SET uses_count=MAX(uses_count-1,0) WHERE id=?",(req["discount_code_id"],))
+            if released.rowcount:
+                c.execute("UPDATE discount_codes SET uses_count=MAX(uses_count-1,0) WHERE id=?",(req["discount_code_id"],))
         if req["referral_reward_id"]:
-            c.execute("DELETE FROM referral_reward_redemptions WHERE payment_request_id=? AND referral_reward_id=?",
+            released=c.execute("DELETE FROM referral_reward_redemptions WHERE payment_request_id=? AND referral_reward_id=?",
                 (positive_int(payment_request_id, "Payment request ID"),req["referral_reward_id"]))
+            if released.rowcount:
+                c.execute("UPDATE referral_rewards SET redeemed_at_utc=NULL WHERE id=? AND redeemed_at_utc IS NOT NULL",
+                    (req["referral_reward_id"],))
         log_action(c,admin_telegram_id,"payment_rejected","payment_request",payment_request_id,{"reason":reason})
     return True
 
@@ -586,8 +590,11 @@ def expire_payment_requests(max_age_hours=24, now=None, db_path: Optional[str]=N
                 if released.rowcount:
                     c.execute("UPDATE discount_codes SET uses_count=MAX(uses_count-1,0) WHERE id=?",(req["discount_code_id"],))
             if req["referral_reward_id"]:
-                c.execute("DELETE FROM referral_reward_redemptions WHERE payment_request_id=? AND referral_reward_id=?",
+                released=c.execute("DELETE FROM referral_reward_redemptions WHERE payment_request_id=? AND referral_reward_id=?",
                     (req["id"],req["referral_reward_id"]))
+                if released.rowcount:
+                    c.execute("UPDATE referral_rewards SET redeemed_at_utc=NULL WHERE id=? AND redeemed_at_utc IS NOT NULL",
+                        (req["referral_reward_id"],))
             log_action(c,SYSTEM_AUDIT_ACTOR_ID,"payment_request_expired","payment_request",req["id"],
                 {"actor_type":"system","reason":"request_ttl_elapsed","max_age_hours":max_age_hours})
             expired+=1
