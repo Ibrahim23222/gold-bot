@@ -641,3 +641,8 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Automatic BiQuote backfill remains disabled until real provider payload semantics and historical/live source provenance are independently verified. Structural parser tests alone are not sufficient evidence.
 - Regression tests cover provider-time candle boundaries, startup gaps, reconnect gaps, no synthetic candles, continued active-trade monitoring while paused, and out-of-order tick rejection.
 - FadeHost/provider end-to-end validation remains outstanding. This integration is not production-ready and has not been deployed.
+
+
+## Repeated unresolved market gaps — follow-up hardening
+
+When the first feed gap has already paused entry analysis, later distinct gaps are now logged as additional diagnostics without attempting to overwrite the original pending interval. This prevents the guard's intentional "different unresolved gap" exception from escaping the tick handler and restarting the market-feed monitor. The original pause remains active; no synthetic candles or new entry signals are allowed. A regression test now exercises two separate gaps in one process and confirms active-trade monitoring continues.
