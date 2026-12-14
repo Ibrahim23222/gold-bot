@@ -37,7 +37,7 @@ def create_discount_code(owner_telegram_id: int, code: str, discount_percent: in
                          ends_at_utc: Optional[str] = None) -> dict:
     owner=panel.positive_int(owner_telegram_id,"Owner Telegram ID")
     normalized=_code(code)
-    if type(discount_percent) is not int or not 1 <= discount_percent <= 100:
+    if type(discount_percent) is not int or not 1 <= discount_percent <= 99:
         raise ValueError("discount_percent must be an integer from 1 to 100")
     if max_uses is not None and (type(max_uses) is not int or max_uses <= 0):
         raise ValueError("max_uses must be a positive integer or None")
@@ -154,6 +154,8 @@ def create_payment_request_with_discount(telegram_id: int, package_code: str,
                 raise ValueError("This customer has already used this discount code")
             discount_id=int(row["id"])
             percent=int(row["discount_percent"])
+            if not 1 <= percent <= 99:
+                raise ValueError("Discount percentage must be between 1 and 99")
         else:
             code=_code(referral_reward_code)
             row=conn.execute("""SELECT * FROM referral_rewards
@@ -165,6 +167,8 @@ def create_payment_request_with_discount(telegram_id: int, package_code: str,
                 raise ValueError("Referral reward has already been used")
             reward_id=int(row["id"])
             percent=int(row["discount_percent"])
+            if not 1 <= percent <= 99:
+                raise ValueError("Referral reward percentage must be between 1 and 99")
         net=(base*Decimal(100-percent)/Decimal(100)).quantize(Decimal("0.000001"))
         cur=conn.execute("""INSERT INTO payment_requests(
             telegram_id,package_code,expected_amount_usdt,base_amount_usdt,discount_percent,
