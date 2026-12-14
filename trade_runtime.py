@@ -338,11 +338,12 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
                 (status, outcome, point_value, price, reason, closed, trade_id))
             canonical_type = "maintenance_cancelled" if outcome == "CANCELLED_MAINTENANCE" else "trade_closed"
             canonical_key = f"trade:{trade_id}:final:{outcome}"
-            canonical_details = json.dumps({"outcome": outcome, "reason_code": reason}, sort_keys=True)
-            conn.execute("""INSERT OR IGNORE INTO trade_events(
-                trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
-            ) VALUES(?,?,?,?,?,?,?)""",
-            (trade_id, canonical_key, canonical_type, price, point_value, canonical_details, closed))
+            _event(
+                conn, trade_id=trade_id, event_key=canonical_key,
+                event_type=canonical_type, price=price, points=point_value,
+                details={"outcome": outcome, "reason_code": reason},
+                occurred_at_utc=closed,
+            )
         elif (row["final_outcome"], row["points"], row["close_price"], row["close_reason"]) != (
             outcome, point_value, price, reason
         ):
