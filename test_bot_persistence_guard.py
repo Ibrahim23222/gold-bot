@@ -90,4 +90,30 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 bot.save_state()
 
         self.assertTrue(bot.PERSISTENCE_GUARD.failed)
-        ensure_no_failure_marker(str(self.state_path))  # no marker if writer stubbed?
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+        with self.assertRaises(PersistenceError):
+            ensure_no_failure_marker(str(self.state_path))
+
+    def test_latched_bot_rejects_price_trade_and_signal_processing(self):
+        bot.PERSISTENCE_GUARD.trip(OSError("previous disk failure"))
+
+        with self.assertRaises(PersistenceError):
+            asyncio.run(bot.process_price({"mid": 2000.0}, None))
+
+        with self.assertRaises(PersistenceError):
+            asyncio.run(bot.check_active_trade(None, 2000.0))
+
+        with self.assertRaises(PersistenceError):
+            asyncio.run(bot.publish_signal(None, {}, "2026-12-14T00:00:00+00:00", 2000.0))
+
+    def test_latched_save_does_not_attempt_another_write(self):
+        bot.PERSISTENCE_GUARD.trip(OSError("previous disk failure"))
+        with mock.patch.object(bot, "atomic_write_json") as writer:
+            with self.assertRaises(PersistenceError):
+                bot.save_state()
+        writer.assert_not_called()
+
+    def test_startup_refuses_to_load_state_while_marker_exists(self):
+        bot.write_failure_marker(str(self.state_path), "unresolved lifecycle write")
+        with self.assertRaises(PersistenceError):
+            bot.load_state()
