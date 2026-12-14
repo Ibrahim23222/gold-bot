@@ -6,6 +6,7 @@ requires a separate owner-approved integration and a verified database path.
 from __future__ import annotations
 
 from typing import Any
+from datetime import datetime, timezone
 
 import admin_panel
 import vip_membership
@@ -42,7 +43,7 @@ def _console_view(owner_id: int):
     text=_dashboard_text(owner_id)
     keyboard=[[InlineKeyboardButton("تحديث",callback_data="owner:refresh")]]
     payments=admin_panel.list_payment_requests(
-        owner_id,status="verified_waiting_owner",limit=10)
+        owner_id,status="verified_waiting_owner",limit=5)
     if payments:
         text+="\n\nطلبات بانتظار تأكيد المالك:"
         for item in payments:
@@ -67,14 +68,20 @@ def _console_view(owner_id: int):
                    f" | {item['expected_amount_usdt']} USDT"
                    f"\\nTXID: {txid[:12]}…")
 
-    uncertain=vip_membership.list_uncertain_invite_actions(owner_id,limit=10)
+    uncertain=vip_membership.list_uncertain_invite_actions(owner_id,limit=5)
     if uncertain:
         text+="\n\nدعوات VIP التي تحتاج مراجعة يدوية:"
         for item in uncertain:
             text+=(f"\n\nإجراء #{item['id']} — حساب {item['telegram_id']}"
                    f"\nحالة الاشتراك: {item['subscription_status'] or 'غير موجود'}"
                    f"\nالسبب: {item['last_error'] or 'غير محدد'}")
-            link_valid=bool(item["invite_link"] and item["invite_expires_at_utc"])
+            try:
+                expiry=datetime.fromisoformat(
+                    item["invite_expires_at_utc"].replace("Z","+00:00"))
+                link_valid=bool(item["invite_link"] and expiry.tzinfo is not None
+                    and expiry.astimezone(timezone.utc)>datetime.now(timezone.utc))
+            except (AttributeError,ValueError):
+                link_valid=False
             if link_valid and item["subscription_status"]=="active":
                 keyboard.append([
                     InlineKeyboardButton(f"تأكيد وصول الرسالة #{item['id']}",callback_data=f"vip:delivered:{item['id']}"),
@@ -84,7 +91,7 @@ def _console_view(owner_id: int):
                 text+="\nيلزم فحص يدوي للرابط/الاشتراك؛ لا يتوفر إجراء آلي آمن."
     else:
         text+="\n\nلا توجد رسائل دعوة VIP معلّقة للمراجعة."
-    uncertain_reports=report_scheduler.list_uncertain_deliveries(owner_id,limit=10)
+    uncertain_reports=report_scheduler.list_uncertain_deliveries(owner_id,limit=5)
     if uncertain_reports:
         text+="\\n\\nتقارير Telegram التي تحتاج مطابقة يدوية:"
         for item in uncertain_reports:
