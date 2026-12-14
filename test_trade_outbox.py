@@ -367,5 +367,21 @@ class TradeOutboxTests(unittest.TestCase):
             "Telegram delivery failed; inspect protected operational logs")
 
 
+    def test_dead_trade_delivery_persistence_redacts_untrusted_error_text(self):
+        row=trade_outbox.enqueue_notification(
+            idempotency_key="privacy-check-dead",channel_type="vip",
+            notification_type="entry",message_text="test signal",db_path=self.db,
+        )
+        claimed=trade_outbox.claim_notifications(db_path=self.db)[0]
+        sensitive="Authorization: Bearer DEAD_TEST_SECRET echoed response"
+        self.assertTrue(trade_outbox.mark_dead(
+            row["id"],claimed["claim_token"],sensitive,db_path=self.db))
+        saved=trade_outbox.get_notification(row["id"],db_path=self.db)
+        self.assertNotIn("DEAD_TEST_SECRET",saved["last_error"])
+        self.assertNotIn("Authorization",saved["last_error"])
+        self.assertEqual(saved["last_error"],
+            "Telegram delivery failed; inspect protected operational logs")
+
+
 if __name__ == "__main__":
     unittest.main()
