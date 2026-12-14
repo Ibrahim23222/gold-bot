@@ -81,3 +81,18 @@ A screenshot or written operator assertion alone is not sufficient evidence for 
 ## 7. Owner acceptance record
 
 Before production use, record: platform mechanism and configuration reference; tested restart paths; operator identity; test date; state/backup checksums; recovery decision; and explicit owner release approval. Do not put secrets or customer/payment data in this record.
+
+
+## 9. Supplemental application startup hold (not a substitute for the host gate)
+
+The development branch now supports `GOLD_AI_START_HOLD=1`. When the updated bot process starts with this FadeHost environment variable set, it logs a fixed HOLD message and remains alive without loading trade state, connecting to Telegram, polling updates, or generating signals. Any non-empty value other than an explicit false value is treated as HOLD.
+
+Operator procedure for a controlled maintenance window:
+
+1. Confirm the current trade/state is reconciled and follow the approved stop procedure; do not restart merely to test the flag while a live trade is open.
+2. In the FadeHost app environment settings, set `GOLD_AI_START_HOLD=1`.
+3. Stop the app using the FadeHost control panel, then start it once under the reviewed maintenance window.
+4. Verify the process log shows `GOLD AI ELITE START HOLD` and that no Telegram connection, bot startup, or signal activity occurs.
+5. Keep the variable set until the owner explicitly approves release. To release, set it to `0` (or remove it), verify state and backups, then start one instance.
+
+**Limit:** this is a code-level safety latch controlled by a host environment variable. It is outside `/data`, but it still depends on the deployed bot code reading the variable. It does not prevent the hosting platform from launching an old build, changing the start command, or bypassing the application. It is defense-in-depth only; it does not close the independent host-level HOLD/NO-START requirement. No FadeHost variable was changed and no app was stopped or started during this review.
