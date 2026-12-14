@@ -1,7 +1,8 @@
-"""Validated BiQuote tick normalization with an explicit receive timestamp.
+"""Validated BiQuote tick normalization.
 
-BiQuote provider timestamps are not assumed. ``received_at`` is the UTC time
-this process received the tick, not the exchange/provider event time.
+The provider's `timestamp` is the source quote time in UTC. `received_at`
+is separately recorded as the local process receive time; never substitute
+one for the other when checking feed continuity.
 """
 from __future__ import annotations
 
@@ -10,6 +11,18 @@ import math
 from typing import Any
 
 SYMBOL = "XAUUSD"
+
+
+def _utc_timestamp(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be timezone-aware ISO-8601 text")
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be timezone-aware ISO-8601 text") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must include a timezone")
+    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def normalize_tick(data: Any, *, received_at: str | None = None) -> dict:
@@ -32,17 +45,13 @@ def normalize_tick(data: Any, *, received_at: str | None = None) -> dict:
     if not values["bid"] <= values["mid"] <= values["ask"]:
         raise ValueError("mid must be between bid and ask")
 
-    stamp = received_at or datetime.now(timezone.utc).isoformat()
-    if not isinstance(stamp, str):
-        raise ValueError("received_at must be timezone-aware ISO-8601 text")
-    try:
-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError("received_at must be timezone-aware ISO-8601 text") from exc
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError("received_at must include a timezone")
+    provider_timestamp = _utc_timestamp(data.get("timestamp"), "provider timestamp")
+    process_received_at = _utc_timestamp(
+        received_at or datetime.now(timezone.utc).isoformat(), "received_at"
+    )
     return {
         "symbol": SYMBOL,
         **values,
-        "received_at": parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "timestamp": provider_timestamp,
+        "received_at": process_received_at,
     }
