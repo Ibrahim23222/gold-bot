@@ -68,7 +68,15 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.old_last_signal_candle = bot.last_signal_candle
         self.old_public_count = bot.PUBLIC_SIGNALS_SENT
         self.old_public_date = bot.PUBLIC_SIGNALS_DATE
+        self.old_candles = bot.CANDLES
+        self.old_current_candle = bot.current_candle
+        self.old_market_builder = bot.MARKET_CANDLE_BUILDER
+        self.old_market_gap_guard = bot.MARKET_GAP_GUARD
 
+        bot.CANDLES = []
+        bot.current_candle = None
+        bot.MARKET_CANDLE_BUILDER = bot.MinuteCandleBuilder("XAUUSD")
+        bot.MARKET_GAP_GUARD = bot.MarketGapGuard("XAUUSD")
         bot.STATE_FILE = str(self.state_path)
         bot.PERSISTENCE_GUARD = TradingPersistenceGuard()
         bot.active_trade = None
@@ -83,6 +91,10 @@ class BotPersistenceFailureTests(unittest.TestCase):
         bot.last_signal_candle = self.old_last_signal_candle
         bot.PUBLIC_SIGNALS_SENT = self.old_public_count
         bot.PUBLIC_SIGNALS_DATE = self.old_public_date
+        bot.CANDLES = self.old_candles
+        bot.current_candle = self.old_current_candle
+        bot.MARKET_CANDLE_BUILDER = self.old_market_builder
+        bot.MARKET_GAP_GUARD = self.old_market_gap_guard
         self.tmp.cleanup()
         sys.modules.pop("bot", None)
 
@@ -436,3 +448,89 @@ class BotPersistenceFailureTests(unittest.TestCase):
         with self._mock_biquote_history(bars):
             with self.assertRaisesRegex(RuntimeError, "non-finite"):
                 bot.load_historical_candles()
+
+
+    @staticmethod
+    def _live_tick(timestamp, mid=2000.0, received_at=None):
+        return {
+            "symbol": "XAUUSD",
+            "timestamp": timestamp,
+            "received_at": received_at or timestamp,
+            "bid": mid - 0.1,
+            "ask": mid + 0.1,
+            "mid": mid,
+        }
+
+    def _seed_history(self, last_time="2026-12-14T10:00:00Z"):
+        bot.CANDLES = [{
+            "time": last_time,
+            "open": 1999.0,
+            "high": 2001.0,
+            "low": 1998.0,
+            "close": 2000.0,
+        }]
+
+    def test_live_candle_uses_provider_timestamp_not_local_receive_time(self):
+        self._seed_history()
+        tick = self._live_tick(
+            "2026-12-14T10:01:10Z",
+            received_at="2026-12-14T10:05:10Z",
+        )
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()):
+            asyncio.run(bot.process_price(tick, None))
+        self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:01:00Z")
+        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+
+    def test_startup_history_to_live_gap_pauses_signal_generation(self):
+        self._seed_history()
+        tick = self._live_tick("2026-12-14T10:03:10Z")
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
+            with mock.patch.object(bot, "analyze_gold") as analyze:
+                asyncio.run(bot.process_price(tick, None))
+        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(bot.MARKET_GAP_GUARD.pending_gap, {
+            "gap_from_utc": "2026-12-14T10:01:00+00:00",
+            "gap_to_utc": "2026-12-14T10:03:00+00:00",
+        })
+        monitor.assert_awaited_once_with(None, 2000.0)
+        analyze.assert_not_called()
+
+    def test_reconnect_gap_does_not_create_synthetic_candles_or_analyze(self):
+        self._seed_history()
+        first = self._live_tick("2026-12-14T10:01:10Z")
+        gap_tick = self._live_tick("2026-12-14T10:04:10Z", mid=2002.0)
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
+            with mock.patch.object(bot, "analyze_gold") as analyze:
+                asyncio.run(bot.process_price(first, None))
+                asyncio.run(bot.process_price(gap_tick, None))
+        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(len(bot.CANDLES), 1)
+        self.assertEqual(bot.CANDLES[0]["time"], "2026-12-14T10:00:00Z")
+        self.assertEqual(monitor.await_count, 2)
+        analyze.assert_not_called()
+
+    def test_active_trade_monitoring_continues_while_entry_analysis_is_paused(self):
+        self._seed_history()
+        bot.MARKET_GAP_GUARD.observe({
+            "missing_minutes": 2,
+            "gap_from_utc": "2026-12-14T10:01:00Z",
+            "gap_to_utc": "2026-12-14T10:03:00Z",
+        })
+        tick = self._live_tick("2026-12-14T10:03:10Z")
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
+            with mock.patch.object(bot, "analyze_gold") as analyze:
+                asyncio.run(bot.process_price(tick, None))
+        monitor.assert_awaited_once_with(None, 2000.0)
+        analyze.assert_not_called()
+        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
+
+    def test_out_of_order_tick_is_ignored_before_trade_monitoring(self):
+        self._seed_history()
+        first = self._live_tick("2026-12-14T10:01:10Z")
+        older = self._live_tick("2026-12-14T10:01:05Z", mid=2100.0)
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
+            asyncio.run(bot.process_price(first, None))
+            before = bot.current_candle
+            asyncio.run(bot.process_price(older, None))
+        monitor.assert_awaited_once_with(None, 2000.0)
+        self.assertEqual(bot.current_candle, before)
