@@ -124,7 +124,7 @@ class BackgroundJobTests(unittest.TestCase):
         trade_id = record["trade"]["id"]
         trade_ledger.close_trade(
             trade_id=trade_id, outcome="TP1_BE", points=10,
-            close_price=2001, close_reason="TP1 then protection",
+            close_price=2001, close_reason="TP1_BE_PROTECTED",
             db_path=self.db,
         )
         trade_outbox.enqueue_notification(
