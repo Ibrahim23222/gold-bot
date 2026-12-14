@@ -80,14 +80,14 @@ def enqueue_trade_update(*, trade_id: int, event_key: str, event_type: str,
         publications=conn.execute("""SELECT channel_type,entry_message_id
             FROM trade_publications WHERE trade_id=? AND entry_published=1""",
             (trade_id,)).fetchall()
+    publication_map={row["channel_type"]:row["entry_message_id"] for row in publications}
     queued=[]
-    for publication in publications:
-        channel=publication["channel_type"]
+    for channel in ("vip","public"):
         queued.append(trade_outbox.enqueue_notification(
             idempotency_key=f"{event_key}:{channel}",trade_id=trade_id,
             channel_type=channel,notification_type=event_type,
             message_text=message_text,
-            reply_to_message_id=publication["entry_message_id"],
+            reply_to_message_id=publication_map.get(channel),
             db_path=db_path,
         ))
     return queued
@@ -120,13 +120,13 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
     with admin_database.connect(db_path) as conn:
         publications=conn.execute("""SELECT channel_type,entry_message_id
             FROM trade_publications WHERE trade_id=?""",(trade_id,)).fetchall()
-    for publication in publications:
-        channel=publication["channel_type"]
+    publication_map={row["channel_type"]:row["entry_message_id"] for row in publications}
+    for channel in ("vip","public"):
         queued.append(trade_outbox.enqueue_notification(
             idempotency_key=f"trade:{trade_id}:final:{outcome}:{channel}",
             trade_id=trade_id,channel_type=channel,
             notification_type="final_result",message_text=message_text,
-            reply_to_message_id=publication["entry_message_id"],
+            reply_to_message_id=publication_map.get(channel),
             db_path=db_path,
         ))
     return {"trade":trade,"queued_channels":[row["channel_type"] for row in queued]}
