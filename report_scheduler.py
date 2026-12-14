@@ -205,7 +205,7 @@ async def deliver_next_report(bot: Any,*,now: Optional[datetime]=None,
         return {"delivery_id":row["id"],"outcome":"sent"}
     except Exception as exc:
         kind=type(exc).__name__
-        reason=f"{kind}: {str(exc)[:400]}"
+        reason=f"{kind}: Telegram report delivery failed"
         if kind=="RetryAfter":
             _mark_retryable(row,reason,now=now,db_path=db_path)
             return {"delivery_id":row["id"],"outcome":"retryable"}
