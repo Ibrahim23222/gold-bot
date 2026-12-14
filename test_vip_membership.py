@@ -451,5 +451,20 @@ class VipMembershipTests(unittest.TestCase):
 
 
 
+    def test_membership_delivery_persistence_redacts_untrusted_error_text(self):
+        claimed=vip_membership.claim_next_action(db_path=self.db)
+        self.assertIsNotNone(claimed)
+        sensitive="Authorization: Bearer TEST_SECRET echoed provider response"
+        self.assertTrue(vip_membership._mark_uncertain(
+            claimed,sensitive,db_path=self.db))
+        with admin_database.connect(self.db) as conn:
+            row=conn.execute("SELECT last_error FROM vip_membership_actions WHERE id=?",
+                (claimed["id"],)).fetchone()
+        self.assertNotIn("TEST_SECRET",row["last_error"])
+        self.assertNotIn("Authorization",row["last_error"])
+        self.assertEqual(row["last_error"],
+            "Telegram membership operation failed; inspect protected operational logs")
+
+
 if __name__=="__main__":
     unittest.main()
