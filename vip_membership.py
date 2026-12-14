@@ -168,7 +168,7 @@ def _mark_dead(action: dict, error: str, *, db_path: Optional[str]=None) -> bool
         cur=conn.execute("""UPDATE vip_membership_actions SET status='dead',
             last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
-            (str(error)[:500],action["id"],action["claim_token"]))
+            (_safe_membership_error(error),action["id"],action["claim_token"]))
         return cur.rowcount==1
 
 
