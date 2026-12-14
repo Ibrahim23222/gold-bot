@@ -27,7 +27,7 @@ python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admi
 python -m unittest discover -v
 ```
 
-Latest GitHub Actions validation: **102 unit tests passed** on Python 3.10, 3.11 and 3.12. on Python 3.10, 3.11 and 3.12.
+Latest recorded GitHub Actions validation: **102 unit tests passed** on Python 3.10, 3.11 and 3.12.
 
 ### Not yet production-integrated
 - The admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker and maintenance orchestrator are not started by `bot.py` yet.
