@@ -70,6 +70,16 @@ def aggregate_report(*, channel_type: str, period_type: str,
         points = float(row["points"] or 0)
         if not math.isfinite(points):
             raise ValueError("Non-finite points found in trade ledger")
+        # Refuse to publish a report if the stored outcome contradicts its
+        # point sign. Protection outcomes are only wins when profitable.
+        if outcome in {"TP1_BE", "TP2", "TP3"} and points < 0:
+            raise ValueError(f"Winning outcome has negative points for trade {row['id']}")
+        if outcome in {"TP2", "TP3"} and points <= 0:
+            raise ValueError(f"Target outcome has non-positive points for trade {row['id']}")
+        if outcome == "SL" and points > 0:
+            raise ValueError(f"Stop-loss outcome has positive points for trade {row['id']}")
+        if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and points <= 0:
+            raise ValueError(f"Profit-protection outcome is not profitable for trade {row['id']}")
         total += 1
         net += points
         profit += max(points, 0)
@@ -120,11 +130,41 @@ def save_report(report: dict, *, db_path: Optional[str] = None) -> dict:
     numeric = [report[k] for k in ("profit_points","loss_points","net_points","win_rate")]
     if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in numeric):
         raise ValueError("Report metrics must be finite numbers")
+    if report["profit_points"] < 0 or report["loss_points"] < 0:
+        raise ValueError("Profit and loss point totals must be non-negative")
+    if not math.isclose(report["net_points"],
+                        report["profit_points"] - report["loss_points"],
+                        rel_tol=1e-9, abs_tol=1e-8):
+        raise ValueError("Net points do not reconcile with profit and loss totals")
+    if not 0 <= report["win_rate"] <= 100:
+        raise ValueError("Win rate must be between 0 and 100")
+    for field in ("period_start_utc", "period_end_utc"):
+        value=report[field]
+        if not isinstance(value,str):
+            raise ValueError("Report period bounds must be ISO-8601 text")
+        try:
+            parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+        except ValueError:
+            raise ValueError("Report period bounds must be ISO-8601")
+        if parsed.tzinfo is None:
+            raise ValueError("Report period bounds must include a timezone")
+        report[field]=parsed.astimezone(UTC).isoformat()
+    if datetime.fromisoformat(report["period_end_utc"]) <= datetime.fromisoformat(report["period_start_utc"]):
+        raise ValueError("Report period end must be after its start")
+    expected_start, expected_end = period_bounds(
+        report["period_type"], datetime.fromisoformat(report["period_start_utc"])
+    )
+    if (datetime.fromisoformat(report["period_start_utc"]) != expected_start
+            or datetime.fromisoformat(report["period_end_utc"]) != expected_end):
+        raise ValueError("Report period bounds do not match the selected Saudi period")
     counts = [report[k] for k in ("total_trades","winning_trades","losing_trades","breakeven_trades")]
     if any(type(v) is not int or v < 0 for v in counts):
         raise ValueError("Report counts must be non-negative integers")
     if report["winning_trades"] + report["losing_trades"] + report["breakeven_trades"] != report["total_trades"]:
         raise ValueError("Trade outcome counts do not reconcile")
+    expected_rate=(report["winning_trades"] / report["total_trades"] * 100.0) if report["total_trades"] else 0.0
+    if not math.isclose(report["win_rate"],expected_rate,rel_tol=1e-9,abs_tol=1e-8):
+        raise ValueError("Win rate does not reconcile with trade counts")
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("""INSERT INTO performance_reports(
