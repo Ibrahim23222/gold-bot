@@ -69,7 +69,7 @@ class AdminDatabaseTests(unittest.TestCase):
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(version, 8)
+            self.assertEqual(version, 9)
             self.assertIn("trade_events", names)
 
     def test_new_schema_contains_discount_and_referral_foundations(self):
