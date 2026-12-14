@@ -25,8 +25,14 @@ class PerformanceReportTests(unittest.TestCase):
             reference_entry=2001,stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
             opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
         trade_ledger.mark_published(trade_id=trade["id"],channel_type=channel,entry_message_id=trade["id"]+100,db_path=self.db)
+        reason_code = {
+            "TP1_BE":"TP1_BE_PROTECTED","TP2":"TP2_REACHED","TP3":"TP3_REACHED",
+            "SL":"STOP_LOSS","EARLY_EXIT":"EARLY_EXIT",
+            "FRIDAY_PROTECTION":"FRIDAY_PROTECTION","NEWS_PROTECTION":"NEWS_PROTECTION",
+            "CANCELLED_MAINTENANCE":"MAINTENANCE_CANCELLED",
+        }[outcome]
         trade_ledger.close_trade(trade_id=trade["id"],outcome=outcome,points=points,
-            close_price=2001,close_reason="test",closed_at_utc=close_time,db_path=self.db)
+            close_price=2001,close_reason=reason_code,closed_at_utc=close_time,db_path=self.db)
         note=trade_outbox.enqueue_notification(
             idempotency_key=f"final:{key}:{channel}",trade_id=trade["id"],
             channel_type=channel,notification_type="final_result",
@@ -67,7 +73,7 @@ class PerformanceReportTests(unittest.TestCase):
             stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
             opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
         trade_ledger.close_trade(trade_id=trade["id"],outcome="TP2",points=15,
-            close_price=2016,close_reason="TP2",closed_at_utc="2026-12-14T12:00:00+00:00",
+            close_price=2016,close_reason="TP2_REACHED",closed_at_utc="2026-12-14T12:00:00+00:00",
             db_path=self.db)
         note=trade_outbox.enqueue_notification(
             idempotency_key="public-result-without-entry",trade_id=trade["id"],
@@ -102,7 +108,7 @@ class PerformanceReportTests(unittest.TestCase):
             opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
         trade_ledger.mark_published(trade_id=trade["id"],channel_type="vip",entry_message_id=999,db_path=self.db)
         trade_ledger.close_trade(trade_id=trade["id"],outcome="CANCELLED_MAINTENANCE",points=0,
-            close_price=2001,close_reason="maintenance",db_path=self.db)
+            close_price=2001,close_reason="MAINTENANCE_CANCELLED",db_path=self.db)
         report=performance_reports.aggregate_report(channel_type="vip",period_type="monthly",
             now=datetime(2026,12,14,tzinfo=timezone.utc),db_path=self.db)
         self.assertEqual(report["total_trades"],0)
