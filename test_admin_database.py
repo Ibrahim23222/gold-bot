@@ -48,7 +48,7 @@ class AdminDatabaseTests(unittest.TestCase):
                 self.assertIn("receiver_address_snapshot", columns)
                 self.assertIn("monthly", report_sql)
                 self.assertEqual(old_report[0], 7)
-                self.assertEqual(version, 4)
+                self.assertEqual(version, 5)
                 conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
                 conn.commit()
 
