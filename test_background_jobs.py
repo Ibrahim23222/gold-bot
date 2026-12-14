@@ -174,7 +174,7 @@ class BackgroundJobTests(unittest.TestCase):
         )
         trade_id = created["trade"]["id"]
         bot = FakeBot()
-        fixed_now = datetime(2026, 12, 14, 12, 30, tzinfo=ZoneInfo("Asia/Riyadh"))
+        fixed_now = datetime(2026, 12, 14, 0, 5, tzinfo=ZoneInfo("Asia/Riyadh"))
 
         first = asyncio.run(background_jobs.run_maintenance_cycle(
             bot, db_path=self.db, limit=10, report_now=fixed_now
