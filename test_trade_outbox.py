@@ -266,5 +266,23 @@ class TradeOutboxTests(unittest.TestCase):
         self.assertEqual(publication["entry_message_id"], 111)
 
 
+    def test_uncertain_notification_list_is_active_owner_only(self):
+        row = self.make_uncertain("owner-list-uncertain")
+        self.add_admin(222, role="support")
+        with self.assertRaises(PermissionError):
+            trade_outbox.list_uncertain_notifications(222, db_path=self.db)
+        self.add_admin(111)
+        listed = trade_outbox.list_uncertain_notifications(111, db_path=self.db)
+        self.assertEqual([item["id"] for item in listed], [row["id"]])
+        self.assertEqual(listed[0]["message_text"], "original entry")
+        self.assertEqual(listed[0]["status"] if "status" in listed[0] else "uncertain", "uncertain")
+
+    def test_uncertain_notification_list_rejects_invalid_limits(self):
+        self.add_admin(111)
+        for limit in (0, 21, True):
+            with self.assertRaises(ValueError):
+                trade_outbox.list_uncertain_notifications(111, limit=limit, db_path=self.db)
+
+
 if __name__ == "__main__":
     unittest.main()
