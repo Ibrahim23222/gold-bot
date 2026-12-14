@@ -997,7 +997,10 @@ async def monitor_market_data(app):
 
 async def post_init(app):
 
-    await test_channels(app)
+    # Avoid publishing duplicate connectivity notices on every automatic restart.
+    # An owner may explicitly request the existing notice during a controlled check.
+    if os.getenv("GOLD_AI_SEND_STARTUP_NOTICE") == "1":
+        await test_channels(app)
 
     app.bot_data["market_task"] = asyncio.create_task(
         monitor_market_data(app)
