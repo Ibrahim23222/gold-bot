@@ -231,7 +231,8 @@ def resolve_uncertain_as_sent(owner_telegram_id: int, notification_id: int,
             notification_id, {"telegram_message_id": telegram_message_id},
         )
         row = conn.execute(
-            "SELECT status,telegram_message_id FROM trade_notifications WHERE id=?",
+            """SELECT status,telegram_message_id,trade_id,channel_type,notification_type
+               FROM trade_notifications WHERE id=?""",
             (notification_id,),
         ).fetchone()
         if row is None:
@@ -246,6 +247,26 @@ def resolve_uncertain_as_sent(owner_telegram_id: int, notification_id: int,
                 WHERE id=? AND status='uncertain'""",
             (telegram_message_id, _iso(_now()), notification_id),
         )
+        # Manual acknowledgement must restore the entry publication pointer
+        # just like a normal worker acknowledgement, so later trade updates
+        # reply to the original entry message. Both writes share this transaction.
+        if row["notification_type"] == "entry" and row["trade_id"] is not None:
+            conn.execute(
+                """INSERT INTO trade_publications(
+                    trade_id,channel_type,entry_message_id,entry_published
+                ) VALUES(?,?,?,1)
+                ON CONFLICT(trade_id,channel_type) DO UPDATE SET
+                    entry_message_id=COALESCE(trade_publications.entry_message_id,excluded.entry_message_id),
+                    entry_published=1""",
+                (row["trade_id"], row["channel_type"], telegram_message_id),
+            )
+            publication = conn.execute(
+                """SELECT entry_message_id FROM trade_publications
+                   WHERE trade_id=? AND channel_type=?""",
+                (row["trade_id"], row["channel_type"]),
+            ).fetchone()
+            if publication["entry_message_id"] != telegram_message_id:
+                raise ValueError("A different entry message is already recorded for this channel")
         updated = conn.execute(
             "SELECT * FROM trade_notifications WHERE id=?", (notification_id,)
         ).fetchone()
