@@ -35,6 +35,10 @@ python -m unittest discover -v
 
 The latest recorded CI run completed successfully on Python 3.10, 3.11, and 3.12. See the repository's GitHub Actions history for the commit-specific result.
 
+### Deferred strategy preparation
+
+A documentation-only SMC/ICT future-phase brief is stored at `docs/future/SMC_ICT_PREPARATION.md`. It contains no strategy code, schema changes, runtime hooks, or signal filters. SMC/ICT remain deferred and require separate explicit owner approval before implementation or activation.
+
 ### Not yet production-integrated
 
 - The branch `bot.py` calls the fail-closed startup preflight, but the admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker, maintenance orchestrator, market continuity guard, and backfill adapter are not started by it. The live FadeHost copy is unchanged.
