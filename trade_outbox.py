@@ -114,7 +114,29 @@ def mark_sent(notification_id: int, claim_token: str, telegram_message_id: int,
             lease_until_utc=NULL,last_error=NULL
             WHERE id=? AND status='sending' AND claim_token=?""",
             (telegram_message_id, _iso(_now()), notification_id, token))
-        return cur.rowcount == 1
+        if cur.rowcount != 1:
+            return False
+        notification = conn.execute(
+            "SELECT trade_id,channel_type,notification_type FROM trade_notifications WHERE id=?",
+            (notification_id,),
+        ).fetchone()
+        # Entry delivery acknowledgement and its publication pointer are one
+        # DB transaction. A conflict rolls both writes back for manual review.
+        if notification["notification_type"] == "entry" and notification["trade_id"] is not None:
+            conn.execute("""INSERT INTO trade_publications(
+                trade_id,channel_type,entry_message_id,entry_published
+            ) VALUES(?,?,?,1)
+            ON CONFLICT(trade_id,channel_type) DO UPDATE SET
+                entry_message_id=COALESCE(trade_publications.entry_message_id,excluded.entry_message_id),
+                entry_published=1""",
+            (notification["trade_id"],notification["channel_type"],telegram_message_id))
+            publication = conn.execute(
+                "SELECT entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type=?",
+                (notification["trade_id"],notification["channel_type"]),
+            ).fetchone()
+            if publication["entry_message_id"] != telegram_message_id:
+                raise ValueError("A different entry message is already recorded for this channel")
+        return True
 
 
 def mark_retryable(notification_id: int, claim_token: str, error: str,
