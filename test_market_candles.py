@@ -32,6 +32,8 @@ class MinuteCandleBuilderTests(unittest.TestCase):
         self.builder.ingest(tick("2026-12-14T10:00:10Z", 2000))
         result = self.builder.ingest(tick("2026-12-14T10:05:02Z", 2001))
         self.assertEqual(result["missing_minutes"], 4)
+        self.assertEqual(result["gap_from_utc"], "2026-12-14T10:01:00+00:00")
+        self.assertEqual(result["gap_to_utc"], "2026-12-14T10:05:00+00:00")
         self.assertEqual(result["completed_candle"]["tick_count"], 1)
         self.assertEqual(result["candle"]["open_time_utc"], "2026-12-14T10:05:00Z")
 
