@@ -572,14 +572,12 @@ def init_db(db_path: str | None = None) -> str:
             LIMIT 10
         """).fetchall()
         if duplicate_txids:
-            details = "; ".join(
-                f"TXID {row['normalized_txid']} in payment request IDs {row['request_ids']}"
-                for row in duplicate_txids
-            )
+            # Do not expose transaction identifiers or customer request IDs in
+            # startup errors/logs. Operators must inspect the database locally.
             raise RuntimeError(
-                "Duplicate TXIDs already exist in payment_requests. "
-                "No rows were changed; resolve these duplicates manually before migration: "
-                + details
+                "Duplicate normalized TXIDs exist in payment_requests. "
+                "No rows were changed; inspect the local database securely and "
+                "resolve the duplicates before retrying the migration."
             )
         conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_requests_txid_normalized
