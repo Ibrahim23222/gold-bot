@@ -206,8 +206,17 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 panel.add_admin(123456789, 333333, "support")
                 panel.add_or_update_user(555001, username="roles_test")
                 panel.set_tron_receiver_address(123456789, "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY")
-                # Support and admin can read, but only the owner can block users.
-                self.assertEqual(len(panel.list_users(333333)), 1)
+                # User directory and subscription listings are manager-only;
+                # support has no bulk access to customer identity or entitlement data.
+                with self.assertRaises(PermissionError):
+                    panel.list_users(333333)
+                with self.assertRaises(PermissionError):
+                    panel.search_users(333333, "roles_test")
+                with self.assertRaises(PermissionError):
+                    panel.list_subscriptions(333333)
+                self.assertEqual(len(panel.list_users(222222)), 1)
+                self.assertEqual(len(panel.search_users(222222, "roles_test")), 1)
+                self.assertEqual(panel.list_subscriptions(222222), [])
                 with self.assertRaises(PermissionError):
                     panel.set_user_blocked(333333, 555001, True)
                 with self.assertRaises(PermissionError):
