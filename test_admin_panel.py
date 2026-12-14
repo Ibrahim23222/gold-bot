@@ -341,5 +341,43 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                     else: os.environ[k] = v
 
 
+    def test_payment_expiry_preserves_requests_with_submitted_txids(self):
+        owner_secret="TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=str(Path(tmp)/"payment_expiry.sqlite3")
+            old_db=os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+            old_owner=os.environ.get("GOLD_AI_OWNER_SETUP_SECRET")
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"]=db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=owner_secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789,owner_secret)
+                panel.add_or_update_user(7001)
+                panel.set_tron_receiver_address(123456789,"TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY")
+                pending=panel.create_payment_request(7001,"monthly")
+                needs_review=panel.create_payment_request(7001,"monthly")
+                panel.submit_payment_txid(7001,needs_review["payment_request_id"],"a"*64)
+                verified=panel.create_payment_request(7001,"monthly")
+                panel.submit_payment_txid(7001,verified["payment_request_id"],"b"*64)
+                old=(panel.utc_now()-timedelta(days=2)).isoformat()
+                with panel.db_session() as conn:
+                    conn.execute("UPDATE payment_requests SET submitted_at=?",(old,))
+                    conn.execute("UPDATE payment_requests SET status='verified_waiting_owner' WHERE id=?",
+                        (verified["payment_request_id"],))
+                expired=panel.expire_payment_requests(max_age_hours=24,db_path=db_path)
+                self.assertEqual(expired,1)
+                with panel.db_session() as conn:
+                    states={row["id"]:row["status"] for row in conn.execute(
+                        "SELECT id,status FROM payment_requests").fetchall()}
+                self.assertEqual(states[pending["payment_request_id"]],"expired")
+                self.assertEqual(states[needs_review["payment_request_id"]],"needs_review")
+                self.assertEqual(states[verified["payment_request_id"]],"verified_waiting_owner")
+            finally:
+                if old_db is None: os.environ.pop("GOLD_AI_ADMIN_DB_PATH",None)
+                else: os.environ["GOLD_AI_ADMIN_DB_PATH"]=old_db
+                if old_owner is None: os.environ.pop("GOLD_AI_OWNER_SETUP_SECRET",None)
+                else: os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=old_owner
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
