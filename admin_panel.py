@@ -370,7 +370,7 @@ def record_chain_verification(integration_secret,payment_request_id,verification
         try:
             base_stored=decimal_amount(req["base_amount_usdt"] or req["expected_amount_usdt"])
             discount_percent=int(req["discount_percent"] or 0)
-            if discount_percent < 0 or discount_percent > 100: raise ValueError("invalid discount")
+            if discount_percent < 0 or discount_percent > 99: raise ValueError("invalid discount")
             expected_net=(official * Decimal(100-discount_percent) / Decimal(100)).quantize(Decimal("0.000001")) if official is not None else None
             if official is None or base_stored!=official: errors.append("stored_package_price_mismatch")
             if expected_net is None or decimal_amount(req["expected_amount_usdt"])!=expected_net: errors.append("discounted_price_mismatch")
@@ -424,7 +424,7 @@ def confirm_payment(owner_telegram_id,payment_request_id):
         base_amount=decimal_amount(req["base_amount_usdt"] or req["expected_amount_usdt"])
         discount_percent=int(req["discount_percent"] or 0)
         if base_amount!=official: raise ValueError("Stored base package price does not match official price.")
-        if discount_percent < 0 or discount_percent > 100: raise ValueError("Invalid discount percentage.")
+        if discount_percent < 0 or discount_percent > 99: raise ValueError("Invalid discount percentage.")
         expected_net=(official * Decimal(100-discount_percent) / Decimal(100)).quantize(Decimal("0.000001"))
         if decimal_amount(req["expected_amount_usdt"])!=expected_net: raise ValueError("Stored discounted price is inconsistent.")
         if decimal_amount(req["received_amount_usdt"])!=expected_net: raise ValueError("Received amount does not match discounted package price.")
