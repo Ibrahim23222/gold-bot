@@ -245,12 +245,15 @@ def load_historical_candles():
 
         candle_time = candle_time.astimezone(timezone.utc)
 
-        values = {
-            "open": float(bar["open"]),
-            "high": float(bar["high"]),
-            "low": float(bar["low"]),
-            "close": float(bar["close"]),
+        raw_values = {
+            "open": bar.get("open"),
+            "high": bar.get("high"),
+            "low": bar.get("low"),
+            "close": bar.get("close"),
         }
+        if any(type(value) not in (int, float) for value in raw_values.values()):
+            raise RuntimeError("BiQuote candle OHLC values must be JSON numbers")
+        values = {name: float(value) for name, value in raw_values.items()}
         if any(not math.isfinite(value) or value <= 0 for value in values.values()):
             raise RuntimeError("BiQuote returned a non-finite or non-positive OHLC value")
         if values["high"] < max(values["open"], values["close"], values["low"]):
