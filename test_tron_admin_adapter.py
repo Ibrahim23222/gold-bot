@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import admin_panel
+import discount_referrals
 from tron_admin_adapter import _hex_to_base58check, verify_payment_request
 from tron_verifier import TRC20_TRANSFER_TOPIC, normalize_tron_address, USDT_MAINNET_CONTRACT
 
@@ -44,6 +45,9 @@ class AdapterTests(unittest.TestCase):
                 admin_panel.initialize_owner(123456789, os.environ["GOLD_AI_OWNER_SETUP_SECRET"])
                 admin_panel.set_tron_receiver_address(123456789, wallet)
                 admin_panel.add_or_update_user(555010)
+                admin_panel.add_or_update_user(555011)
+                referral_code=discount_referrals.get_or_create_referral_code(555011)
+                discount_referrals.register_referral_by_code(555010,referral_code)
                 request = admin_panel.create_payment_request(555010, "monthly")
                 txid = "a" * 64
                 admin_panel.submit_payment_txid(555010, request["payment_request_id"], txid)
@@ -58,6 +62,17 @@ class AdapterTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     admin_panel.confirm_payment(222222, request["payment_request_id"])
                 self.assertTrue(admin_panel.confirm_payment(123456789, request["payment_request_id"])["success"])
+                with admin_panel.db_session() as conn:
+                    rewards=conn.execute("SELECT beneficiary_telegram_id,reward_code,discount_percent FROM referral_rewards ORDER BY beneficiary_telegram_id").fetchall()
+                    referral_status=conn.execute("SELECT status FROM referrals WHERE referred_telegram_id=555010").fetchone()["status"]
+                self.assertEqual(referral_status,"rewarded")
+                self.assertEqual({row["beneficiary_telegram_id"] for row in rewards},{555010,555011})
+                self.assertEqual(len(rewards),2)
+                self.assertTrue(all(row["discount_percent"]==20 for row in rewards))
+                for reward in rewards:
+                    discounted=discount_referrals.create_payment_request_with_discount(
+                        reward["beneficiary_telegram_id"],"monthly",referral_reward_code=reward["reward_code"])
+                    self.assertEqual(discounted["amount_usdt"],"40")
             finally:
                 for key, value in old.items():
                     if value is None: os.environ.pop(key, None)
