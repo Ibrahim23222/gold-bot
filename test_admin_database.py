@@ -52,7 +52,7 @@ class AdminDatabaseTests(unittest.TestCase):
                 self.assertIn("referral_reward_id", columns)
                 self.assertIn("monthly", report_sql)
                 self.assertEqual(old_report[0], 7)
-                self.assertEqual(version, 10)
+                self.assertEqual(version, 11)
                 conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
                 conn.commit()
 
@@ -63,14 +63,58 @@ class AdminDatabaseTests(unittest.TestCase):
             with sqlite3.connect(path) as conn:
                 conn.execute("PRAGMA user_version=5")
                 conn.execute("UPDATE schema_meta SET value='5' WHERE key='schema_version'")
+                conn.execute("UPDATE admin_logs SET previous_hash=NULL,audit_hash=NULL")
                 conn.execute("DROP TABLE IF EXISTS trade_events")
                 conn.commit()
             admin_database.init_db(path)
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(version, 10)
+            self.assertEqual(version, 11)
             self.assertIn("trade_events", names)
+
+    def test_audit_hash_chain_detects_edits_and_refuses_append_after_latest_edit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "audit.sqlite3")
+            admin_database.init_db(path)
+            with admin_database.connect(path) as conn:
+                admin_database.append_audit_record(
+                    conn, 123, "test_action_one", "test", "1", '{"safe":true}', "2026-12-14T00:00:00Z"
+                )
+                admin_database.append_audit_record(
+                    conn, 123, "test_action_two", "test", "2", '{"safe":false}', "2026-12-14T00:00:01Z"
+                )
+            result = admin_database.audit_log_integrity_check(path)
+            self.assertTrue(result["healthy"])
+            self.assertEqual(result["checked"], 2)
+
+            with sqlite3.connect(path) as conn:
+                conn.execute("UPDATE admin_logs SET details='{}' WHERE id=2")
+                conn.commit()
+            result = admin_database.audit_log_integrity_check(path)
+            self.assertFalse(result["healthy"])
+            self.assertEqual(result["failed_record_id"], 2)
+            with admin_database.connect(path) as conn:
+                with self.assertRaisesRegex(RuntimeError, "integrity check failed"):
+                    admin_database.append_audit_record(
+                        conn, 123, "must_not_append", "test", "3", "{}", "2026-12-14T00:00:02Z"
+                    )
+
+    def test_audit_hash_chain_detects_deleted_middle_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "audit-delete.sqlite3")
+            admin_database.init_db(path)
+            with admin_database.connect(path) as conn:
+                for index in range(1, 4):
+                    admin_database.append_audit_record(
+                        conn, 123, f"action_{index}", "test", str(index), "{}", f"2026-12-14T00:00:0{index}Z"
+                    )
+            with sqlite3.connect(path) as conn:
+                conn.execute("DELETE FROM admin_logs WHERE id=2")
+                conn.commit()
+            result = admin_database.audit_log_integrity_check(path)
+            self.assertFalse(result["healthy"])
+            self.assertEqual(result["failed_record_id"], 3)
 
     def test_new_schema_contains_discount_and_referral_foundations(self):
         with tempfile.TemporaryDirectory() as tmp:
