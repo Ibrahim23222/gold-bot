@@ -114,19 +114,19 @@ def _console_view(owner_id: int):
 
     uncertain_trades=trade_outbox.list_uncertain_notifications(owner_id,limit=5)
     if uncertain_trades:
-        text+="\\n\\nإشعارات الصفقات غير المؤكدة: افحص القناة المستهدفة أولاً؛ لا تؤكد الإرسال إلا برقم الرسالة الفعلي، ولا تسمح بالإعادة إلا بعد التأكد من عدم وجود الرسالة."
+        text+="\n\nإشعارات الصفقات غير المؤكدة: افحص القناة المستهدفة أولاً؛ لا تؤكد الإرسال إلا برقم الرسالة الفعلي، ولا تسمح بالإعادة إلا بعد التأكد من عدم وجود الرسالة."
         for item in uncertain_trades:
-            preview=(item.get("message_text") or "").replace("\\n"," ")[:140]
-            text+=(f"\\n\\nإشعار #{item['id']} — الصفقة #{item['trade_id'] or 'غير مرتبطة'}"
-                   f"\\nالقناة: {item['channel_type']} | النوع: {item['notification_type']}"
-                   f"\\nالمحاولات: {item['attempts']} | النص: {preview}"
-                   f"\\nالسبب: {item['last_error'] or 'غير محدد'}")
+            preview=(item.get("message_text") or "").replace("\n"," ")[:140]
+            text+=(f"\n\nإشعار #{item['id']} — الصفقة #{item['trade_id'] or 'غير مرتبطة'}"
+                   f"\nالقناة: {item['channel_type']} | النوع: {item['notification_type']}"
+                   f"\nالمحاولات: {item['attempts']} | النص: {preview}"
+                   f"\nالسبب: {item['last_error'] or 'غير محدد'}")
             keyboard.append([
                 InlineKeyboardButton(f"تأكيد وصول الإشعار #{item['id']}",callback_data=f"trade:sent:{item['id']}"),
                 InlineKeyboardButton(f"السماح بإعادة الإرسال #{item['id']}",callback_data=f"trade:retry:{item['id']}")
             ])
     else:
-        text+="\\n\\nلا توجد إشعارات صفقات معلّقة للمطابقة."
+        text+="\n\nلا توجد إشعارات صفقات معلّقة للمطابقة."
 
     return text,InlineKeyboardMarkup(keyboard)
 
