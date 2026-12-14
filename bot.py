@@ -89,13 +89,13 @@ def save_state():
         except PersistenceError:
             logging.critical(
                 "Could not persist the failure marker; automatic restart safety "
-                "cannot be guaranteed.",
-                exc_info=True
+                "cannot be guaranteed; error_type=%s",
+                type(exc).__name__
             )
         logging.critical(
             "PERSISTENCE FAILURE: trading is latched off until process restart "
-            "and successful state validation.",
-            exc_info=True
+            "and successful state validation; error_type=%s",
+            type(exc).__name__
         )
         raise
 
@@ -119,7 +119,8 @@ def halt_on_ambiguous_telegram_delivery(channel, cause):
     except PersistenceError:
         logging.critical(
             "Could not persist the Telegram uncertainty marker; an external "
-            "restart gate is still required.", exc_info=True
+            "restart gate is still required; error_type=%s",
+            type(PersistenceError).__name__
         )
     logging.critical("Trading halted after ambiguous Telegram delivery to %s", channel)
     raise error from cause
@@ -143,8 +144,10 @@ def load_state():
             allow_missing=allow_empty_state
         )
     except StartupStateBlocked:
-        logging.exception(
-            "Unsafe or missing trade state. Refusing to start signal generation."
+        logging.error(
+            "Unsafe or missing trade state; refusing to start signal generation; "
+            "error_type=%s",
+            type(StartupStateBlocked).__name__
         )
         raise RuntimeError(
             "GOLD AI ELITE startup blocked: trade state is missing, malformed, or inconsistent."
