@@ -18,6 +18,16 @@ class StartupStateBlocked(RuntimeError):
     """Raised when trading must not start because state is unsafe or unknown."""
 
 
+def start_hold_enabled(value: str | None = None) -> bool:
+    """Fail closed for any non-empty hold value except explicit '0'."""
+    if value is None:
+        import os
+        value = os.getenv("GOLD_AI_START_HOLD", "")
+    if not isinstance(value, str):
+        return True
+    return value.strip().lower() not in {"", "0", "false", "no", "off"}
+
+
 def require_valid_startup_state(path: str | Path, *, allow_missing: bool = False) -> dict:
     if type(allow_missing) is not bool:
         raise ValueError("allow_missing must be boolean")
