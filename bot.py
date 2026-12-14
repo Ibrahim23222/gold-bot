@@ -17,6 +17,7 @@ from telegram.ext import (
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from analysis_engine import analyze_gold
+from startup_guard import StartupStateBlocked, require_valid_startup_state
 
 
 # ==========================================
@@ -115,102 +116,50 @@ def load_state():
     global PUBLIC_SIGNALS_SENT
     global PUBLIC_SIGNALS_DATE
 
-    if not os.path.exists(STATE_FILE):
-
-        print(
-            "No previous state file. Starting fresh.",
-            flush=True
-        )
-
-        return
+    # A missing state file is not silently treated as a fresh install.
+    # The owner must explicitly set GOLD_AI_ALLOW_EMPTY_STATE=1 for that case.
+    allow_empty_state = os.getenv("GOLD_AI_ALLOW_EMPTY_STATE") == "1"
 
     try:
-
-        with open(
+        preview = require_valid_startup_state(
             STATE_FILE,
-            "r",
-            encoding="utf-8"
-        ) as file:
-
-            state = json.load(file)
-
-        if not isinstance(state, dict):
-            raise ValueError("Invalid state file format")
-
-        saved_trade = state.get("active_trade")
-
-        if isinstance(saved_trade, dict):
-
-            required_keys = (
-                "direction",
-                "entry",
-                "entry_zone",
-                "stop_loss",
-                "current_stop",
-                "targets",
-                "next_target",
-                "protection_stage",
-                "message_ids"
-            )
-
-            if all(key in saved_trade for key in required_keys):
-
-                active_trade = saved_trade
-
-            else:
-
-                logging.error(
-                    "Saved trade state is incomplete. "
-                    "Active trade was not restored."
-                )
-
-        last_signal_candle = state.get(
-            "last_signal_candle"
+            allow_missing=allow_empty_state
         )
-
-        saved_count = state.get(
-            "public_signals_sent",
-            0
-        )
-
-        PUBLIC_SIGNALS_SENT = max(
-            0,
-            min(2, int(saved_count))
-        )
-
-        saved_date = state.get(
-            "public_signals_date"
-        )
-
-        if saved_date:
-
-            PUBLIC_SIGNALS_DATE = date.fromisoformat(
-                saved_date
-            )
-
-        print(
-            "Persistent state loaded successfully.",
-            flush=True
-        )
-
-        if active_trade is not None:
-
-            print(
-                "An active trade was restored.",
-                flush=True
-            )
-
-        print(
-            f"Restored public signals count: "
-            f"{PUBLIC_SIGNALS_SENT}/2",
-            flush=True
-        )
-
-    except Exception:
-
+    except StartupStateBlocked:
         logging.exception(
-            "Could not load persistent bot state"
+            "Unsafe or missing trade state. Refusing to start signal generation."
         )
+        raise RuntimeError(
+            "GOLD AI ELITE startup blocked: trade state is missing, malformed, or inconsistent."
+        )
+
+    active_trade = preview["active_trade"]
+    last_signal_candle = preview["last_signal_candle"]
+    PUBLIC_SIGNALS_SENT = preview["public_signals_sent"]
+    saved_date = preview["public_signals_date"]
+    PUBLIC_SIGNALS_DATE = date.fromisoformat(saved_date) if saved_date else None
+
+    if preview["startup_mode"] == "EXPLICIT_EMPTY_INSTALL":
+        print(
+            "No previous state file. Starting fresh by explicit operator approval.",
+            flush=True
+        )
+    else:
+        print(
+            "Persistent state validated and loaded successfully.",
+            flush=True
+        )
+
+    if active_trade is not None:
+        print(
+            "An active trade was restored.",
+            flush=True
+        )
+
+    print(
+        f"Restored public signals count: {PUBLIC_SIGNALS_SENT}/2",
+        flush=True
+    )
 
 
 # ==========================================
