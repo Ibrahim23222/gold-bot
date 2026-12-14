@@ -1,0 +1,27 @@
+name: Python tests
+
+on:
+  push:
+    branches:
+      - main
+      - codex/gold-ai-elite-integration
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Compile Python modules
+        run: python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py
+      - name: Run unit tests
+        run: python -m unittest discover -v
