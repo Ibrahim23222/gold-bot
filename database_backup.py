@@ -35,6 +35,14 @@ def _require_private_directory(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
+def _safe_mtime_ns(path: Path) -> int:
+    """Read directory-entry time without following symlinks or failing on stale entries."""
+    try:
+        return path.lstat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 def _fsync_file(path: Path) -> None:
     fd = os.open(str(path), os.O_RDONLY)
     try:
@@ -133,7 +141,7 @@ def create_backup(*, source_path: Optional[str] = None,
         raise
     backups = sorted(
         directory.glob("gold_ai_admin_v*_*.sqlite3"),
-        key=lambda p: p.stat().st_mtime,
+        key=_safe_mtime_ns,
         reverse=True,
     )
     for old in backups[keep:]:
