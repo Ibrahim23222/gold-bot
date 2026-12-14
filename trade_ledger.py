@@ -137,7 +137,10 @@ def add_trade_event(*, trade_id: int, event_key: str, event_type: str,
             trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
         ) VALUES(?,?,?,?,?,?,?)""", (trade_id,key,event_type,event_price,points,details_json,occurred))
         row = conn.execute("SELECT * FROM trade_events WHERE event_key=?", (key,)).fetchone()
-        expected = (trade_id,event_type,event_price,points,details_json,occurred)
+        # When the caller omits the event timestamp, retries should retain
+        # the first persisted timestamp rather than conflict with a fresh now().
+        expected_time = row["occurred_at_utc"] if occurred_at_utc is None else occurred
+        expected = (trade_id,event_type,event_price,points,details_json,expected_time)
         actual = (row["trade_id"],row["event_type"],row["price"],row["points"],
                   row["details_json"],row["occurred_at_utc"])
         if actual != expected:
