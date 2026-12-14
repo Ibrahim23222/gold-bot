@@ -219,7 +219,15 @@ def load_historical_candles():
 
     for bar in bars:
 
-        if bar.get("isOpen") is True:
+        if not isinstance(bar, dict):
+            raise RuntimeError("BiQuote returned a malformed candle record")
+
+        # Only an explicit boolean closed-state is trusted. Missing, null,
+        # numeric, or string values are ambiguous and must not enter analysis.
+        if type(bar.get("isOpen")) is not bool:
+            raise RuntimeError("BiQuote candle is missing an explicit closed-state flag")
+
+        if bar["isOpen"]:
             continue
 
         candle_time = datetime.fromisoformat(
