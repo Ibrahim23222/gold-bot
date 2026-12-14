@@ -241,6 +241,40 @@ class AdminPanel412SecurityTests(unittest.TestCase):
             panel.positive_int(True, "Telegram ID")
 
 
+
+    def test_extending_removed_expired_subscription_queues_new_invite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=str(Path(tmp)/"extend.sqlite3")
+            owner_secret="TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+            old_db=os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+            old_owner=os.environ.get("GOLD_AI_OWNER_SETUP_SECRET")
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"]=db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=owner_secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789,owner_secret)
+                panel.add_or_update_user(7001)
+                now=panel.utc_now()
+                with panel.db_session() as conn:
+                    conn.execute("""INSERT INTO subscriptions(
+                        telegram_id,package_code,starts_at_utc,ends_at_utc,status
+                    ) VALUES(7001,'monthly',?,?,'expired')""",
+                        ((now-timedelta(days=40)).isoformat(),(now-timedelta(days=10)).isoformat()))
+                    sid=conn.execute("SELECT MAX(id) FROM subscriptions").fetchone()[0]
+                    conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,status) VALUES(7001,?,'removed')",(sid,))
+                result=panel.extend_subscription(123456789,sid,30,"restore expired customer")
+                self.assertTrue(result["success"])
+                with panel.db_session() as conn:
+                    action=conn.execute("""SELECT action_type,status FROM vip_membership_actions
+                        WHERE subscription_id=? ORDER BY id DESC LIMIT 1""",(sid,)).fetchone()
+                self.assertEqual(action["action_type"],"create_invite")
+                self.assertEqual(action["status"],"pending")
+            finally:
+                if old_db is None: os.environ.pop("GOLD_AI_ADMIN_DB_PATH",None)
+                else: os.environ["GOLD_AI_ADMIN_DB_PATH"]=old_db
+                if old_owner is None: os.environ.pop("GOLD_AI_OWNER_SETUP_SECRET",None)
+                else: os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=old_owner
+
     def test_duplicate_confirmation_and_subscription_lifecycle(self):
         secret = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
         owner_secret = "TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
