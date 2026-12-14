@@ -303,11 +303,29 @@ def close_trade(*, trade_id: int, outcome: str, points: float,
             close_price=?,close_reason=?,closed_at_utc=? WHERE id=? AND status='open'""",
             (status,outcome,points_value,price,reason,closed,trade_id))
         add_key = f"trade:{trade_id}:final:{outcome}"
+        final_event_type = (
+            "maintenance_cancelled"
+            if outcome == "CANCELLED_MAINTENANCE" else "trade_closed"
+        )
+        final_details = json.dumps(
+            {"outcome": outcome, "reason_code": reason},
+            ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+        )
         conn.execute("""INSERT OR IGNORE INTO trade_events(
             trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
         ) VALUES(?,?,?,?,?,?,?)""",
-        (trade_id,add_key,
-         "maintenance_cancelled" if outcome == "CANCELLED_MAINTENANCE" else "trade_closed",
-         price,points_value,json.dumps({"outcome":outcome,"reason_code":reason},sort_keys=True),closed))
+        (trade_id,add_key,final_event_type,price,points_value,final_details,closed))
+        event = conn.execute(
+            "SELECT * FROM trade_events WHERE event_key=?", (add_key,)
+        ).fetchone()
+        expected_event = (
+            trade_id, final_event_type, price, points_value, final_details, closed
+        )
+        actual_event = (
+            event["trade_id"], event["event_type"], event["price"],
+            event["points"], event["details_json"], event["occurred_at_utc"],
+        )
+        if actual_event != expected_event:
+            raise ValueError("Final trade event key already exists with different event data")
         final = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
         return dict(final)
