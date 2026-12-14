@@ -19,6 +19,8 @@ from telegram.ext import (
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from analysis_engine import analyze_gold
+from market_candles import MinuteCandleBuilder
+from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
 from state_persistence import (
     PersistenceError,
@@ -45,6 +47,10 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 CANDLES = []
 current_candle = None
+
+# Provider timestamps, not local receive time, define UTC candle boundaries.
+MARKET_CANDLE_BUILDER = MinuteCandleBuilder("XAUUSD")
+MARKET_GAP_GUARD = MarketGapGuard("XAUUSD")
 
 active_trade = None
 last_signal_candle = None
@@ -765,117 +771,131 @@ async def check_active_trade(app, price):
 # LIVE CANDLE PROCESSING
 # ==========================================
 
-async def process_price(data, app):
+def _utc_minute_from_text(value):
+    if not isinstance(value, str):
+        raise ValueError("market timestamp must be ISO-8601 text")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("market timestamp must include a timezone")
+    return parsed.astimezone(timezone.utc).replace(second=0, microsecond=0)
 
+
+def _record_initial_feed_gap(tick_minute):
+    """Compare the first live provider minute with the last closed history bar."""
+    if not CANDLES:
+        return False
+    last_history_minute = _utc_minute_from_text(CANDLES[-1]["time"])
+    expected_minute = last_history_minute + timedelta(minutes=1)
+    if tick_minute <= last_history_minute:
+        return False
+    missing = int((tick_minute - expected_minute).total_seconds() // 60)
+    if missing <= 0:
+        return False
+    MARKET_GAP_GUARD.observe({
+        "missing_minutes": missing,
+        "gap_from_utc": expected_minute.isoformat(),
+        "gap_to_utc": tick_minute.isoformat(),
+    })
+    logging.critical(
+        "MARKET FEED PAUSED: startup history/live-feed gap detected; "
+        "missing_minutes=%s; automatic signal generation disabled",
+        missing,
+    )
+    return True
+
+
+def _analysis_candle_from_live(candle):
+    return {
+        "time": candle["open_time_utc"],
+        "open": candle["open"],
+        "high": candle["high"],
+        "low": candle["low"],
+        "close": candle["close"],
+    }
+
+
+async def process_price(data, app):
     PERSISTENCE_GUARD.ensure_ready()
 
     global current_candle
 
+    # Reject stale ticks against the historical baseline before they can
+    # affect trade monitoring or seed the live candle builder.
+    tick_minute = _utc_minute_from_text(data.get("timestamp"))
+    if CANDLES:
+        latest_history_minute = _utc_minute_from_text(CANDLES[-1]["time"])
+        if tick_minute <= latest_history_minute:
+            logging.warning("Ignoring provider tick at or before latest closed history candle")
+            return
+
+    result = MARKET_CANDLE_BUILDER.ingest(data)
+    if result["status"] == "out_of_order":
+        logging.warning("Ignoring out-of-order provider tick")
+        return
+
     price = float(data["mid"])
 
-    await check_active_trade(
-        app,
-        price
-    )
+    # Valid market ticks continue managing an already-open trade even while
+    # entry analysis is paused because of a continuity gap.
+    await check_active_trade(app, price)
 
-    now = datetime.now(timezone.utc)
+    current_candle = MARKET_CANDLE_BUILDER.current_candle
 
-    minute = now.replace(
-        second=0,
-        microsecond=0
-    )
-
-    if current_candle is None:
-
-        current_candle = {
-
-            "time": minute.isoformat(),
-
-            "open": price,
-
-            "high": price,
-
-            "low": price,
-
-            "close": price
-        }
-
+    if result["status"] == "started":
+        _record_initial_feed_gap(tick_minute)
         return
 
-    candle_time = datetime.fromisoformat(
-        current_candle["time"]
-    )
-
-    if minute == candle_time:
-
-        current_candle["high"] = max(
-            current_candle["high"],
-            price
+    if result["missing_minutes"]:
+        MARKET_GAP_GUARD.observe(result)
+        logging.critical(
+            "MARKET FEED PAUSED: provider timestamp gap detected; "
+            "missing_minutes=%s; gap_from=%s; gap_to=%s; "
+            "no synthetic candles will be generated",
+            result["missing_minutes"],
+            result["gap_from_utc"],
+            result["gap_to_utc"],
         )
-
-        current_candle["low"] = min(
-            current_candle["low"],
-            price
-        )
-
-        current_candle["close"] = price
-
         return
 
-    if minute > candle_time:
+    if MARKET_GAP_GUARD.paused:
+        # Keep validating/monitoring ticks, but never append post-gap candles
+        # or resume signal generation in this process.
+        return
 
-        closed_candle = current_candle.copy()
+    closed = result.get("completed_candle")
+    if closed is None:
+        return
 
-        CANDLES.append(
-            closed_candle
-        )
+    closed_candle = _analysis_candle_from_live(closed)
+    CANDLES.append(closed_candle)
 
-        if len(CANDLES) > 200:
-            CANDLES.pop(0)
+    if len(CANDLES) > 200:
+        CANDLES.pop(0)
 
+    print(
+        f"Candle closed: {closed_candle}",
+        flush=True
+    )
+
+    if len(CANDLES) >= 200:
+        analysis = analyze_gold(CANDLES)
         print(
-            f"Candle closed: {closed_candle}",
+            f"Gold analysis: {analysis}",
+            flush=True
+        )
+        await publish_signal(
+            app,
+            analysis,
+            closed_candle["time"],
+            price
+        )
+    else:
+        print(
+            f"Waiting for candles: {len(CANDLES)}/200",
             flush=True
         )
 
-        if len(CANDLES) >= 200:
 
-            result = analyze_gold(CANDLES)
-
-            print(
-                f"Gold analysis: {result}",
-                flush=True
-            )
-
-            await publish_signal(
-                app,
-                result,
-                closed_candle["time"],
-                price
-            )
-
-        else:
-
-            print(
-                f"Waiting for candles: {len(CANDLES)}/200",
-                flush=True
-            )
-
-        current_candle = {
-
-            "time": minute.isoformat(),
-
-            "open": price,
-
-            "high": price,
-
-            "low": price,
-
-            "close": price
-        }
-
-
-# ==========================================
 # MARKET DATA MONITOR
 # ==========================================
 
