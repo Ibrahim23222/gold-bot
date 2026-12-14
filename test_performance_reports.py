@@ -1,0 +1,78 @@
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+import admin_database
+import trade_ledger
+import performance_reports
+
+
+class PerformanceReportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.db=str(Path(self.tmp.name)/"reports.sqlite3")
+        admin_database.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add_closed(self,key,outcome,points,close_time,channel="vip"):
+        trade=trade_ledger.create_trade(
+            signal_key=key,direction="BUY",entry_low=2000,entry_high=2002,
+            reference_entry=2001,stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
+            opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
+        trade_ledger.mark_published(trade_id=trade["id"],channel_type=channel,entry_message_id=trade["id"]+100,db_path=self.db)
+        trade_ledger.close_trade(trade_id=trade["id"],outcome=outcome,points=points,
+            close_price=2001,close_reason="test",closed_at_utc=close_time,db_path=self.db)
+
+    def test_saudi_daily_weekly_monthly_period_boundaries(self):
+        now=datetime(2026,12,14,20,30,tzinfo=timezone.utc)
+        start,end=performance_reports.period_bounds("daily",now)
+        self.assertEqual(start.isoformat(),"2026-12-14T21:00:00+00:00")
+        self.assertEqual(end.isoformat(),"2026-12-15T21:00:00+00:00")
+        ws,we=performance_reports.period_bounds("weekly",now)
+        self.assertEqual((ws.weekday(),we-ws),(6,timedelta(days=7)))
+        ms,me=performance_reports.period_bounds("monthly",now)
+        self.assertEqual(ms.day,1)
+        self.assertEqual(me.day,1)
+
+    def test_tp1_be_counts_as_win_and_channel_scope_is_respected(self):
+        self.add_closed("win","TP1_BE",10,"2026-12-14T10:00:00+00:00","vip")
+        self.add_closed("loss","SL",-10,"2026-12-14T11:00:00+00:00","vip")
+        self.add_closed("public-win","TP2",15,"2026-12-14T12:00:00+00:00","public")
+        now=datetime(2026,12,14,15,0,tzinfo=timezone.utc)
+        vip=performance_reports.aggregate_report(channel_type="vip",period_type="daily",now=now,db_path=self.db)
+        public=performance_reports.aggregate_report(channel_type="public",period_type="daily",now=now,db_path=self.db)
+        self.assertEqual((vip["total_trades"],vip["winning_trades"],vip["losing_trades"]),(2,1,1))
+        self.assertEqual(vip["net_points"],0)
+        self.assertEqual(public["total_trades"],1)
+        self.assertEqual(public["net_points"],15)
+
+    def test_report_save_and_sent_marker_are_idempotent(self):
+        self.add_closed("report-win","TP1_BE",10,"2026-12-14T10:00:00+00:00")
+        now=datetime(2026,12,14,15,0,tzinfo=timezone.utc)
+        report=performance_reports.aggregate_report(channel_type="vip",period_type="daily",now=now,db_path=self.db)
+        saved=performance_reports.save_report(report,db_path=self.db)
+        again=performance_reports.save_report(report,db_path=self.db)
+        self.assertEqual(saved["id"],again["id"])
+        sent=performance_reports.mark_report_sent(report_id=saved["id"],telegram_message_id=777,db_path=self.db)
+        again_sent=performance_reports.mark_report_sent(report_id=saved["id"],telegram_message_id=777,db_path=self.db)
+        self.assertEqual(again_sent["telegram_message_id"],777)
+        with self.assertRaises(ValueError):
+            performance_reports.mark_report_sent(report_id=saved["id"],telegram_message_id=778,db_path=self.db)
+
+    def test_cancelled_maintenance_not_counted(self):
+        trade=trade_ledger.create_trade(signal_key="cancel",direction="BUY",entry_low=2000,entry_high=2002,
+            reference_entry=2001,stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
+            opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
+        trade_ledger.mark_published(trade_id=trade["id"],channel_type="vip",entry_message_id=999,db_path=self.db)
+        trade_ledger.close_trade(trade_id=trade["id"],outcome="CANCELLED_MAINTENANCE",points=0,
+            close_price=2001,close_reason="maintenance",db_path=self.db)
+        report=performance_reports.aggregate_report(channel_type="vip",period_type="monthly",
+            now=datetime(2026,12,14,tzinfo=timezone.utc),db_path=self.db)
+        self.assertEqual(report["total_trades"],0)
+
+
+if __name__=="__main__":
+    unittest.main()
