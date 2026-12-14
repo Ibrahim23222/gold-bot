@@ -84,7 +84,7 @@ class BackgroundJobTests(unittest.TestCase):
 
     def test_full_maintenance_cycle_runs_without_pending_work(self):
         bot=FakeBot()
-        result=asyncio.run(background_jobs.run_maintenance_cycle(bot,db_path=self.db,limit=5,report_now=datetime(2026,11,1,0,30,tzinfo=ZoneInfo('Asia/Riyadh'))))
+        result=asyncio.run(background_jobs.run_maintenance_cycle(bot,db_path=self.db,limit=6,report_now=datetime(2026,11,1,0,30,tzinfo=ZoneInfo('Asia/Riyadh'))))
         self.assertEqual(result["expired_subscriptions"],0)
         self.assertEqual(result["expired_payment_requests"],0)
         self.assertEqual(result["membership_actions"]["errors"],0)
