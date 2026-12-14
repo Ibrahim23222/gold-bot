@@ -82,6 +82,8 @@ def append_audit_record(
     details: str,
     created_at: str,
 ) -> int:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     latest = conn.execute(
         "SELECT id,admin_telegram_id,action,target_type,target_id,details,"
         "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id DESC LIMIT 1"
@@ -95,16 +97,20 @@ def append_audit_record(
         )
         if not previous or latest["audit_hash"] != expected_latest:
             raise RuntimeError("Audit log integrity check failed; refusing to append.")
-    cursor = conn.execute(
-        "INSERT INTO admin_logs(admin_telegram_id,action,target_type,target_id,"
-        "details,created_at,previous_hash,audit_hash) VALUES(?,?,?,?,?,?,?,NULL)",
-        (actor_id, action, target_type, target_id, details, created_at, previous),
-    )
-    record_id = int(cursor.lastrowid)
+    sequence = conn.execute(
+        "SELECT COALESCE(MAX(id),0), "
+        "COALESCE((SELECT seq FROM sqlite_sequence WHERE name='admin_logs'),0) "
+        "FROM admin_logs"
+    ).fetchone()
+    record_id = max(int(sequence[0]), int(sequence[1])) + 1
     digest = _audit_record_hash(
         record_id, actor_id, action, target_type, target_id, details, created_at, previous
     )
-    conn.execute("UPDATE admin_logs SET audit_hash=? WHERE id=?", (digest, record_id))
+    conn.execute(
+        "INSERT INTO admin_logs(id,admin_telegram_id,action,target_type,target_id,"
+        "details,created_at,previous_hash,audit_hash) VALUES(?,?,?,?,?,?,?,?,?)",
+        (record_id, actor_id, action, target_type, target_id, details, created_at, previous, digest),
+    )
     return record_id
 
 
@@ -614,6 +620,18 @@ def init_db(db_path: str | None = None) -> str:
                     (previous, digest, row["id"]),
                 )
                 previous = digest
+
+        # Require chain metadata on every new audit row and prevent direct
+        # rewriting of the chain links. Other record fields remain erasable
+        # pending the approved retention policy; full-chain verification detects
+        # content edits/deletions but does not block them.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_admin_logs_require_hash_insert
+            BEFORE INSERT ON admin_logs
+            WHEN NEW.previous_hash IS NULL OR NEW.audit_hash IS NULL
+            BEGIN SELECT RAISE(ABORT, 'Audit hash fields are required'); END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_admin_logs_hash_immutable
+            BEFORE UPDATE OF previous_hash, audit_hash ON admin_logs
+            BEGIN SELECT RAISE(ABORT, 'Audit hash links cannot be rewritten'); END""")
 
         # Database-level enforcement: there can be only one owner, and an
         # existing owner cannot be demoted, deactivated, or deleted.
