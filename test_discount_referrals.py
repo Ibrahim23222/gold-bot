@@ -55,18 +55,45 @@ class DiscountReferralTests(unittest.TestCase):
         self.assertNotIn("1001",row["details"])
 
     def test_referral_code_rewards_both_people_only_after_owner_confirms(self):
-        code=discount_referrals.get_or_create_referral_code(1001)
-        referral=discount_referrals.register_referral_by_code(1002,code)
-        self.assertEqual(referral["status"],"pending")
-        with admin_panel.db_session() as conn:
-            conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
-                VALUES(?,?,?,20)""",(referral["id"],1003,"NOT-USED"))
-        rewards=discount_referrals.list_referral_rewards(1002)
-        self.assertEqual(rewards,[])
-        with admin_panel.db_session() as conn:
-            conn.execute("UPDATE referrals SET status='rewarded' WHERE id=?",(referral["id"],))
-        again=discount_referrals.register_referral_by_code(1002,code)
-        self.assertEqual(again["id"],referral["id"])
+        secret="TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        old_secret=os.environ.get(admin_panel.TRON_INTEGRATION_SECRET_ENV)
+        os.environ[admin_panel.TRON_INTEGRATION_SECRET_ENV]=secret
+        try:
+            code=discount_referrals.get_or_create_referral_code(1001)
+            referral=discount_referrals.register_referral_by_code(1002,code)
+            self.assertEqual(referral["status"],"pending")
+            self.assertEqual(discount_referrals.list_referral_rewards(1001),[])
+            self.assertEqual(discount_referrals.list_referral_rewards(1002),[])
+
+            request=admin_panel.create_payment_request(1002,"monthly")
+            txid="f"*64
+            admin_panel.submit_payment_txid(1002,request["payment_request_id"],txid)
+            verified=admin_panel.record_chain_verification(
+                secret,request["payment_request_id"],"tron_provider",txid,"success",
+                "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE",WALLET,"50",
+                admin_panel.utc_now_string(),admin_panel.OFFICIAL_USDT_TRC20_CONTRACT,
+                True,"987654")
+            self.assertTrue(verified["success"])
+            self.assertEqual(discount_referrals.list_referral_rewards(1001),[])
+            self.assertEqual(discount_referrals.list_referral_rewards(1002),[])
+
+            confirmed=admin_panel.confirm_payment(123456789,request["payment_request_id"])
+            self.assertTrue(confirmed["success"])
+            referrer_rewards=discount_referrals.list_referral_rewards(1001)
+            referred_rewards=discount_referrals.list_referral_rewards(1002)
+            self.assertEqual(len(referrer_rewards),1)
+            self.assertEqual(len(referred_rewards),1)
+            self.assertEqual(referrer_rewards[0]["discount_percent"],20)
+            self.assertEqual(referred_rewards[0]["discount_percent"],20)
+            self.assertNotEqual(referrer_rewards[0]["reward_code"],referred_rewards[0]["reward_code"])
+            with admin_panel.db_session() as conn:
+                state=conn.execute("SELECT status FROM referrals WHERE id=?",(referral["id"],)).fetchone()
+            self.assertEqual(state["status"],"rewarded")
+        finally:
+            if old_secret is None:
+                os.environ.pop(admin_panel.TRON_INTEGRATION_SECRET_ENV,None)
+            else:
+                os.environ[admin_panel.TRON_INTEGRATION_SECRET_ENV]=old_secret
 
     def test_referral_reward_is_single_use_and_not_stackable(self):
         code=discount_referrals.get_or_create_referral_code(1001)
