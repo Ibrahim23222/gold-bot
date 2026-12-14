@@ -414,3 +414,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - `verify_transfer_safely` no longer returns raw TRON provider error bodies to the adapter/caller. Provider failures now return a stable manual-review message; detailed diagnostics require a separately access-controlled, redacted logging path.
 - Added a regression test with a simulated provider response containing sensitive echoed text and verified the text is absent from the verification result.
 - The TRON verifier remains read-only; owner confirmation is still required to create a subscription. No real provider API key, wallet, or payment was used by this test.
+
+
+### 31. Owner-console prompt expiry
+
+- Added a five-minute TTL to pending payment-rejection reasons and trade/report message-ID confirmation prompts. Expired, missing, naive-time, or future-dated prompt timestamps are rejected and cleared before the backend action can run.
+- Existing uncertain-delivery retry prompts retain their separate exact-phrase confirmation and five-minute TTL.
+- Added regression coverage for fresh, expired, missing, and timezone-naive prompt timestamps.
+- GitHub Actions push run **49222857544** and pull-request run **49222862839** passed compile and unit tests on Python 3.10, 3.11, and 3.12.
+- The owner console remains isolated and is not registered in the live bot.
