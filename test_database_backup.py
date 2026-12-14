@@ -68,6 +68,17 @@ class DatabaseBackupTests(unittest.TestCase):
             )
         self.assertEqual(target.read_bytes(), b"")
 
+    def test_backup_rejects_foreign_key_violations(self):
+        with sqlite3.connect(self.source) as conn:
+            conn.execute(
+                "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt) "
+                "VALUES(999999,'monthly','50')"
+            )
+        with self.assertRaisesRegex(ValueError, "foreign key check failed"):
+            database_backup.create_backup(
+                source_path=self.source, backup_dir=str(self.root / "backups")
+            )
+
     def test_corrupt_backup_is_rejected(self):
         corrupt = self.root / "corrupt.sqlite3"
         corrupt.write_bytes(b"not a sqlite database")
