@@ -4,7 +4,7 @@ Review scope: isolated development branch only. This document does not authorize
 
 ## Current boundary
 
-- `bot.py` remains unchanged and does not start the admin database, trade ledger, outbox worker, VIP worker, report scheduler, backup jobs, or market-candle builder.
+- The branch's `bot.py` now runs the fail-closed `startup_guard.py` before signal processing. It still does not start the admin database, trade ledger, outbox worker, VIP worker, report scheduler, backup jobs, or market-candle builder. The live FadeHost copy has not been changed.
 - `market_data.py` emits a validated UTC `received_at` value. This is process receive time, not a verified provider/exchange timestamp.
 - `market_feed_contract.py` validates symbol, finite positive bid/ask/mid, spread ordering, the provider's timezone-aware source timestamp, and a separate process received_at timestamp.
 - `market_candles.py` is still an independent utility and is not wired to the live feed.
@@ -91,11 +91,11 @@ The read-only legacy validator now checks:
 
 A separate `state_reconciliation.py` compares a validated legacy preview with caller-supplied ledger snapshots. It detects missing/multiple open trades, static trade mismatches, and runtime-state mismatches. It is read-only and always returns `migration_allowed: false`; even a complete match is preview-only and requires human approval.
 
-Important limitation found in the original live `bot.py`: if `active_trade` is a dictionary but lacks required fields, `load_state()` logs an error and continues without restoring the trade. It may then run as if no trade is active. The importer prevents accepting such a state, but the live loader has not been changed. A separate startup_guard.py preflight now blocks missing state by default and blocks malformed/incomplete state; it allows a fresh install only through an explicit allow_missing=True operator choice. It is not wired into bot.py.
+Important limitation found in the original live `bot.py`: if `active_trade` is a dictionary but lacks required fields, `load_state()` logs an error and continues without restoring the trade. It may then run as if no trade is active. The importer prevents accepting such a state. The development branch's `bot.py` now calls `startup_guard.py` before proceeding: missing state blocks by default, malformed/incomplete/unknown fields block, and a fresh install requires the explicit `GOLD_AI_ALLOW_EMPTY_STATE=1` environment flag. This change is confined to the PR branch and has not been deployed to FadeHost.
 
 Required before integration:
 - Obtain a sanitized copy of the actual FadeHost state JSON and run the validator against it; synthetic unit tests do not establish compatibility with the production file.
-- Wire the new startup_guard.py preflight into the live startup path only after reviewing the exact production state path and first-run policy. The preflight is tested but not wired into bot.py; no live startup behavior has changed.
+- Validate the branch startup guard against a sanitized real FadeHost state file and confirm the actual persistent path and first-run policy before deployment. No production state file has yet been tested.
 - Reconcile the JSON trade with SQLite trade, protection stage, candle identity, channel message IDs, and last-signal marker.
 - Prove restart recovery and duplicate-signal prevention before switching the source of truth.
 - Keep a tested rollback path to the existing state file.
