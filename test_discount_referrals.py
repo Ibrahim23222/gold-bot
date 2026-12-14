@@ -85,6 +85,32 @@ class DiscountReferralTests(unittest.TestCase):
         retry=discount_referrals.create_payment_request_with_discount(1002,"monthly",discount_code="EXPIRE20")
         self.assertEqual(retry["amount_usdt"],"40")
 
+
+    def test_rejected_payment_releases_reserved_referral_reward(self):
+        code=discount_referrals.get_or_create_referral_code(1001)
+        referral=discount_referrals.register_referral_by_code(1002,code)
+        with admin_panel.db_session() as conn:
+            conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
+                VALUES(?,?,?,20)""",(referral["id"],1002,"REF-RETRY-REJECT"))
+        first=discount_referrals.create_payment_request_with_discount(1002,"monthly",referral_reward_code="REF-RETRY-REJECT")
+        admin_panel.reject_payment(123456789,first["payment_request_id"],"test rejection")
+        second=discount_referrals.create_payment_request_with_discount(1002,"monthly",referral_reward_code="REF-RETRY-REJECT")
+        self.assertEqual(second["amount_usdt"],"40")
+
+    def test_expired_payment_request_releases_reserved_referral_reward(self):
+        code=discount_referrals.get_or_create_referral_code(1001)
+        referral=discount_referrals.register_referral_by_code(1002,code)
+        with admin_panel.db_session() as conn:
+            conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
+                VALUES(?,?,?,20)""",(referral["id"],1002,"REF-RETRY-EXPIRE"))
+        first=discount_referrals.create_payment_request_with_discount(1002,"monthly",referral_reward_code="REF-RETRY-EXPIRE")
+        with admin_panel.db_session() as conn:
+            conn.execute("UPDATE payment_requests SET submitted_at='2026-12-01T00:00:00+00:00' WHERE id=?",(first["payment_request_id"],))
+        expired=admin_panel.expire_payment_requests(max_age_hours=24,now=datetime(2026,12,14,tzinfo=timezone.utc))
+        self.assertEqual(expired,1)
+        second=discount_referrals.create_payment_request_with_discount(1002,"monthly",referral_reward_code="REF-RETRY-EXPIRE")
+        self.assertEqual(second["amount_usdt"],"40")
+
     def test_self_referral_and_referral_after_existing_subscription_are_rejected(self):
         code=discount_referrals.get_or_create_referral_code(1001)
         with self.assertRaises(ValueError):
