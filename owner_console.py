@@ -13,7 +13,10 @@ import vip_membership
 
 def _is_owner(update: Any, owner_telegram_id: int) -> bool:
     user=getattr(update,"effective_user",None)
-    return bool(user and type(getattr(user,"id",None)) is int
+    chat=getattr(update,"effective_chat",None)
+    # Never expose payment/customer information in groups or channels.
+    return bool(user and chat and getattr(chat,"type",None)=="private"
+                and type(getattr(user,"id",None)) is int
                 and user.id==owner_telegram_id)
 
 
