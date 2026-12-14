@@ -87,7 +87,8 @@ def normalize_utc_timestamp(value: Any) -> datetime:
         if raw.endswith("Z"): raw=raw[:-1]+"+00:00"
         parsed=datetime.fromisoformat(raw)
     else: raise ValueError("Invalid timestamp.")
-    if parsed.tzinfo is None: parsed=parsed.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Timestamp must include an explicit timezone.")
     return parsed.astimezone(timezone.utc)
 def decimal_amount(value: Any) -> Decimal:
     try: amount=Decimal(str(value))
