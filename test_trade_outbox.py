@@ -351,5 +351,21 @@ class TradeOutboxTests(unittest.TestCase):
         self.assertEqual(claimed[0]["status"], "sending")
 
 
+    def test_trade_delivery_persistence_redacts_untrusted_error_text(self):
+        trade_outbox.enqueue_notification(
+            idempotency_key="privacy-check",channel_type="vip",
+            notification_type="entry",message_text="test signal",db_path=self.db,
+        )
+        claimed=trade_outbox.claim_notifications(db_path=self.db)[0]
+        sensitive="Authorization: Bearer TEST_SECRET echoed provider body"
+        self.assertTrue(trade_outbox.mark_uncertain(
+            claimed["id"],claimed["claim_token"],sensitive,db_path=self.db))
+        row=trade_outbox.get_notification(claimed["id"],db_path=self.db)
+        self.assertNotIn("TEST_SECRET",row["last_error"])
+        self.assertNotIn("Authorization",row["last_error"])
+        self.assertEqual(row["last_error"],
+            "Telegram delivery failed; inspect protected operational logs")
+
+
 if __name__ == "__main__":
     unittest.main()
