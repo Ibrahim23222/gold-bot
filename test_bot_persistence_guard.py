@@ -442,6 +442,27 @@ class BotPersistenceFailureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not unique and contiguous"):
                 bot.load_historical_candles()
 
+    def test_historical_loader_rejects_missing_or_ambiguous_closed_state(self):
+        for bad_value in (None, "false", 0, 1):
+            bars = self._valid_history_bars()
+            bars[25]["isOpen"] = bad_value
+            with self._mock_biquote_history(bars):
+                with self.assertRaisesRegex(RuntimeError, "explicit closed-state"):
+                    bot.load_historical_candles()
+
+        bars = self._valid_history_bars()
+        del bars[25]["isOpen"]
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "explicit closed-state"):
+                bot.load_historical_candles()
+
+    def test_historical_loader_rejects_non_object_candle_record(self):
+        bars = self._valid_history_bars()
+        bars[25] = None
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "malformed candle record"):
+                bot.load_historical_candles()
+
     def test_historical_loader_rejects_non_finite_ohlc(self):
         bars = self._valid_history_bars()
         bars[20]["high"] = float("nan")
