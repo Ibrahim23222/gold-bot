@@ -51,7 +51,7 @@ class AdapterTests(unittest.TestCase):
                 txid="b"*64
                 admin_panel.submit_payment_txid(555020,request["payment_request_id"],txid)
                 verified=verify_payment_request(request["payment_request_id"],client=FakeSolidifiedClient(txid,40))
-                self.assertTrue(verified["recorded"]["success"])
+                self.assertTrue(verified["recorded"]["success"], verified["recorded"]["errors"])
                 confirmed=admin_panel.confirm_payment(123456789,request["payment_request_id"])
                 self.assertTrue(confirmed["success"])
                 self.assertEqual(confirmed["telegram_id"],555020)
