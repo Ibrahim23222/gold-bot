@@ -54,3 +54,12 @@ Status: development-only preparation. This document does not authorize registrat
 - Confirm the host-level restart gate and production state compatibility blockers in `LIVE_INTEGRATION_READINESS.md` are resolved separately.
 
 Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`, and `background_jobs.py` isolated and do not register or start them from `bot.py`.
+
+
+## Explicit retry confirmation
+
+- For uncertain VIP invite, report, or trade notification retries, the console now asks the owner to inspect the exact target chat/channel and type this exact phrase:
+  `أؤكد أنني فحصت القناة وتأكدت أن الرسالة غير موجودة`
+- The phrase is required after selecting **Authorize retry**. A mismatch does not authorize a retry.
+- For VIP invites, inspect the customer's private chat; for report/trade notifications, inspect the exact destination channel.
+- A known invite URL or expired worker lease is not evidence that the private message was not delivered.
