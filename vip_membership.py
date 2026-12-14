@@ -342,7 +342,7 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
                 WHERE id=? AND status='sending' AND claim_token=?""",
                 (_iso(now),action["id"],action["claim_token"]))
             return "skipped_active_subscription" if cur.rowcount==1 else "claim_lost"
-        # Revoke all known links for a blocked account before removing access.
+        # Revoke all known invite links before removing access; this also prevents stale links after expiry.
         links=conn.execute("""SELECT invite_link FROM vip_membership_actions
             WHERE telegram_id=? AND invite_link IS NOT NULL
             UNION SELECT invite_link FROM vip_memberships
