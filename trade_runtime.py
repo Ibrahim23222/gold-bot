@@ -17,12 +17,86 @@ OUTCOMES = {
     "TP1_BE", "TP2", "TP3", "SL", "EARLY_EXIT",
     "FRIDAY_PROTECTION", "NEWS_PROTECTION", "CANCELLED_MAINTENANCE",
 }
+
+EVENT_DETAIL_FIELDS = {
+    "signal_created": {"symbol", "direction"},
+    "signal_published": {"channel_type", "message_id"},
+    "tp1_reached": {"stage"},
+    "tp2_reached": {"stage"},
+    "tp3_reached": {"stage"},
+    "stop_loss_reached": {"stage"},
+    "protection_activated": {"protection"},
+    "early_exit": {"reason_code"},
+    "friday_protection": {"reason_code"},
+    "news_protection": {"reason_code"},
+    "maintenance_cancelled": {"reason_code"},
+    "trade_closed": {"outcome", "reason_code"},
+    "recovery_note": {"reason_code", "source"},
+}
+CLOSE_REASON_CODES = {
+    "TP1_BE_PROTECTED", "TP2_REACHED", "TP3_REACHED", "STOP_LOSS",
+    "EARLY_EXIT", "FRIDAY_PROTECTION", "NEWS_PROTECTION",
+    "MAINTENANCE_CANCELLED",
+}
+REASON_CODES = CLOSE_REASON_CODES | {"WORKER_RESTART", "STATE_RECONCILIATION", "MANUAL_REVIEW"}
 EVENT_TYPES = {
     "signal_created", "signal_published", "tp1_reached", "tp2_reached",
     "tp3_reached", "stop_loss_reached", "protection_activated",
     "early_exit", "friday_protection", "news_protection",
     "maintenance_cancelled", "trade_closed", "recovery_note",
 }
+
+
+def _validate_event_details(event_type: str, details: Optional[dict]) -> dict:
+    if details is None:
+        return {}
+    if not isinstance(details, dict):
+        raise ValueError("details must be a dictionary")
+    allowed = EVENT_DETAIL_FIELDS[event_type]
+    if len(details) > len(allowed) or set(details) - allowed:
+        raise ValueError("Unsupported trade event metadata fields")
+    clean = {}
+    for key, value in details.items():
+        if key in {"symbol"}:
+            if not isinstance(value, str) or not value or len(value) > 32 or not value.isascii():
+                raise ValueError("Invalid trade event symbol")
+            clean[key] = value.upper()
+        elif key == "direction":
+            if value not in {"BUY", "SELL"}:
+                raise ValueError("Invalid trade event direction")
+            clean[key] = value
+        elif key == "channel_type":
+            if value not in {"public", "vip"}:
+                raise ValueError("Invalid trade event channel")
+            clean[key] = value
+        elif key == "message_id":
+            if type(value) is not int or value <= 0:
+                raise ValueError("Invalid trade event message id")
+            clean[key] = value
+        elif key == "stage":
+            if type(value) is not int or value not in {1, 2, 3}:
+                raise ValueError("Invalid trade event stage")
+            clean[key] = value
+        elif key == "protection":
+            if value not in {"BREAKEVEN", "TRAILING"}:
+                raise ValueError("Invalid trade protection code")
+            clean[key] = value
+        elif key == "outcome":
+            if value not in OUTCOMES:
+                raise ValueError("Invalid trade outcome metadata")
+            clean[key] = value
+        elif key == "reason_code":
+            if value not in REASON_CODES:
+                raise ValueError("Invalid trade reason code")
+            clean[key] = value
+        elif key == "source":
+            if value not in {"BOT", "WORKER", "OWNER"}:
+                raise ValueError("Invalid trade event source")
+            clean[key] = value
+    encoded = json.dumps(clean, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > 512:
+        raise ValueError("Trade event metadata is too large")
+    return clean
 
 
 def _utc_iso(value: str) -> str:
@@ -77,9 +151,8 @@ def _event(conn, *, trade_id: int, event_key: str, event_type: str,
         raise ValueError("Trade not found")
     event_price = None if price is None else _positive(price, "price")
     point_value = None if points is None else _finite_points(points)
-    if details is not None and not isinstance(details, dict):
-        raise ValueError("details must be a dictionary")
-    details_json = json.dumps(details or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    clean_details = _validate_event_details(event_type, details)
+    details_json = json.dumps(clean_details, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     occurred = _utc_iso(occurred_at_utc) if occurred_at_utc is not None else datetime.now(timezone.utc).isoformat()
     conn.execute("""INSERT OR IGNORE INTO trade_events(
         trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
@@ -220,9 +293,9 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
         raise ValueError("Unsupported final outcome")
     point_value = _finite_points(points)
     price = _positive(close_price, "close_price")
-    if not isinstance(close_reason, str) or not close_reason.strip() or len(close_reason.strip()) > 500:
-        raise ValueError("Invalid close_reason")
-    reason = close_reason.strip()
+    if not isinstance(close_reason, str) or close_reason not in CLOSE_REASON_CODES:
+        raise ValueError("Unsupported close reason code")
+    reason = close_reason
     message = _message(message_text)
     status = "cancelled_maintenance" if outcome == "CANCELLED_MAINTENANCE" else "closed"
     event_type = {
@@ -243,7 +316,7 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
                 (status, outcome, point_value, price, reason, closed, trade_id))
             canonical_type = "maintenance_cancelled" if outcome == "CANCELLED_MAINTENANCE" else "trade_closed"
             canonical_key = f"trade:{trade_id}:final:{outcome}"
-            canonical_details = json.dumps({"outcome": outcome, "reason": reason}, sort_keys=True)
+            canonical_details = json.dumps({"outcome": outcome, "reason_code": reason}, sort_keys=True)
             conn.execute("""INSERT OR IGNORE INTO trade_events(
                 trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
             ) VALUES(?,?,?,?,?,?,?)""",
@@ -255,7 +328,7 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
         _event(conn, trade_id=trade_id,
                event_key=f"trade:{trade_id}:outcome:{outcome}",
                event_type=event_type, price=price, points=point_value,
-               details={"outcome": outcome, "reason": reason})
+               details={"outcome": outcome, "reason_code": reason})
         publications = _publication_map(conn, trade_id)
         for channel in ("vip", "public"):
             _enqueue(conn, idempotency_key=f"trade:{trade_id}:final:{outcome}:{channel}",
