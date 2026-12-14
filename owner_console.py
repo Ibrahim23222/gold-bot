@@ -1,0 +1,150 @@
+"""Owner-only Telegram console for payment and VIP delivery reconciliation.
+
+This module is intentionally not registered by bot.py. Production activation
+requires a separate owner-approved integration and a verified database path.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import admin_panel
+import vip_membership
+
+
+def _is_owner(update: Any, owner_telegram_id: int) -> bool:
+    user=getattr(update,"effective_user",None)
+    return bool(user and type(getattr(user,"id",None)) is int
+                and user.id==owner_telegram_id)
+
+
+def _dashboard_text(owner_id: int) -> str:
+    data=admin_panel.dashboard_summary(owner_id)
+    return (
+        "لوحة GOLD AI ELITE — المالك فقط\n\n"
+        f"إجمالي المستخدمين: {data['users_total']}\n"
+        f"المحظورون: {data['users_blocked']}\n"
+        f"طلبات الدفع المفتوحة: {data['pending_payments']}\n"
+        f"المدفوعات المؤكدة: {data['confirmed_payments']}\n"
+        f"اشتراكات VIP النشطة: {data['active_subscriptions']}\n"
+        f"اشتراكات مجدولة: {data['scheduled_subscriptions']}\n"
+        f"اشتراكات منتهية: {data['expired_subscriptions']}\n"
+        f"اشتراكات ملغاة: {data['cancelled_subscriptions']}"
+    )
+
+
+def _console_view(owner_id: int):
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+    text=_dashboard_text(owner_id)
+    keyboard=[[InlineKeyboardButton("تحديث",callback_data="owner:refresh")]]
+    payments=admin_panel.list_payment_requests(
+        owner_id,status="verified_waiting_owner",limit=10)
+    if payments:
+        text+="\n\nطلبات بانتظار تأكيد المالك:"
+        for item in payments:
+            txid=(item.get("txid") or "")
+            text+=(f"\n\nطلب #{item['id']} — حساب {item['telegram_id']}"
+                   f"\nالباقة: {item['package_code']} | المبلغ: {item['expected_amount_usdt']} USDT"
+                   f"\nTXID: {txid[:12]}…")
+            keyboard.append([
+                InlineKeyboardButton(f"تأكيد #{item['id']}",callback_data=f"pay:confirm:{item['id']}"),
+                InlineKeyboardButton(f"رفض #{item['id']}",callback_data=f"pay:reject:{item['id']}")
+            ])
+    else:
+        text+="\n\nلا توجد دفعات موثقة بانتظار قرار المالك."
+
+    uncertain=vip_membership.list_uncertain_invite_actions(owner_id,limit=10)
+    if uncertain:
+        text+="\n\nدعوات VIP التي تحتاج مراجعة يدوية:"
+        for item in uncertain:
+            text+=(f"\n\nإجراء #{item['id']} — حساب {item['telegram_id']}"
+                   f"\nحالة الاشتراك: {item['subscription_status'] or 'غير موجود'}"
+                   f"\nالسبب: {item['last_error'] or 'غير محدد'}")
+            link_valid=bool(item["invite_link"] and item["invite_expires_at_utc"])
+            if link_valid and item["subscription_status"]=="active":
+                keyboard.append([
+                    InlineKeyboardButton(f"تأكيد وصول الرسالة #{item['id']}",callback_data=f"vip:delivered:{item['id']}"),
+                    InlineKeyboardButton(f"السماح بإعادة الإرسال #{item['id']}",callback_data=f"vip:retry:{item['id']}")
+                ])
+            else:
+                text+="\nيلزم فحص يدوي للرابط/الاشتراك؛ لا يتوفر إجراء آلي آمن."
+    else:
+        text+="\n\nلا توجد رسائل دعوة VIP معلّقة للمراجعة."
+    return text,InlineKeyboardMarkup(keyboard)
+
+
+def register_owner_console(application: Any, owner_telegram_id: int) -> None:
+    """Register isolated owner handlers on an existing PTB Application.
+
+    Do not call from the production bot until the owner explicitly approves
+    the separate admin/VIP integration.
+    """
+    if type(owner_telegram_id) is not int or owner_telegram_id<=0:
+        raise ValueError("A positive owner Telegram ID is required")
+    from telegram import Update
+    from telegram.ext import CommandHandler,CallbackQueryHandler,MessageHandler,ContextTypes,filters
+
+    async def show_console(update: Update,context: ContextTypes.DEFAULT_TYPE):
+        if not _is_owner(update,owner_telegram_id):
+            return
+        text,markup=_console_view(owner_telegram_id)
+        await update.effective_message.reply_text(text,reply_markup=markup)
+
+    async def callbacks(update: Update,context: ContextTypes.DEFAULT_TYPE):
+        query=update.callback_query
+        if not _is_owner(update,owner_telegram_id):
+            await query.answer("غير مصرح",show_alert=True)
+            return
+        await query.answer()
+        data=query.data or ""
+        try:
+            if data=="owner:refresh":
+                text,markup=_console_view(owner_telegram_id)
+                await query.edit_message_text(text,reply_markup=markup)
+                return
+            parts=data.split(":")
+            if len(parts)!=3:
+                raise ValueError("طلب غير صالح")
+            kind,decision,raw_id=parts
+            target_id=int(raw_id)
+            if kind=="pay" and decision=="confirm":
+                result=admin_panel.confirm_payment(owner_telegram_id,target_id)
+                await query.edit_message_text(
+                    f"تم تأكيد الدفع #{target_id} وإنشاء الاشتراك #{result['subscription_id']}.\n"
+                    "سيعالج عامل VIP الدعوة وفق دورة التشغيل المعتمدة.")
+                return
+            if kind=="pay" and decision=="reject":
+                context.user_data["owner_console_reject_payment_id"]=target_id
+                await query.edit_message_text(
+                    f"اكتب سبب رفض طلب الدفع #{target_id} في رسالة واحدة.")
+                return
+            if kind=="vip" and decision in {"delivered","retry"}:
+                reason=("Owner verified the private Telegram message was delivered"
+                        if decision=="delivered"
+                        else "Owner inspected the chat and confirmed the message was not delivered")
+                result=vip_membership.reconcile_uncertain_invite(
+                    owner_telegram_id,target_id,decision,reason)
+                text=("تم تسجيل وصول الرسالة بعد تحققك." if decision=="delivered"
+                      else "تم السماح بمحاولة واحدة بعد تحققك؛ لن تحدث إعادة تلقائية دون هذا القرار.")
+                await query.edit_message_text(f"{text}\nحالة الإجراء: {result['status']}")
+                return
+            raise ValueError("إجراء غير معروف")
+        except Exception as exc:
+            await query.edit_message_text(f"تعذر تنفيذ العملية: {str(exc)[:300]}")
+
+    async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
+        if not _is_owner(update,owner_telegram_id):
+            return
+        target_id=context.user_data.pop("owner_console_reject_payment_id",None)
+        if target_id is None:
+            return
+        reason=(update.effective_message.text or "").strip()
+        try:
+            admin_panel.reject_payment(owner_telegram_id,target_id,reason)
+            await update.effective_message.reply_text(f"تم رفض طلب الدفع #{target_id} وتحرير الخصم المرتبط به إن وجد.")
+        except Exception as exc:
+            await update.effective_message.reply_text(f"تعذر رفض الطلب: {str(exc)[:300]}")
+
+    application.add_handler(CommandHandler("goldadmin",show_console))
+    application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:)"))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,rejection_reason))
