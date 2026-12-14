@@ -75,7 +75,7 @@ def _console_view(owner_id: int):
         for item in uncertain:
             text+=(f"\n\nإجراء #{item['id']} — حساب {item['telegram_id']}"
                    f"\nحالة الاشتراك: {item['subscription_status'] or 'غير موجود'}"
-                   f"\nالسبب: {item['last_error'] or 'غير محدد'}")
+                   "\nالسبب: راجع السجل التشغيلي الداخلي؛ تفاصيل الخطأ مخفية.")
             try:
                 expiry=datetime.fromisoformat(
                     item["invite_expires_at_utc"].replace("Z","+00:00"))
@@ -104,7 +104,7 @@ def _console_view(owner_id: int):
         for item in uncertain_reports:
             text+=(f"\n\nتسليم #{item['id']} — {item['channel_type']}"
                    f" | {item['period_type']} | التقرير #{item['report_id']}"
-                   f"\nالسبب: {item['last_error'] or 'غير محدد'}")
+                   "\nالسبب: راجع السجل التشغيلي الداخلي؛ تفاصيل الخطأ مخفية.")
             keyboard.append([
                 InlineKeyboardButton(f"تأكيد إرسال التقرير #{item['id']}",callback_data=f"report:sent:{item['id']}"),
                 InlineKeyboardButton(f"السماح بإعادة التقرير #{item['id']}",callback_data=f"report:retry:{item['id']}")
@@ -120,7 +120,7 @@ def _console_view(owner_id: int):
             text+=(f"\n\nإشعار #{item['id']} — الصفقة #{item['trade_id'] or 'غير مرتبطة'}"
                    f"\nالقناة: {item['channel_type']} | النوع: {item['notification_type']}"
                    f"\nالمحاولات: {item['attempts']} | النص: {preview}"
-                   f"\nالسبب: {item['last_error'] or 'غير محدد'}")
+                   "\nالسبب: راجع السجل التشغيلي الداخلي؛ تفاصيل الخطأ مخفية.")
             keyboard.append([
                 InlineKeyboardButton(f"تأكيد وصول الإشعار #{item['id']}",callback_data=f"trade:sent:{item['id']}"),
                 InlineKeyboardButton(f"السماح بإعادة الإرسال #{item['id']}",callback_data=f"trade:retry:{item['id']}")
