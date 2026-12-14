@@ -638,7 +638,7 @@ def expire_payment_requests(max_age_hours=24, now=None, db_path: Optional[str]=N
         expired=0
         for req in due:
             cur=c.execute("""UPDATE payment_requests SET status='expired',resolved_at_utc=?
-                WHERE id=? AND status IN ('pending','needs_review','verified_waiting_owner')""",(now_text,req["id"]))
+                WHERE id=? AND status IN ('pending','needs_review','verified_waiting_owner')""",(instant.astimezone(timezone.utc).isoformat(),req["id"]))
             if cur.rowcount!=1:
                 continue
             if req["discount_code_id"]:
