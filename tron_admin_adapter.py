@@ -25,7 +25,7 @@ def _hex_to_base58check(address_hex: str) -> str:
     while number:
         number, rem = divmod(number, 58)
         encoded = alphabet[rem] + encoded
-    leading = len(raw + checksum) - len((raw + checksum).lstrip(b"\\x00"))
+    leading = len(raw + checksum) - len((raw + checksum).lstrip(bytes([0])))
     return ("1" * leading) + (encoded or "1")
 
 
