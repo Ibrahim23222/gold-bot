@@ -116,8 +116,9 @@ class DatabaseBackupTests(unittest.TestCase):
         link = directory / "gold_ai_admin_v10_dangling.sqlite3"
         link.symlink_to(self.root / "missing-target.sqlite3")
         listed = database_backup.list_backups(str(directory))
-        dangling_entry = next(item for item in listed if item["path"] == str(link))
+        dangling_entry = next(item for item in listed if item.get("name") == link.name)
         self.assertFalse(dangling_entry["valid"])
+        self.assertNotIn("path", dangling_entry)
         self.assertEqual(
             dangling_entry["error"],
             "Backup validation failed; inspect protected operator logs",
@@ -131,8 +132,9 @@ class DatabaseBackupTests(unittest.TestCase):
         link = directory / "gold_ai_admin_v10_symlink.sqlite3"
         link.symlink_to(backup["path"])
         listed = database_backup.list_backups(str(directory))
-        symlink_entry = next(item for item in listed if item["path"] == str(link))
+        symlink_entry = next(item for item in listed if item.get("name") == link.name)
         self.assertFalse(symlink_entry["valid"])
+        self.assertNotIn("path", symlink_entry)
         self.assertEqual(symlink_entry["error"],
             "Backup validation failed; inspect protected operator logs")
 
