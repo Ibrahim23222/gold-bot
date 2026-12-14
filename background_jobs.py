@@ -54,7 +54,7 @@ async def deliver_trade_notifications(bot: Any, *, limit: int=10,
                 outcomes["uncertain"]+=1
         except Exception as exc:
             kind=type(exc).__name__
-            reason=f"{kind}: {str(exc)[:400]}"
+            reason=f"{kind}: Telegram delivery failed"
             if kind=="RetryAfter":
                 trade_outbox.mark_retryable(row["id"],row["claim_token"],reason,db_path=db_path)
                 outcomes["retryable"]+=1
@@ -78,8 +78,8 @@ async def process_membership_actions(bot: Any, *, limit: int=10,
     for _ in range(limit):
         try:
             result=await vip_membership.process_next_action(bot,db_path=db_path)
-        except Exception:
-            logger.exception("VIP membership action failed")
+        except Exception as exc:
+            logger.error("VIP membership action failed; error_type=%s",type(exc).__name__)
             outcomes["errors"]+=1
             break
         if result is None:
@@ -108,8 +108,8 @@ def sync_entry_publications(*, db_path: Optional[str]=None) -> int:
                 db_path=db_path,
             )
             synced+=1
-        except Exception:
-            logger.exception("Could not reconcile trade entry publication")
+        except Exception as exc:
+            logger.error("Could not reconcile trade entry publication; error_type=%s",type(exc).__name__)
     return synced
 
 
@@ -252,6 +252,6 @@ async def run_maintenance_loop(bot: Any, *, interval_seconds: int=15,
             logger.info("GOLD AI ELITE maintenance cycle: %s",result)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.exception("GOLD AI ELITE maintenance cycle failed")
+        except Exception as exc:
+            logger.error("GOLD AI ELITE maintenance cycle failed; error_type=%s",type(exc).__name__)
         await asyncio.sleep(interval_seconds)
