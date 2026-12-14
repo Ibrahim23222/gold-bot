@@ -241,12 +241,9 @@ def _require_owner_and_audit(conn, owner_telegram_id: int, action: str,
     ).fetchone()
     if owner is None:
         raise PermissionError("Only the active owner may reconcile uncertain notifications")
-    conn.execute(
-        """INSERT INTO admin_logs(
-            admin_telegram_id,action,target_type,target_id,details,created_at
-        ) VALUES(?,?,?,?,?,?)""",
-        (owner_telegram_id, action, "trade_notification", str(notification_id),
-         json.dumps(details, ensure_ascii=False, sort_keys=True), _iso(_now())),
+    admin_database.append_audit_record(
+        conn, owner_telegram_id, action, "trade_notification", str(notification_id),
+        json.dumps(details, ensure_ascii=False, sort_keys=True), _iso(_now()),
     )
 
 
