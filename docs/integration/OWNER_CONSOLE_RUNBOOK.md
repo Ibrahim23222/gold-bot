@@ -1,0 +1,47 @@
+# GOLD AI ELITE — Owner Console and Report Operations Runbook
+
+Status: development-only preparation. This document does not authorize registration with the live bot, database migration, merge, or FadeHost deployment.
+
+## Owner console access
+
+- The isolated module is `owner_console.py`.
+- The registered command is `/goldadmin`.
+- Access requires the configured owner Telegram ID and a private one-to-one chat. Group and channel use is rejected.
+- Registration is explicit through `register_owner_console(application, owner_telegram_id)`. The live `bot.py` does not call this function.
+
+## Payment review
+
+1. Requests in `needs_review` are displayed as awaiting TRON verification. The console does not let the owner confirm these.
+2. Only `verified_waiting_owner` requests expose Confirm and Reject actions.
+3. Confirm re-runs the backend's full checks (TXID, verified amount, official contract, solidification, receiver-wallet snapshot, chronology, discounts, and blocked-user status) inside the owner-only transaction.
+4. Reject requires a reason. The backend records the decision and releases any reserved discount/referral redemption according to its existing rules.
+5. A confirmed payment creates the subscription and a queued VIP invite action; it does not send a public invite link.
+
+## VIP invite delivery reconciliation
+
+- For an uncertain private-message delivery with a known, unexpired invite and active subscription, inspect the customer's private Telegram chat.
+- If the message is present, select **Confirm delivered**. This marks the action complete; it does not send another message.
+- If the message is absent, select **Authorize retry** only after checking the chat. This is an explicit, audited owner action and reuses the existing invite link.
+- If invite-link creation itself is uncertain and no link was saved, or the link expired or the subscription is inactive, the console offers no automatic action. Inspect/revoke the invite in Telegram and reconcile the underlying subscription manually.
+- Never authorize retry merely because a delivery is delayed or the first worker attempt is old.
+
+## Performance reports
+
+- Daily: previous Saudi calendar day, due from 00:10 Asia/Riyadh.
+- Weekly: previous Sunday-to-Sunday period, due Sunday from 00:15 Asia/Riyadh.
+- Monthly: previous calendar month, due on day 1 from 00:20 Asia/Riyadh.
+- Each report is generated separately for public and VIP from closed ledger trades with a final-result notification confirmed sent to that channel.
+- If a report delivery is uncertain, inspect the target channel. If present, choose **Confirm report sent** and enter the actual Telegram message ID. If absent, choose **Authorize retry** only after verifying absence.
+- An expired sending lease becomes uncertain, not retryable. No ambiguous report is automatically resent.
+
+## Preconditions before any production integration
+
+- Obtain explicit owner approval to integrate the isolated console and worker into the live application.
+- Back up the production database and verify a tested restore path before schema v10 migration.
+- Verify the configured owner Telegram ID matches the immutable active owner row in the target database.
+- Verify the bot has only the necessary VIP channel permissions (create/revoke invite links, approve join requests, ban/unban expired members, send private messages).
+- Test payment confirmation, rejection, VIP join requests, cancellation, renewal, expiry, report scheduling, Telegram rate limits, accepted-then-timeout outcomes, process restarts, and owner reconciliation against a private test bot and test channels.
+- Confirm report wording, schedule, timezone, and channel destinations with the owner.
+- Confirm the host-level restart gate and production state compatibility blockers in `LIVE_INTEGRATION_READINESS.md` are resolved separately.
+
+Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`, and `background_jobs.py` isolated and do not register or start them from `bot.py`.
