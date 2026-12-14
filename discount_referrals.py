@@ -38,7 +38,7 @@ def create_discount_code(owner_telegram_id: int, code: str, discount_percent: in
     owner=panel.positive_int(owner_telegram_id,"Owner Telegram ID")
     normalized=_code(code)
     if type(discount_percent) is not int or not 1 <= discount_percent <= 99:
-        raise ValueError("discount_percent must be an integer from 1 to 100")
+        raise ValueError("discount_percent must be an integer from 1 to 99")
     if max_uses is not None and (type(max_uses) is not int or max_uses <= 0):
         raise ValueError("max_uses must be a positive integer or None")
     start=_utc(starts_at_utc).isoformat() if starts_at_utc else None
