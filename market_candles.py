@@ -70,7 +70,9 @@ class MinuteCandleBuilder:
         symbol = tick.get("symbol")
         if not isinstance(symbol, str) or symbol.upper() != self.symbol:
             raise InvalidTick("tick symbol does not match configured symbol")
-        stamp = _parse_timestamp(tick.get("timestamp") or tick.get("received_at"))
+        # Provider source time is mandatory. Never substitute local receive time:
+        # doing so can silently hide stale ticks or market-feed gaps.
+        stamp = _parse_timestamp(tick.get("timestamp"))
         bid = _positive_finite(tick.get("bid"), "bid")
         ask = _positive_finite(tick.get("ask"), "ask")
         mid = _positive_finite(tick.get("mid"), "mid")
