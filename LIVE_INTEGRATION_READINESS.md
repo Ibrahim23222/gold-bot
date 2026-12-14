@@ -173,3 +173,14 @@ A design-only integration plan is available at docs/integration/LEGACY_BOT_OUTBO
 A code-review finding showed that resolving an uncertain entry notification as delivered updated the notification row but did not restore its trade_publications entry_message_id. Subsequent lifecycle updates could therefore lose their reply-to-entry target. trade_outbox.resolve_uncertain_as_sent now reads the notification channel/trade/type and, for entry notifications, writes the publication pointer in the same SQLite transaction as the sent acknowledgement. A conflicting pre-existing message ID causes the transaction to roll back. A regression test covers the owner-reconciliation path. This is still an isolated module; no live bot integration is enabled.
 
 The owner-reconciliation regression suite also verifies that a conflicting pre-existing entry publication pointer rolls back both the manual sent acknowledgement and the pointer update, leaving the notification uncertain for manual review.
+
+
+### VIP lifecycle and report integrity hardening — development branch only
+
+- Invite creation now re-checks the claimed action and subscription state after Telegram creates a join-request link. If the subscription was cancelled/expired or the worker lost its claim during the network call, the action is closed without writing a stale membership row and the newly created link is revoked best-effort.
+- After private invite delivery, the subscription is checked again. If it became inactive during the Telegram call, the membership link is cleared and the link is revoked best-effort. The join-request handler continues to independently require the exact intended Telegram user and an active, in-date subscription.
+- After a removal API call, the worker re-checks for a newly active subscription. If one appeared while Telegram processed the kick, it queues a fresh invite for that active subscription rather than leaving the paying user permanently outside VIP.
+- Added mocked race regression tests for cancellation during invite creation and renewal/new subscription during removal. These do not call Telegram.
+- Performance aggregation now rejects known result/points contradictions (e.g. negative TP2/TP3 points, positive SL points, and non-profitable Friday/news protection outcomes) rather than silently publishing misleading statistics.
+- Report persistence now validates non-negative profit/loss totals, net = profit - loss, Saudi period boundaries, outcome-count reconciliation, and win-rate reconciliation.
+- These changes remain isolated modules; VIP workers and report scheduling are not started by the live bot. Telegram/network/database crash recovery and end-to-end operator tests remain prerequisites. A best-effort invite revoke cannot prove Telegram-side revocation if Telegram is unavailable.
