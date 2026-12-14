@@ -5,8 +5,9 @@ Review scope: isolated development branch only. This document does not authorize
 ## Current boundary
 
 - `bot.py` remains unchanged and does not start the admin database, trade ledger, outbox worker, VIP worker, report scheduler, backup jobs, or market-candle builder.
-- `market_data.py` remains the existing BiQuote SignalR subprocess.
-- `market_candles.py` is an independent utility and is not wired to the live feed.
+- `market_data.py` remains the BiQuote SignalR subprocess; its JSON now includes a validated UTC `received_at` value. This is process receive time, not a verified provider/exchange timestamp.
+- `market_feed_contract.py` validates symbol, finite positive bid/ask/mid, spread ordering, and timezone-aware receive time.
+- `market_candles.py` is still an independent utility and is not wired to the live feed.
 - Existing Arabic signal and result templates must remain byte-for-byte unchanged.
 
 ## Confirmed integration blockers
@@ -16,8 +17,8 @@ Review scope: isolated development branch only. This document does not authorize
 The current `market_data.py` JSON payload contains symbol, bid, ask, and mid, but omits the `received_at` timestamp that the same callback already computes. The candle builder requires a timezone-aware tick timestamp and validates bid/ask/mid. The current `bot.py` instead assigns the local process clock when it aggregates ticks.
 
 Required before integration:
-- Include an explicit UTC timestamp in the feed contract, preserving the provider timestamp if BiQuote supplies one; otherwise label the receive timestamp honestly.
-- Validate finite positive bid/ask/mid and bid <= ask before forwarding.
+- Preserve a provider timestamp only if BiQuote's actual payload contract is verified; otherwise use the explicit `received_at` field honestly labelled as process receive time.
+- The feed contract now validates finite positive bid/ask/mid and bid <= ask before forwarding. Reconnect-gap detection, trusted historical backfill, and pausing signal generation remain unimplemented.
 - Detect reconnect gaps and pause new signal generation until genuine historical candles fill the gap.
 - Do not create synthetic candles and do not infer that BiQuote offers adequate historical backfill without a verified API contract and tests.
 
@@ -26,8 +27,8 @@ Required before integration:
 `trade_runtime.create_signal_record` creates the trade, appends the creation event, and enqueues channel notifications through separate calls. `finalize_trade` closes the trade, records an event, then enqueues final notifications. These operations are idempotent in important places, but they are not one atomic transaction.
 
 Required before live integration:
-- Add crash-injection tests at each persistence boundary.
-- Prove retries repair partially completed operations without changing the original signal identity or message template.
+- Crash-injection tests now cover failure during entry outbox enqueue and final-result enqueue; retrying the same idempotent operation repairs missing notifications without changing signal identity or message text.
+- This is caller-driven recovery only. An autonomous startup/reconciliation worker is still required, and tests must expand to failures after every individual channel enqueue and Telegram acknowledgement boundary.
 - Prefer a single transaction for trade state, lifecycle event, and outbox insertion where feasible.
 - Ensure final-result delivery remains queued independently for VIP and public, including public results for VIP-only entries.
 
