@@ -423,3 +423,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression coverage for fresh, expired, missing, and timezone-naive prompt timestamps.
 - GitHub Actions push run **49222857544** and pull-request run **49222862839** passed compile and unit tests on Python 3.10, 3.11, and 3.12.
 - The owner console remains isolated and is not registered in the live bot.
+
+
+### 32. External restart HOLD runbook
+
+- Added `docs/operations/EXTERNAL_RESTART_GATE_RUNBOOK.md` as an operator-facing design and drill procedure for an independent HOLD/NO-START control outside the bot process and outside the `/data` volume.
+- The runbook defines the fail-closed invariant, required control-plane properties, persistence-incident response, state/Telegram reconciliation, controlled release criteria, and restart-path verification tests.
+- It explicitly does not claim that FadeHost has such a control, that the control has been configured, or that any production restart path has been tested. A human-controlled platform procedure is required if the hosting platform cannot provide a durable independent gate.
+- The actual sanitized FadeHost state file remains a blocking prerequisite; no production state, migration, merge, or deployment was performed.
