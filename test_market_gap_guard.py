@@ -1,0 +1,84 @@
+import unittest
+
+from market_gap_guard import MarketGapGuard
+
+
+class MarketGapGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.guard = MarketGapGuard()
+        observed = self.guard.observe({
+            "missing_minutes": 2,
+            "gap_from_utc": "2026-12-14T10:01:00Z",
+            "gap_to_utc": "2026-12-14T10:03:00Z",
+        })
+        self.assertTrue(observed["paused"])
+
+    def candles(self):
+        return [
+            {"symbol": "XAUUSD", "open_time_utc": "2026-12-14T10:01:00Z",
+             "open": 2000, "high": 2002, "low": 1999, "close": 2001},
+            {"symbol": "XAUUSD", "open_time_utc": "2026-12-14T10:02:00Z",
+             "open": 2001, "high": 2003, "low": 2000, "close": 2002},
+        ]
+
+    def test_pause_remains_until_verified_backfill_is_inserted(self):
+        verified = self.guard.validate_backfill(self.candles())
+        self.assertEqual(verified["status"], "VERIFIED_READ_ONLY")
+        self.assertFalse(verified["resume_allowed"])
+        self.assertTrue(self.guard.paused)
+        self.assertTrue(self.guard.acknowledge_inserted_backfill(verified))
+        self.assertFalse(self.guard.paused)
+
+    def test_missing_candle_fails_closed(self):
+        with self.assertRaises(ValueError):
+            self.guard.validate_backfill(self.candles()[:1])
+        self.assertTrue(self.guard.paused)
+
+    def test_noncontiguous_or_duplicate_minutes_fail_closed(self):
+        candles = self.candles()
+        candles[1]["open_time_utc"] = candles[0]["open_time_utc"]
+        with self.assertRaises(ValueError):
+            self.guard.validate_backfill(candles)
+        self.assertTrue(self.guard.paused)
+
+    def test_bad_ohlc_fails_closed(self):
+        candles = self.candles()
+        candles[0]["high"] = 1998
+        with self.assertRaises(ValueError):
+            self.guard.validate_backfill(candles)
+
+    def test_invalid_or_naive_time_fails_closed(self):
+        candles = self.candles()
+        candles[0]["open_time_utc"] = "2026-12-14T10:01:00"
+        with self.assertRaises(ValueError):
+            self.guard.validate_backfill(candles)
+
+    def test_cannot_acknowledge_unverified_or_changed_gap(self):
+        with self.assertRaises(ValueError):
+            self.guard.acknowledge_inserted_backfill({"status": "VERIFIED_READ_ONLY"})
+        verified = self.guard.validate_backfill(self.candles())
+        verified["candles"][0]["close"] = 5000
+        with self.assertRaises(ValueError):
+            self.guard.acknowledge_inserted_backfill(verified)
+        self.assertTrue(self.guard.paused)
+
+    def test_gap_boundaries_must_match_missing_count(self):
+        guard = MarketGapGuard()
+        with self.assertRaises(ValueError):
+            guard.observe({
+                "missing_minutes": 3,
+                "gap_from_utc": "2026-12-14T10:01:00Z",
+                "gap_to_utc": "2026-12-14T10:03:00Z",
+            })
+
+    def test_new_gap_cannot_overwrite_unresolved_gap(self):
+        with self.assertRaises(RuntimeError):
+            self.guard.observe({
+                "missing_minutes": 1,
+                "gap_from_utc": "2026-12-14T10:04:00Z",
+                "gap_to_utc": "2026-12-14T10:05:00Z",
+            })
+
+
+if __name__ == "__main__":
+    unittest.main()
