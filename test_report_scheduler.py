@@ -161,5 +161,21 @@ class ReportSchedulerTests(unittest.TestCase):
 
 
 
+    def test_report_delivery_persistence_redacts_untrusted_error_text(self):
+        report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
+        claimed=report_scheduler.claim_next_delivery(now=self.now,db_path=self.db)
+        self.assertIsNotNone(claimed)
+        sensitive="Authorization: Bearer TEST_SECRET response body"
+        self.assertTrue(report_scheduler._mark_terminal(
+            claimed,"uncertain",sensitive,db_path=self.db))
+        with admin_database.connect(self.db) as conn:
+            row=conn.execute("SELECT last_error FROM performance_report_deliveries WHERE id=?",
+                (claimed["id"],)).fetchone()
+        self.assertNotIn("TEST_SECRET",row["last_error"])
+        self.assertNotIn("Authorization",row["last_error"])
+        self.assertEqual(row["last_error"],
+            "Telegram report delivery failed; inspect protected operational logs")
+
+
 if __name__=="__main__":
     unittest.main(verbosity=2)
