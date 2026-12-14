@@ -431,6 +431,10 @@ async def publish_signal(app, result, candle_time, live_price):
                 flush=True
             )
 
+        except PersistenceError:
+
+            raise
+
         except Exception:
 
             logging.exception(
