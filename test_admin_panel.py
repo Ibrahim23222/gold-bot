@@ -305,6 +305,16 @@ class AdminPanel412SecurityTests(unittest.TestCase):
 
 
 
+    def test_subscription_timestamp_normalization_requires_timezone(self):
+        self.assertEqual(
+            panel.normalize_utc_timestamp("2026-12-14T10:00:00+03:00").isoformat(),
+            "2026-12-14T07:00:00+00:00",
+        )
+        with self.assertRaisesRegex(ValueError, "explicit timezone"):
+            panel.normalize_utc_timestamp("2026-12-14T10:00:00")
+        with self.assertRaisesRegex(ValueError, "explicit timezone"):
+            panel.normalize_utc_timestamp(datetime(2026, 12, 14, 10, 0, 0))
+
     def test_extending_removed_expired_subscription_queues_new_invite(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path=str(Path(tmp)/"extend.sqlite3")
