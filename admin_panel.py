@@ -431,15 +431,16 @@ def record_chain_verification(integration_secret,payment_request_id,verification
         # payment records, audit details, or owner-facing results.
         stored_chain=input_chain_status if input_chain_status in ALLOWED_CHAIN_STATUSES else "unknown"
         stored_source=input_source if input_source in ALLOWED_VERIFICATION_SOURCES else "unapproved"
+        stored_contract=contract if contract == OFFICIAL_USDT_TRC20_CONTRACT else None
         cur=c.execute("""UPDATE payment_requests SET sender_address=?,receiver_address=?,received_amount_usdt=?,transfer_time_utc=?,chain_status=?,token_contract=?,is_solidified=?,block_number=?,status=?,verified_at=?
         WHERE id=? AND txid=? AND status='needs_review' AND verified_at IS NULL""",
-          (sender,receiver,amount_string(amount) if amount is not None else None,transfer.isoformat() if transfer else None,stored_chain,contract or None,1 if solidified else 0,block_no,payment_status,utc_now_string() if success else None,rid,req["txid"]))
+          (sender,receiver,amount_string(amount) if amount is not None else None,transfer.isoformat() if transfer else None,stored_chain,stored_contract,1 if solidified else 0,block_no,payment_status,utc_now_string() if success else None,rid,req["txid"]))
         if cur.rowcount!=1: raise ValueError("Verification result could not be saved safely.")
         log_action(c,actor,"chain_verification_attempt","payment_request",rid,{
           "actor_type":"authenticated_tron_integration","verification_source":stored_source,
           "input_chain_status":stored_chain,"evaluation_status":evaluation_status,
           "payment_status":payment_status,"success":success,"errors":errors,
-          "token_contract":contract or None,"is_solidified":solidified,"block_number":block_no,
+          "token_contract":stored_contract,"is_solidified":solidified,"block_number":block_no,
           "verified_at_set":success})
     return {"payment_request_id":rid,"chain_status":stored_chain,"evaluation_status":evaluation_status,"payment_status":payment_status,"success":success,"errors":errors}
 
