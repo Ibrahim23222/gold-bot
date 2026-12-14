@@ -294,5 +294,42 @@ class VerifierTests(unittest.TestCase):
     def test_version_is_1_11_draft(self):
         self.assertEqual(v.VERSION, '1.11-draft')
 
+
+    def test_http_error_body_is_not_exposed(self):
+        import urllib.error
+        secret = "SENSITIVE_PROVIDER_BODY_ECHO"
+        class BodyHTTPError(urllib.error.HTTPError):
+            def read(self, size=-1):
+                return secret.encode("utf-8")
+        def failing_opener(request, timeout):
+            raise BodyHTTPError(request.full_url, 503, "Unavailable", {}, None)
+        client = v.TronGridClient(opener=failing_opener)
+        with self.assertRaises(v.ProviderError) as caught:
+            client.post_json("/walletsolidity/getnowblock", {})
+        self.assertIn("HTTP 503", str(caught.exception))
+        self.assertNotIn(secret, str(caught.exception))
+
+    def test_provider_json_error_is_not_exposed(self):
+        import io
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self, size): return b'{"Error":"SENSITIVE_PROVIDER_JSON_ERROR"}'
+        client = v.TronGridClient(opener=lambda request, timeout: Response())
+        with self.assertRaises(v.ProviderError) as caught:
+            client.post_json("/walletsolidity/getnowblock", {})
+        self.assertNotIn("SENSITIVE_PROVIDER_JSON_ERROR", str(caught.exception))
+
+    def test_connection_error_text_is_not_exposed(self):
+        import urllib.error
+        secret = "SENSITIVE_TRANSPORT_URL_OR_REQUEST"
+        client = v.TronGridClient(
+            opener=lambda request, timeout: (_ for _ in ()).throw(urllib.error.URLError(secret))
+        )
+        with self.assertRaises(v.ProviderError) as caught:
+            client.post_json("/walletsolidity/getnowblock", {})
+        self.assertNotIn(secret, str(caught.exception))
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
