@@ -136,6 +136,13 @@ class AdminDatabaseTests(unittest.TestCase):
             self.assertFalse(result["healthy"])
             self.assertEqual(result["failed_record_id"], 3)
 
+            with admin_database.connect(path) as conn:
+                with self.assertRaisesRegex(RuntimeError, "integrity check failed"):
+                    admin_database.append_audit_record(
+                        conn, 123, "must_not_append_after_middle_delete",
+                        "test", "4", "{}", "2026-12-14T00:00:04Z"
+                    )
+
     def test_v10_migration_backfills_existing_audit_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "legacy-v10.sqlite3")
