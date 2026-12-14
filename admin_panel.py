@@ -644,6 +644,23 @@ def extend_subscription(admin_telegram_id,subscription_id,extra_days,reason):
             if os_<new_end and oe>new_start: raise ValueError("Another subscription period overlaps the proposed extension. Extend the later subscription instead.")
         cur=c.execute("UPDATE subscriptions SET starts_at_utc=?,ends_at_utc=?,status='active' WHERE id=? AND status=?",(new_start.isoformat(),new_end.isoformat(),sid,status))
         if cur.rowcount!=1: raise ValueError("Subscription extension failed.")
+        # If an expired subscriber was already removed from VIP, extending
+        # the subscription must queue a fresh invite. Avoid duplicating an
+        # invitation that is already active or a member who is already joined.
+        membership=c.execute("SELECT status,invite_expires_at_utc FROM vip_memberships WHERE telegram_id=?",(uid,)).fetchone()
+        needs_invite=(membership is None or membership["status"]=="removed"
+            or (membership["status"]=="pending_invite" and
+                (not membership["invite_expires_at_utc"] or
+                 normalize_utc_timestamp(membership["invite_expires_at_utc"])<=now)))
+        pending_invite=c.execute("""SELECT 1 FROM vip_membership_actions
+            WHERE subscription_id=? AND action_type='create_invite'
+              AND status IN ('pending','sending','link_created','retryable') LIMIT 1""",(sid,)).fetchone()
+        if needs_invite and pending_invite is None:
+            action_key=f"vip:{sid}:extension:{new_end.isoformat()}:create_invite"
+            c.execute("""INSERT OR IGNORE INTO vip_membership_actions(
+                action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+            ) VALUES(?,?,?,'create_invite','pending',?)""",
+                (action_key,sid,uid,now.isoformat()))
         log_action(c,admin_telegram_id,"subscription_extended","subscription",sid,{"telegram_id":uid,"previous_status":status,"old_starts_at_utc":old_start.isoformat(),"new_starts_at_utc":new_start.isoformat(),"old_ends_at_utc":old_end.isoformat(),"new_ends_at_utc":new_end.isoformat(),"extra_days":extra_days,"reason":reason})
     return {"success":True,"subscription_id":sid,"old_ends_at_utc":old_end.isoformat(),"new_ends_at_utc":new_end.isoformat(),"extra_days":extra_days}
 def cancel_subscription(admin_telegram_id,subscription_id,reason):
