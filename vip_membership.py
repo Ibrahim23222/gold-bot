@@ -310,12 +310,14 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
     channel=_channel_id()
     now=_now()
     with admin_database.connect(db_path) as conn:
+        user=conn.execute("SELECT is_blocked FROM users WHERE telegram_id=?",(action["telegram_id"],)).fetchone()
+        blocked=bool(user and user["is_blocked"])
         active=conn.execute("""SELECT id FROM subscriptions
             WHERE telegram_id=? AND status='active'
               AND starts_at_utc<=? AND ends_at_utc>?
             ORDER BY ends_at_utc DESC LIMIT 1""",
             (action["telegram_id"],_iso(now),_iso(now))).fetchone()
-        if active is not None:
+        if active is not None and not blocked:
             conn.execute("UPDATE vip_memberships SET subscription_id=?,updated_at_utc=? WHERE telegram_id=?",
                 (active["id"],_iso(now),action["telegram_id"]))
             cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
@@ -323,6 +325,18 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
                 WHERE id=? AND status='sending' AND claim_token=?""",
                 (_iso(now),action["id"],action["claim_token"]))
             return "skipped_active_subscription" if cur.rowcount==1 else "claim_lost"
+        # Revoke all known links for a blocked account before removing access.
+        links=conn.execute("""SELECT invite_link FROM vip_membership_actions
+            WHERE telegram_id=? AND invite_link IS NOT NULL
+            UNION SELECT invite_link FROM vip_memberships
+            WHERE telegram_id=? AND invite_link IS NOT NULL""",
+            (action["telegram_id"],action["telegram_id"])).fetchall()
+    revoke_failed=False
+    for link_row in links:
+        try:
+            await bot.revoke_chat_invite_link(chat_id=channel,invite_link=link_row["invite_link"])
+        except Exception:
+            revoke_failed=True
     try:
         await bot.ban_chat_member(chat_id=channel,user_id=action["telegram_id"])
         await bot.unban_chat_member(chat_id=channel,user_id=action["telegram_id"],only_if_banned=True)
@@ -331,15 +345,14 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
         return "retryable"
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        # A renewal/new payment may have committed while Telegram processed the
-        # kick. If so, queue a fresh invite instead of leaving a paying customer
-        # outside VIP after the stale removal completes.
+        user=conn.execute("SELECT is_blocked FROM users WHERE telegram_id=?",(action["telegram_id"],)).fetchone()
+        blocked=bool(user and user["is_blocked"])
         active=conn.execute("""SELECT id FROM subscriptions
             WHERE telegram_id=? AND status='active'
               AND starts_at_utc<=? AND ends_at_utc>?
             ORDER BY ends_at_utc DESC LIMIT 1""",
             (action["telegram_id"],_iso(_now()),_iso(_now()))).fetchone()
-        if active is not None:
+        if active is not None and not blocked:
             conn.execute("""UPDATE vip_memberships SET status='removed',subscription_id=?,
                 removed_at_utc=?,invite_link=NULL,invite_expires_at_utc=NULL,
                 last_error='active subscription detected after removal; re-invite queued',
@@ -352,13 +365,20 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
                  action["telegram_id"],_iso(_now())))
         else:
             conn.execute("""UPDATE vip_memberships SET status='removed',removed_at_utc=?,
-                invite_link=NULL,invite_expires_at_utc=NULL,last_error=NULL,updated_at_utc=?
-                WHERE telegram_id=?""",(_iso(_now()),_iso(_now()),action["telegram_id"]))
+                invite_link=NULL,invite_expires_at_utc=NULL,last_error=?,updated_at_utc=?
+                WHERE telegram_id=?""",
+                (_iso(_now()),"account remains blocked; VIP access suspended" if blocked else None,
+                 _iso(_now()),action["telegram_id"]))
         cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
-            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=?
             WHERE id=? AND status='sending' AND claim_token=?""",
-            (_iso(_now()),action["id"],action["claim_token"]))
-        return ("reinvite_queued_after_race" if active is not None else "removed") if cur.rowcount==1 else "claim_lost"
+            (_iso(_now()),"one or more invite links could not be revoked" if revoke_failed else None,
+             action["id"],action["claim_token"]))
+        if cur.rowcount!=1:
+            return "claim_lost"
+        if blocked:
+            return "removed_blocked_account" if not revoke_failed else "removed_blocked_account_link_revoke_warning"
+        return "reinvite_queued_after_race" if active is not None else "removed"
 
 
 async def process_next_action(bot: Any, *, db_path: Optional[str]=None) -> Optional[dict]:
@@ -387,11 +407,12 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
         now_dt=_now()
         with admin_database.connect(db_path) as conn:
             row=conn.execute("""SELECT m.*,s.status AS subscription_status,
-                s.starts_at_utc,s.ends_at_utc FROM vip_memberships m
+                s.starts_at_utc,s.ends_at_utc,u.is_blocked FROM vip_memberships m
                 JOIN subscriptions s ON s.id=m.subscription_id
+                JOIN users u ON u.telegram_id=m.telegram_id
                 WHERE m.invite_link=? AND m.telegram_id=?""",(invite_link,user_id)).fetchone()
             try:
-                valid=bool(row and row["status"]=="pending_invite"
+                valid=bool(row and not row["is_blocked"] and row["status"]=="pending_invite"
                     and row["subscription_status"]=="active"
                     and _parse_utc(row["starts_at_utc"])<=now_dt
                     and _parse_utc(row["ends_at_utc"])>now_dt
@@ -407,12 +428,14 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
         checked_at=_now()
         with admin_database.connect(db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            user=conn.execute("SELECT is_blocked FROM users WHERE telegram_id=?",(user_id,)).fetchone()
+            blocked=bool(user and user["is_blocked"])
             active=conn.execute("""SELECT id FROM subscriptions
                 WHERE telegram_id=? AND status='active'
                   AND starts_at_utc<=? AND ends_at_utc>?
                 ORDER BY ends_at_utc DESC LIMIT 1""",
                 (user_id,_iso(checked_at),_iso(checked_at))).fetchone()
-            if active is not None:
+            if active is not None and not blocked:
                 still_authorized=True
                 conn.execute("""UPDATE vip_memberships SET subscription_id=?,
                     status='joined',joined_at_utc=?,removed_at_utc=NULL,
@@ -421,9 +444,9 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
                     (active["id"],_iso(approved_at),_iso(checked_at),user_id,invite_link))
             else:
                 conn.execute("""UPDATE vip_memberships SET status='manual_review',
-                    last_error='inactive subscription detected after join approval; removal queued',
-                    updated_at_utc=? WHERE telegram_id=? AND invite_link=?""",
-                    (_iso(checked_at),user_id,invite_link))
+                    last_error=?,updated_at_utc=? WHERE telegram_id=? AND invite_link=?""",
+                    ("blocked account detected after join approval; removal queued" if blocked else "inactive subscription detected after join approval; removal queued",
+                     _iso(checked_at),user_id,invite_link))
                 # Approval already reached Telegram. Reuse a pending removal
                 # queued by cancellation/expiry; otherwise queue a new event.
                 # A removal already in flight may have kicked before this
