@@ -133,7 +133,7 @@ def _mark_retryable(action: dict, error: str, *, db_path: Optional[str]=None) ->
         return cur.rowcount==1
 
 
-async def _defer_action_until(action: dict, starts_at: datetime, *, db_path: Optional[str]=None) -> bool:
+def _defer_action_until(action: dict, starts_at: datetime, *, db_path: Optional[str]=None) -> bool:
     """Release a claimed invite action until its subscription actually starts."""
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
