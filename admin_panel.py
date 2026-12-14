@@ -366,6 +366,7 @@ def record_chain_verification(integration_secret,payment_request_id,verification
         package=req["package_code"]
         official=PACKAGE_PRICES.get(package)
         if official is None: errors.append("unknown_package")
+        expected_net=None
         try:
             base_stored=decimal_amount(req["base_amount_usdt"] or req["expected_amount_usdt"])
             discount_percent=int(req["discount_percent"] or 0)
@@ -462,6 +463,9 @@ def confirm_payment(owner_telegram_id,payment_request_id):
         sid=cur.lastrowid
         updated=c.execute("UPDATE payment_requests SET status='confirmed',confirmed_at=?,confirmed_by=? WHERE id=? AND status='verified_waiting_owner'",(now.isoformat(),owner,rid))
         if updated.rowcount!=1: raise ValueError("Payment confirmation failed.")
+        if req["referral_reward_id"]:
+            c.execute("UPDATE referral_rewards SET redeemed_at_utc=? WHERE id=? AND beneficiary_telegram_id=? AND redeemed_at_utc IS NULL",
+                (now.isoformat(),req["referral_reward_id"],req["telegram_id"]))
         log_action(c,owner,"payment_confirmed_and_subscription_created","payment_request",rid,{"subscription_id":sid,"telegram_id":req["telegram_id"],"package_code":package,"base_amount_usdt":amount_string(official),"discount_percent":discount_percent,"amount_usdt":amount_string(expected_net),"txid":txid,"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()})
         referral=c.execute("SELECT * FROM referrals WHERE referred_telegram_id=? AND status='pending'",(int(req["telegram_id"]),)).fetchone()
         if referral is not None:
@@ -477,11 +481,18 @@ def reject_payment(admin_telegram_id,payment_request_id,reason):
     reason=bounded_text(reason, "rejection reason", 500)
     with db_session() as c:
         begin_write_transaction(c); require_admin(c,admin_telegram_id,True)
-        req=c.execute("SELECT id,status FROM payment_requests WHERE id=?",(positive_int(payment_request_id, "Payment request ID"),)).fetchone()
+        req=c.execute("SELECT id,status,discount_code_id,referral_reward_id FROM payment_requests WHERE id=?",(positive_int(payment_request_id, "Payment request ID"),)).fetchone()
         if req is None: raise ValueError("Payment request not found.")
         if req["status"] in {"confirmed","rejected","expired"}: raise ValueError("Payment request cannot be rejected in this state.")
         cur=c.execute("UPDATE payment_requests SET status='rejected',rejection_reason=? WHERE id=? AND status NOT IN ('confirmed','rejected','expired')",(reason,positive_int(payment_request_id, "Payment request ID")))
         if cur.rowcount!=1: raise ValueError("Payment rejection failed.")
+        if req["discount_code_id"]:
+            c.execute("DELETE FROM discount_redemptions WHERE payment_request_id=? AND discount_code_id=?",
+                (positive_int(payment_request_id, "Payment request ID"),req["discount_code_id"]))
+            c.execute("UPDATE discount_codes SET uses_count=MAX(uses_count-1,0) WHERE id=?",(req["discount_code_id"],))
+        if req["referral_reward_id"]:
+            c.execute("DELETE FROM referral_reward_redemptions WHERE payment_request_id=? AND referral_reward_id=?",
+                (positive_int(payment_request_id, "Payment request ID"),req["referral_reward_id"]))
         log_action(c,admin_telegram_id,"payment_rejected","payment_request",payment_request_id,{"reason":reason})
     return True
 
