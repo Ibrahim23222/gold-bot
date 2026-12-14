@@ -23,11 +23,11 @@ All new payment, administration, ledger, reporting, backup, and diagnostic-analy
 Python 3.10+:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py analysis_engine.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py analysis_engine.py market_candles.py
 python -m unittest discover -v
 ```
 
-Latest GitHub Actions validation: **92 unit tests passed** on Python 3.10, 3.11 and 3.12.
+Latest GitHub Actions validation: **92 unit tests passed** (prior to the new market-candle tests; latest run will be shown by GitHub Actions). on Python 3.10, 3.11 and 3.12.
 
 ### Not yet production-integrated
 - The admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker and maintenance orchestrator are not started by `bot.py` yet.
@@ -37,5 +37,6 @@ Latest GitHub Actions validation: **92 unit tests passed** on Python 3.10, 3.11 
 - Backup files are plaintext SQLite. Production requires encrypted/off-host storage, restricted access and tested recovery procedures.
 - Smart Early Exit, Friday protection, high-impact news filter, SMC/ICT and VIP D1 chart/report remain pending.
 - RSI divergence is diagnostic only and has not been backtested as a signal filter.
+- A standalone UTC minute-candle builder validates ticks, rejects out-of-order data, and reports missing-minute gaps without creating synthetic candles. It is not connected to the live market feed; signal generation must remain paused until real missing history is restored.
 
 **Do not deploy this branch to FadeHost or merge it into `main` yet.** The live `main` branch and production bot remain unchanged.
