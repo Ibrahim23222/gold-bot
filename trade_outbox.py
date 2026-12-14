@@ -145,6 +145,19 @@ def mark_uncertain(notification_id: int, claim_token: str, reason: str,
         return cur.rowcount == 1
 
 
+
+def mark_dead(notification_id: int, claim_token: str, error: str,
+              *, db_path: Optional[str] = None) -> bool:
+    token = _text(claim_token, "claim token", 64)
+    reason = _text(error, "error", 500)
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute("""UPDATE trade_notifications SET status='dead',
+            last_error=?,claim_token=NULL,lease_until_utc=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (reason, notification_id, token))
+        return cur.rowcount == 1
+
 def get_notification(notification_id: int, *, db_path: Optional[str] = None) -> Optional[dict]:
     with admin_database.connect(db_path) as conn:
         row = conn.execute("SELECT * FROM trade_notifications WHERE id=?", (notification_id,)).fetchone()
