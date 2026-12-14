@@ -381,7 +381,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 
 ### 27. Remaining access-control and audit integrity findings
 
-- `set_user_blocked` currently prevents new payment requests and payment confirmation, but does not itself revoke an existing VIP membership or stop an already-running invite worker. Decide and implement the block-to-VIP policy before any production activation; do not assume a blocked account has been removed from Telegram.
+- `set_user_blocked` now treats owner block as VIP access suspension: it cancels queued invite actions and queues removal. Race-safe checks in the isolated VIP worker deny blocked joins, revoke known links, and prevent automatic re-invite even if the block flag is cleared before removal completes. Real Telegram/FadeHost behavior remains unverified because the worker is not wired into the live bot.
 - The isolated `discount_referrals.py`, `tron_admin_adapter.py`, owner console, report scheduler, and VIP worker are not wired into the live bot. Their Telegram commands, customer-facing referral-code delivery, and actual payment-provider flow remain untested end-to-end.
 - `admin_logs` is append-only by application convention, but the SQLite schema does not currently enforce UPDATE/DELETE denial with triggers, and there is no immutable off-host audit archive. This must be addressed alongside the approved retention policy rather than silently making records undeletable.
 - Admin DB file permissions are enforced as `0600`; parent-directory ownership/mode and FadeHost filesystem behavior have not been verified. Backups remain plaintext and local.
