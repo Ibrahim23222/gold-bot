@@ -1,0 +1,253 @@
+"""VIP Telegram membership action worker.
+
+Uses join-request invite links bound to an intended Telegram user in the local
+database. Forwarded links do not grant access: only the subscriber whose ID
+matches the stored invite is approved. This module is not started by bot.py yet.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Any
+
+import admin_database
+from config import VIP_CHANNEL
+
+UTC=timezone.utc
+MAX_ATTEMPTS=8
+MAX_BACKOFF_SECONDS=3600
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat()
+
+
+def _channel_id() -> int:
+    try:
+        return int(VIP_CHANNEL)
+    except (TypeError,ValueError):
+        raise RuntimeError("VIP_CHANNEL must be a numeric Telegram chat ID")
+
+
+def claim_next_action(*, db_path: Optional[str]=None, lease_seconds: int=90) -> Optional[dict]:
+    if type(lease_seconds) is not int or not 15 <= lease_seconds <= 900:
+        raise ValueError("lease_seconds must be between 15 and 900")
+    now=_now()
+    now_text=_iso(now)
+    lease=_iso(now+timedelta(seconds=lease_seconds))
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        expired=conn.execute("""SELECT id,action_type,invite_link FROM vip_membership_actions
+            WHERE status='sending' AND lease_until_utc<=?""",(now_text,)).fetchall()
+        for row in expired:
+            if row["action_type"]=="create_invite" and not row["invite_link"]:
+                status="uncertain"
+                error="worker lease expired while invite-link creation result was unknown"
+            else:
+                status="retryable"
+                error="worker lease expired; action is safe to retry"
+            conn.execute("""UPDATE vip_membership_actions SET status=?,claim_token=NULL,
+                lease_until_utc=NULL,last_error=? WHERE id=? AND status='sending'""",
+                (status,error,row["id"]))
+        row=conn.execute("""SELECT * FROM vip_membership_actions
+            WHERE status IN ('pending','retryable','link_created')
+              AND available_at_utc<=?
+            ORDER BY id LIMIT 1""",(now_text,)).fetchone()
+        if row is None:
+            return None
+        token=uuid.uuid4().hex
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='sending',
+            attempts=attempts+1,claim_token=?,lease_until_utc=?
+            WHERE id=? AND status IN ('pending','retryable','link_created')""",
+            (token,lease,row["id"]))
+        if cur.rowcount!=1:
+            return None
+        claimed=conn.execute("SELECT * FROM vip_membership_actions WHERE id=?",(row["id"],)).fetchone()
+        return dict(claimed)
+
+
+def _mark_done(action: dict, *, db_path: Optional[str]=None) -> bool:
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
+            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (_iso(_now()),action["id"],action["claim_token"]))
+        return cur.rowcount==1
+
+
+def _mark_uncertain(action: dict, error: str, *, db_path: Optional[str]=None) -> bool:
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='uncertain',
+            last_error=?,claim_token=NULL,lease_until_utc=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (str(error)[:500],action["id"],action["claim_token"]))
+        return cur.rowcount==1
+
+
+def _mark_retryable(action: dict, error: str, *, db_path: Optional[str]=None) -> bool:
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("""SELECT attempts FROM vip_membership_actions
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (action["id"],action["claim_token"])).fetchone()
+        if row is None:
+            return False
+        attempts=int(row["attempts"])
+        if attempts>=MAX_ATTEMPTS:
+            status="dead"
+            available=_iso(_now())
+        else:
+            status="retryable"
+            delay=min(30*(2**max(0,attempts-1)),MAX_BACKOFF_SECONDS)
+            available=_iso(_now()+timedelta(seconds=delay))
+        cur=conn.execute("""UPDATE vip_membership_actions SET status=?,
+            available_at_utc=?,last_error=?,claim_token=NULL,lease_until_utc=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (status,available,str(error)[:500],action["id"],action["claim_token"]))
+        return cur.rowcount==1
+
+
+async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
+    channel=_channel_id()
+    with admin_database.connect(db_path) as conn:
+        sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
+            WHERE id=? AND telegram_id=?""",(action["subscription_id"],action["telegram_id"])).fetchone()
+        if sub is None or sub["status"]!="active" or sub["ends_at_utc"]<=_iso(_now()):
+            _mark_done(action,db_path=db_path)
+            return "skipped_inactive_subscription"
+        member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=?",(action["telegram_id"],)).fetchone()
+    if member and member["status"]=="joined":
+        with admin_database.connect(db_path) as conn:
+            conn.execute("UPDATE vip_memberships SET subscription_id=?,updated_at_utc=? WHERE telegram_id=?",
+                (action["subscription_id"],_iso(_now()),action["telegram_id"]))
+        _mark_done(action,db_path=db_path)
+        return "already_joined"
+    invite_link=action.get("invite_link")
+    expires=_now()+timedelta(hours=24)
+    if not invite_link:
+        try:
+            created=await bot.create_chat_invite_link(
+                chat_id=channel,
+                creates_join_request=True,
+                expire_date=expires,
+                name=f"GOLD AI VIP {action['telegram_id']}",
+            )
+            invite_link=getattr(created,"invite_link",None)
+            if not isinstance(invite_link,str) or not invite_link.startswith("https://t.me/"):
+                raise ValueError("Telegram returned an invalid invite link")
+        except Exception as exc:
+            _mark_uncertain(action,f"invite-link creation outcome unknown: {type(exc).__name__}",db_path=db_path)
+            return "uncertain"
+        with admin_database.connect(db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""UPDATE vip_membership_actions SET status='link_created',
+                invite_link=?,invite_expires_at_utc=?,lease_until_utc=?
+                WHERE id=? AND status='sending' AND claim_token=?""",
+                (invite_link,_iso(expires),_iso(_now()+timedelta(seconds=90)),action["id"],action["claim_token"]))
+            conn.execute("""INSERT INTO vip_memberships(
+                telegram_id,subscription_id,invite_link,invite_expires_at_utc,status,updated_at_utc
+            ) VALUES(?,?,?,?, 'pending_invite',?)
+            ON CONFLICT(telegram_id) DO UPDATE SET
+                subscription_id=excluded.subscription_id,
+                invite_link=excluded.invite_link,
+                invite_expires_at_utc=excluded.invite_expires_at_utc,
+                status='pending_invite',joined_at_utc=NULL,removed_at_utc=NULL,
+                last_error=NULL,updated_at_utc=excluded.updated_at_utc""",
+            (action["telegram_id"],action["subscription_id"],invite_link,_iso(expires),_iso(_now())))
+        action["invite_link"]=invite_link
+    try:
+        await bot.send_message(
+            chat_id=action["telegram_id"],
+            text=("تم تأكيد اشتراكك في GOLD AI ELITE.\n"
+                  "استخدم الرابط التالي لطلب الانضمام إلى مجموعة VIP.\n"
+                  "سيتم قبول طلب الانضمام لحسابك فقط.\n"
+                  f"{invite_link}"),
+        )
+    except Exception as exc:
+        _mark_retryable(action,f"invite link created; private message delivery failed: {type(exc).__name__}",db_path=db_path)
+        return "retryable"
+    # The action may be link_created in DB after the create step; update using
+    # the same claim token regardless of that intermediate state.
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
+            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+            WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
+            (_iso(_now()),action["id"],action["claim_token"]))
+        return "invite_sent" if cur.rowcount==1 else "claim_lost"
+
+
+async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
+    channel=_channel_id()
+    try:
+        await bot.ban_chat_member(chat_id=channel,user_id=action["telegram_id"])
+        await bot.unban_chat_member(chat_id=channel,user_id=action["telegram_id"],only_if_banned=True)
+    except Exception as exc:
+        _mark_retryable(action,f"membership removal failed: {type(exc).__name__}",db_path=db_path)
+        return "retryable"
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""UPDATE vip_memberships SET status='removed',removed_at_utc=?,
+            invite_link=NULL,invite_expires_at_utc=NULL,last_error=NULL,updated_at_utc=?
+            WHERE telegram_id=?""",(_iso(_now()),_iso(_now()),action["telegram_id"]))
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
+            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (_iso(_now()),action["id"],action["claim_token"]))
+        return "removed" if cur.rowcount==1 else "claim_lost"
+
+
+async def process_next_action(bot: Any, *, db_path: Optional[str]=None) -> Optional[dict]:
+    action=claim_next_action(db_path=db_path)
+    if action is None:
+        return None
+    if action["action_type"]=="create_invite":
+        outcome=await _process_invite(bot,action,db_path=db_path)
+    else:
+        outcome=await _process_remove(bot,action,db_path=db_path)
+    return {"action_id":action["id"],"outcome":outcome}
+
+
+async def handle_chat_join_request(update: Any, context: Any, *, db_path: Optional[str]=None) -> bool:
+    request=getattr(update,"chat_join_request",None)
+    if request is None:
+        return False
+    channel=_channel_id()
+    user_id=int(request.from_user.id)
+    chat_id=int(request.chat.id)
+    invite_obj=getattr(request,"invite_link",None)
+    invite_link=getattr(invite_obj,"invite_link",None) if invite_obj else None
+    bot=context.bot
+    valid=False
+    if chat_id==channel and isinstance(invite_link,str):
+        now=_iso(_now())
+        with admin_database.connect(db_path) as conn:
+            row=conn.execute("""SELECT m.*,s.status AS subscription_status,
+                s.starts_at_utc,s.ends_at_utc FROM vip_memberships m
+                JOIN subscriptions s ON s.id=m.subscription_id
+                WHERE m.invite_link=? AND m.telegram_id=?""",(invite_link,user_id)).fetchone()
+            valid=bool(row and row["status"]=="pending_invite"
+                and row["subscription_status"]=="active"
+                and row["starts_at_utc"]<=now and row["ends_at_utc"]>now
+                and row["invite_expires_at_utc"] and row["invite_expires_at_utc"]>now)
+    if valid:
+        await bot.approve_chat_join_request(chat_id=channel,user_id=user_id)
+        with admin_database.connect(db_path) as conn:
+            conn.execute("UPDATE vip_memberships SET status='joined',joined_at_utc=?,updated_at_utc=? WHERE telegram_id=? AND invite_link=?",
+                (_iso(_now()),_iso(_now()),user_id,invite_link))
+        try:
+            await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
+        except Exception:
+            # Join authorization is already recorded; a leaked link remains
+            # protected by the per-user join-request check.
+            pass
+        return True
+    await bot.decline_chat_join_request(chat_id=chat_id,user_id=user_id)
+    return False
