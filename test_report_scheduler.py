@@ -68,14 +68,18 @@ class ReportSchedulerTests(unittest.TestCase):
             row=conn.execute("SELECT status FROM performance_report_deliveries ORDER BY id LIMIT 1").fetchone()
         self.assertEqual(row["status"],"uncertain")
         self.assertEqual(len(bot.calls),1)
-        self.assertIsNone(report_scheduler.claim_next_delivery(now=self.now,db_path=self.db))
+        next_delivery=report_scheduler.claim_next_delivery(now=self.now,db_path=self.db)
+        self.assertIsNotNone(next_delivery)
+        self.assertNotEqual(next_delivery["id"],result["delivery_id"])
 
     def test_expired_worker_lease_becomes_uncertain_not_retryable(self):
         report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
         claimed=report_scheduler.claim_next_delivery(now=self.now,db_path=self.db)
         self.assertIsNotNone(claimed)
         later=self.now+timedelta(seconds=91)
-        self.assertIsNone(report_scheduler.claim_next_delivery(now=later,db_path=self.db))
+        next_delivery=report_scheduler.claim_next_delivery(now=later,db_path=self.db)
+        self.assertIsNotNone(next_delivery)
+        self.assertNotEqual(next_delivery["id"],claimed["id"])
         with admin_database.connect(self.db) as conn:
             row=conn.execute("SELECT status FROM performance_report_deliveries WHERE id=?",(claimed["id"],)).fetchone()
         self.assertEqual(row["status"],"uncertain")
