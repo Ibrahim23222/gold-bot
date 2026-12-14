@@ -166,3 +166,8 @@ This is an architecture/acceptance specification only. No FadeHost supervisor AP
 ### 10. Staged legacy-to-outbox migration plan
 
 A design-only integration plan is available at docs/integration/LEGACY_BOT_OUTBOX_MIGRATION.md. It defines blocking prerequisites, ledger shadow-write without Telegram delivery, isolated worker crash tests, a private test-channel canary, and a single-sender lifecycle cutover. It explicitly prevents simultaneous legacy/outbox senders, requires owner reconciliation for uncertain sends, preserves the existing Arabic templates and public/VIP rules, and prohibits cutover while an unresolved active trade exists. No runtime integration is enabled by this document.
+
+
+### 11. Owner reconciliation restores entry reply pointers atomically
+
+A code-review finding showed that resolving an uncertain entry notification as delivered updated the notification row but did not restore its trade_publications entry_message_id. Subsequent lifecycle updates could therefore lose their reply-to-entry target. trade_outbox.resolve_uncertain_as_sent now reads the notification channel/trade/type and, for entry notifications, writes the publication pointer in the same SQLite transaction as the sent acknowledgement. A conflicting pre-existing message ID causes the transaction to roll back. A regression test covers the owner-reconciliation path. This is still an isolated module; no live bot integration is enabled.
