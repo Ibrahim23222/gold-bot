@@ -72,3 +72,10 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - The removal worker revokes known invite links, removes blocked members even when their subscription period remains active, and does not automatically re-invite them.
 - Unblocking does not restore VIP access automatically. A block-generated removal remains authoritative even if the flag is cleared before the worker runs; the owner must make a separate access decision.
 - These controls are implemented and mocked-test-covered on the development branch only. The worker is not registered in the live `bot.py`, and real Telegram/FadeHost behavior remains unverified.
+
+
+## Owner-console prompt expiry
+
+- Payment-rejection reason prompts and trade/report Telegram message-ID prompts expire after five minutes.
+- If a prompt expires, the console clears it without performing the requested action. Reopen the owner console and select the action again after inspecting the relevant payment/chat/channel.
+- Retry confirmation prompts also expire after five minutes and still require the exact confirmation phrase.
