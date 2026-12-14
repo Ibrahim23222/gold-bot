@@ -46,9 +46,13 @@ class AdminDatabaseTests(unittest.TestCase):
                 old_report = conn.execute("SELECT total_trades FROM performance_reports WHERE period_type='weekly'").fetchone()
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 self.assertIn("receiver_address_snapshot", columns)
+                self.assertIn("base_amount_usdt", columns)
+                self.assertIn("discount_percent", columns)
+                self.assertIn("discount_code_id", columns)
+                self.assertIn("referral_reward_id", columns)
                 self.assertIn("monthly", report_sql)
                 self.assertEqual(old_report[0], 7)
-                self.assertEqual(version, 6)
+                self.assertEqual(version, 7)
                 conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
                 conn.commit()
 
@@ -74,7 +78,7 @@ class AdminDatabaseTests(unittest.TestCase):
             admin_database.init_db(path)
             with sqlite3.connect(path) as conn:
                 tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({"discount_codes", "discount_redemptions", "referrals", "referral_rewards"}.issubset(tables))
+            self.assertTrue({"discount_codes", "discount_redemptions", "referrals", "referral_rewards", "referral_reward_redemptions"}.issubset(tables))
 
 
 if __name__ == "__main__":
