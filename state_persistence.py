@@ -96,11 +96,14 @@ def failure_marker_path(state_path: str) -> Path:
 
 
 def write_failure_marker(state_path: str, reason: str) -> None:
-    """Best-effort durable marker; never clears itself automatically."""
+    """Write a generic marker without persisting exception text or secrets."""
     marker = failure_marker_path(state_path)
     atomic_write_json(
         str(marker),
-        {"status": "PERSISTENCE_FAILURE", "reason": str(reason)[:500]},
+        {
+            "status": "PERSISTENCE_FAILURE",
+            "reason": "Trading halted; owner reconciliation is required",
+        },
     )
 
 
