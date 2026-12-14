@@ -81,6 +81,25 @@ class TradeLedgerTests(unittest.TestCase):
                     trade_id=trade["id"],event_key="unsafe-"+str(len(payload))+str(list(payload)),
                     event_type="tp1_reached",details=payload,db_path=self.db)
 
+    def test_close_reason_must_match_outcome(self):
+        trade = self.make_trade()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            trade_ledger.close_trade(
+                trade_id=trade["id"], outcome="SL", points=-10,
+                close_price=1991, close_reason="TP1_BE_PROTECTED",
+                db_path=self.db,
+            )
+
+    def test_specialized_event_outcome_must_match_event_type(self):
+        trade = self.make_trade()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            trade_ledger.add_trade_event(
+                trade_id=trade["id"], event_key="mismatched-exit",
+                event_type="early_exit",
+                details={"outcome": "FRIDAY_PROTECTION", "reason_code": "EARLY_EXIT"},
+                db_path=self.db,
+            )
+
     def test_close_reason_must_be_controlled_code(self):
         trade=self.make_trade()
         with self.assertRaises(ValueError):
