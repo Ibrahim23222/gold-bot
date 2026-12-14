@@ -268,14 +268,23 @@ class VipMembershipTests(unittest.TestCase):
             9001,1,"delivered","Checked the customer's Telegram chat",db_path=self.db)
         self.assertEqual(result["status"],"done")
         with admin_database.connect(self.db) as conn:
-            log=conn.execute("SELECT action FROM admin_logs WHERE target_id='1'").fetchone()
+            log=conn.execute("SELECT action,details FROM admin_logs WHERE target_id='1'").fetchone()
         self.assertEqual(log["action"],"vip_invite_delivery_reconciled")
+        details=__import__("json").loads(log["details"])
+        self.assertNotIn("telegram_id",details)
+        self.assertNotIn("reason",details)
+        self.assertTrue(details["reason_recorded"])
 
     def test_owner_can_authorize_retry_only_after_manual_confirmation(self):
         self._make_uncertain_invite()
         result=vip_membership.reconcile_uncertain_invite(
             9001,1,"retry","Confirmed the customer did not receive the message",db_path=self.db)
         self.assertEqual(result["status"],"retryable")
+        with admin_database.connect(self.db) as conn:
+            row=conn.execute("SELECT last_error FROM vip_membership_actions WHERE id=1").fetchone()
+            audit=conn.execute("SELECT details FROM admin_logs WHERE target_id='1'").fetchone()
+        self.assertEqual(row["last_error"],"Owner authorized retry after manual inspection")
+        self.assertNotIn("Confirmed the customer",audit["details"])
         claimed=vip_membership.claim_next_action(db_path=self.db)
         self.assertIsNotNone(claimed)
         self.assertEqual(claimed["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
