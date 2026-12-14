@@ -276,7 +276,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 ### 18. Update/final-result recovery after ambiguous Telegram acceptance
 
 - Extended `test_trade_recovery_integration.py` with two additional process-recovery scenarios.
-- TP1 update: persist the lifecycle event and both channel outbox rows, simulate both Telegram sends being accepted while acknowledgements are lost, mark both rows uncertain, restart/re-enter the update idempotently, and verify there is one event, the same two notification IDs, and no automatic second send.
+- TP1 update: persist the lifecycle event and both channel outbox rows, simulate both Telegram sends being accepted, kill the worker before acknowledgements are persisted, expire both durable sending leases, and let the restarted claim operation convert both rows to uncertain. Replaying the update is idempotent: one event, the same two notification IDs, and no automatic second send.
 - Final result: commit the closed trade and final outcome before delivery, simulate accepted-but-unacknowledged final sends to both channels, mark both rows uncertain, replay finalization after restart, and verify the trade remains closed with the same outcome, exactly two final notification rows, and no automatic resend.
 - These tests intentionally cover the two-channel behavior: an unresolved row for one channel must not be mistaken for a duplicate of the other channel's still-pending delivery.
 - GitHub Actions push run **49211022821** and pull-request run **49211028948** passed compile and the full unittest suite on Python 3.10, 3.11, and 3.12.
