@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import admin_database
@@ -62,5 +63,32 @@ class TradeRuntimeTests(unittest.TestCase):
         self.assertEqual(rows,2)
 
 
+    def test_naive_candle_timestamp_is_rejected(self):
+        with self.assertRaises(ValueError):
+            trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00","message",public_allowed=False,db_path=self.db)
+
+    def test_retry_repairs_entry_outbox_after_injected_failure(self):
+        with patch.object(trade_runtime.trade_outbox,"enqueue_notification",side_effect=RuntimeError("simulated failure")):
+            with self.assertRaises(RuntimeError):
+                trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","exact entry",public_allowed=True,db_path=self.db)
+        repaired=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","exact entry",public_allowed=True,db_path=self.db)
+        self.assertEqual(repaired["queued_channels"],["vip","public"])
+        with admin_database.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trade_events").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trade_notifications").fetchone()[0],2)
+
+    def test_retry_repairs_final_outbox_after_trade_close(self):
+        record=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","entry",public_allowed=True,db_path=self.db)
+        trade_id=record["trade"]["id"]
+        args=dict(trade_id=trade_id,outcome="TP1_BE",points=10,close_price=2001,close_reason="TP1 then protection",message_text="exact final template",db_path=self.db)
+        with patch.object(trade_runtime.trade_outbox,"enqueue_notification",side_effect=RuntimeError("simulated failure")):
+            with self.assertRaises(RuntimeError):
+                trade_runtime.finalize_trade(**args)
+        repaired=trade_runtime.finalize_trade(**args)
+        self.assertEqual(repaired["trade"]["status"],"closed")
+        with admin_database.connect(self.db) as conn:
+            count=conn.execute("SELECT COUNT(*) FROM trade_notifications WHERE notification_type=?",("final_result",)).fetchone()[0]
+        self.assertEqual(count,2)
 if __name__=="__main__":
     unittest.main()
