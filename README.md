@@ -15,7 +15,7 @@ All new payment, administration, ledger, reporting, backup, and diagnostic-analy
 - Analysis engine diagnostics for regular/hidden bullish/bearish RSI divergence using confirmed pivots. Divergence flags are returned as metadata only; existing entry conditions are unchanged pending backtesting.
 - Idempotent trade ledger and runtime adapter for signal identity, lifecycle events, both-channel updates/results, channel publication records, and one-time final outcomes. Existing message text is passed through unchanged.
 - Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, and retry-safe trade notification delivery.
-- Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi `Asia/Riyadh` calendar. TP1 followed by break-even/protection is counted as a win.
+- Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi `Asia/Riyadh` calendar. Reports count a trade only after its final result was delivered to that channel, including public results for VIP trades whose entry signal was not published publicly. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, restrictive local file permissions, and retention controls. Backups are plaintext and are not production-ready.
 
 ### Validation
@@ -27,7 +27,7 @@ python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admi
 python -m unittest discover -v
 ```
 
-Latest GitHub Actions validation: **91 unit tests passed** on Python 3.10, 3.11 and 3.12.
+Latest GitHub Actions validation: **92 unit tests passed** on Python 3.10, 3.11 and 3.12.
 
 ### Not yet production-integrated
 - The admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker and maintenance orchestrator are not started by `bot.py` yet.
