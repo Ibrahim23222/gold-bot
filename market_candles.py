@@ -6,7 +6,7 @@ keep signal generation paused when a gap is reported.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any, Dict, Optional
 
@@ -109,7 +109,8 @@ class MinuteCandleBuilder:
         self._current = self._new_candle(minute, mid, bid, ask, self.symbol)
         return {"status": "closed", "completed_candle": completed,
                 "missing_minutes": missing,
-                "gap_from_utc": (current_minute.replace(tzinfo=timezone.utc).isoformat()
+                # The missing interval is [first missing minute, next observed minute).
+                "gap_from_utc": ((current_minute + timedelta(minutes=1)).isoformat()
                                  if missing else None),
                 "gap_to_utc": (minute.isoformat() if missing else None),
                 "candle": self.current_candle}
