@@ -549,3 +549,9 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression coverage for a dangling symlink in the backup directory. The behavior is local unit-test coverage only; no FadeHost filesystem behavior was inferred.
 - Backups remain plaintext and local. Encryption-at-rest, off-host storage, independent credentials, restore drills, and an approved retention schedule remain production blockers.
 - Invalid backup listing entries now return only the basename and a fixed validation message; absolute paths and raw filesystem/SQLite diagnostics are omitted. Valid backup paths remain available to the trusted local operator path.
+
+### 47. Retention inventory completeness — 2026-12-14
+
+- Expanded the data inventory to explicitly cover admin identities/roles, VIP invite URLs and action state, discount/referral/reward codes and beneficiary links, and the TRON receiving-address configuration record.
+- VIP invite URLs are classified as bearer-like access material: restricted access, no audit/log duplication, and revocation when no longer valid. The receiving address is routing configuration; wallet private keys and service tokens must never be stored in `app_settings`.
+- Added these categories to the table requiring owner-approved retention decisions. No automatic expiry, erasure, or retention duration was introduced.
