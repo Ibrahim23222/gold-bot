@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import admin_panel
 import vip_membership
 import report_scheduler
+import trade_outbox
 
 
 def _is_owner(update: Any, owner_telegram_id: int) -> bool:
@@ -111,6 +112,22 @@ def _console_view(owner_id: int):
     else:
         text+="\n\nلا توجد تقارير معلّقة للمطابقة."
 
+    uncertain_trades=trade_outbox.list_uncertain_notifications(owner_id,limit=5)
+    if uncertain_trades:
+        text+="\\n\\nإشعارات الصفقات غير المؤكدة: افحص القناة المستهدفة أولاً؛ لا تؤكد الإرسال إلا برقم الرسالة الفعلي، ولا تسمح بالإعادة إلا بعد التأكد من عدم وجود الرسالة."
+        for item in uncertain_trades:
+            preview=(item.get("message_text") or "").replace("\\n"," ")[:140]
+            text+=(f"\\n\\nإشعار #{item['id']} — الصفقة #{item['trade_id'] or 'غير مرتبطة'}"
+                   f"\\nالقناة: {item['channel_type']} | النوع: {item['notification_type']}"
+                   f"\\nالمحاولات: {item['attempts']} | النص: {preview}"
+                   f"\\nالسبب: {item['last_error'] or 'غير محدد'}")
+            keyboard.append([
+                InlineKeyboardButton(f"تأكيد وصول الإشعار #{item['id']}",callback_data=f"trade:sent:{item['id']}"),
+                InlineKeyboardButton(f"السماح بإعادة الإرسال #{item['id']}",callback_data=f"trade:retry:{item['id']}")
+            ])
+    else:
+        text+="\\n\\nلا توجد إشعارات صفقات معلّقة للمطابقة."
+
     return text,InlineKeyboardMarkup(keyboard)
 
 
@@ -159,6 +176,18 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 await query.edit_message_text(
                     f"اكتب سبب رفض طلب الدفع #{target_id} في رسالة واحدة.")
                 return
+            if kind=="trade" and decision=="sent":
+                context.user_data["owner_console_trade_sent_id"]=target_id
+                await query.edit_message_text(
+                    f"أدخل رقم رسالة Telegram للإشعار #{target_id} بعد التأكد من وجوده في القناة المستهدفة.")
+                return
+            if kind=="trade" and decision=="retry":
+                result=trade_outbox.authorize_uncertain_retry(
+                    owner_telegram_id,target_id,"I_CONFIRMED_NOT_SENT",
+                    "Owner inspected the target channel and confirmed the trade notification is absent")
+                await query.edit_message_text(
+                    f"تم السماح بإعادة محاولة الإشعار #{target_id} بعد تحققك. الحالة: {result['status']}")
+                return
             if kind=="report" and decision=="sent":
                 context.user_data["owner_console_report_sent_id"]=target_id
                 await query.edit_message_text(
@@ -188,6 +217,20 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
     async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
         if not _is_owner(update,owner_telegram_id):
             return
+        trade_id=context.user_data.get("owner_console_trade_sent_id")
+        if trade_id is not None:
+            raw=(update.effective_message.text or "").strip()
+            try:
+                message_id=int(raw)
+                trade_outbox.resolve_uncertain_as_sent(
+                    owner_telegram_id,trade_id,message_id)
+                context.user_data.pop("owner_console_trade_sent_id",None)
+                await update.effective_message.reply_text(
+                    f"تم تسجيل الإشعار #{trade_id} كمرسل برقم الرسالة {message_id}.")
+            except Exception as exc:
+                await update.effective_message.reply_text(
+                    f"تعذر المطابقة: {str(exc)[:250]} أرسل رقم رسالة صحيحاً بعد التحقق.")
+            return
         report_id=context.user_data.get("owner_console_report_sent_id")
         if report_id is not None:
             raw=(update.effective_message.text or "").strip()
@@ -216,5 +259,5 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             await update.effective_message.reply_text(f"تعذر رفض الطلب: {str(exc)[:300]} أرسل سبباً صحيحاً للمحاولة مجدداً.")
 
     application.add_handler(CommandHandler("goldadmin",show_console))
-    application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:|report:)"))
+    application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:|report:|trade:)"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,rejection_reason))
