@@ -108,6 +108,21 @@ class DatabaseBackupTests(unittest.TestCase):
             )
         self.assertEqual(real.read_bytes(), b"preserve")
 
+    def test_list_backups_handles_dangling_symlink_without_following_it(self):
+        directory = self.root / "backups"
+        database_backup.create_backup(
+            source_path=self.source, backup_dir=str(directory)
+        )
+        link = directory / "gold_ai_admin_v10_dangling.sqlite3"
+        link.symlink_to(self.root / "missing-target.sqlite3")
+        listed = database_backup.list_backups(str(directory))
+        dangling_entry = next(item for item in listed if item["path"] == str(link))
+        self.assertFalse(dangling_entry["valid"])
+        self.assertEqual(
+            dangling_entry["error"],
+            "Backup validation failed; inspect protected operator logs",
+        )
+
     def test_list_backups_reports_symlink_as_invalid(self):
         directory = self.root / "backups"
         backup = database_backup.create_backup(
