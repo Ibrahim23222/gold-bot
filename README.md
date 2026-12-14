@@ -19,7 +19,7 @@ All administration, payments, ledger, reporting, backup, and market-data safety 
 - Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, retry-safe trade notification delivery, and a read-only integrity report that flags missing lifecycle notifications, uncertain/in-flight sends, and entry-publication mismatches without inventing message text or resending uncertain messages.
 - Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi Asia/Riyadh calendar. Reports count a trade only after its final result was delivered to that channel, including public results for VIP trades whose entry signal was not published publicly. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, restrictive local file permissions, and retention controls. Backups are plaintext and are not production-ready.
-- Read-only legacy JSON-state validator and ledger reconciliation preview. They check protection levels, target progression, timestamps, channel message IDs, public quota, and conflicting open trades. No automatic migration is permitted.
+- Read-only legacy JSON-state validator, ledger reconciliation preview, and fail-closed startup preflight. The preflight blocks missing state by default and blocks malformed/incomplete state; a fresh install requires explicit operator opt-in. None of these tools migrate or rewrite state, and the preflight is not wired into bot.py.
 - UTC minute-candle builder and market gap guard. They reject out-of-order data, report exact missing-minute intervals, and structurally validate candidate backfill without synthetic candles.
 - BiQuote feed contract preserves provider UTC quote timestamp separately from local process receive time. The BiQuote OHLC backfill adapter requests exact 1m ranges and rejects incomplete, duplicate, open, or malformed bars. The documented M1 history is a rolling window of up to 300 bars and may combine upstream sources; no per-bar source provenance is exposed.
 - GitHub Actions compile and unit-test matrix for Python 3.10, 3.11, and 3.12.
@@ -29,7 +29,7 @@ All administration, payments, ledger, reporting, backup, and market-data safety 
 Run locally:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py analysis_engine.py market_candles.py market_feed_contract.py market_data.py legacy_state_importer.py state_reconciliation.py market_gap_guard.py biquote_history.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py analysis_engine.py market_candles.py market_feed_contract.py market_data.py legacy_state_importer.py state_reconciliation.py startup_guard.py market_gap_guard.py biquote_history.py
 python -m unittest discover -v
 ```
 
