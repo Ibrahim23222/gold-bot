@@ -5,6 +5,7 @@ import json
 import asyncio
 import logging
 import urllib.request
+import threading
 
 from datetime import datetime, timezone, timedelta, date
 
@@ -17,7 +18,7 @@ from telegram.ext import (
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from analysis_engine import analyze_gold
-from startup_guard import StartupStateBlocked, require_valid_startup_state
+from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
 from state_persistence import (
     PersistenceError,
     TradingPersistenceGuard,
@@ -1036,6 +1037,16 @@ async def post_shutdown(app):
 # ==========================================
 
 def main():
+
+    # FadeHost operator-controlled environment hold. Set GOLD_AI_START_HOLD=1
+    # in the host control plane before starting the app to keep the process
+    # alive without loading state, connecting Telegram, or generating signals.
+    if start_hold_enabled():
+        logging.critical(
+            "GOLD AI ELITE START HOLD is active; Telegram and trading startup are disabled."
+        )
+        threading.Event().wait()
+        return
 
     token = os.getenv("BOT_TOKEN")
 
