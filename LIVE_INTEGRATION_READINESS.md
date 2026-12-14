@@ -369,3 +369,20 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression tests for audit data minimization and the explicit retry phrase.
 - The referral reward test now exercises the complete path: register referral, submit a payment TXID, verify a solidified official USDT transfer, and prove neither reward exists until owner confirmation; after confirmation, separate 20% rewards are created for both parties.
 - These are isolated backend and mocked tests only. No live Telegram account, wallet, production DB, or FadeHost service was used.
+
+
+### 26. Payment, referral, and owner-confirmation refinements
+
+- Custom discounts are now limited to 1–99%. A 100% discount would create a zero-value payment request that cannot satisfy the positive on-chain transfer checks; the API rejects it before reservation.
+- The TRON adapter's Base58Check conversion now counts actual zero bytes correctly. Round-trip tests cover known TRON addresses.
+- The owner console requires a second, exact Arabic confirmation phrase for uncertain invite/report/trade retries and expires that prompt after five minutes. A wrong phrase, expired prompt, or refresh cancels the pending retry context.
+- Added a full referral lifecycle test: no reward exists before owner confirmation; after a successful mock-verified official USDT transfer and owner confirmation, separate 20% rewards are issued to referrer and referred customer.
+- Latest test matrix at PR run **49219830126** passed compile and unit tests on Python 3.10, 3.11, and 3.12.
+
+### 27. Remaining access-control and audit integrity findings
+
+- `set_user_blocked` currently prevents new payment requests and payment confirmation, but does not itself revoke an existing VIP membership or stop an already-running invite worker. Decide and implement the block-to-VIP policy before any production activation; do not assume a blocked account has been removed from Telegram.
+- The isolated `discount_referrals.py`, `tron_admin_adapter.py`, owner console, report scheduler, and VIP worker are not wired into the live bot. Their Telegram commands, customer-facing referral-code delivery, and actual payment-provider flow remain untested end-to-end.
+- `admin_logs` is append-only by application convention, but the SQLite schema does not currently enforce UPDATE/DELETE denial with triggers, and there is no immutable off-host audit archive. This must be addressed alongside the approved retention policy rather than silently making records undeletable.
+- Admin DB file permissions are enforced as `0600`; parent-directory ownership/mode and FadeHost filesystem behavior have not been verified. Backups remain plaintext and local.
+- No direct database schema migration, production account data, wallet, live Telegram bot, or FadeHost process was used in these tests.
