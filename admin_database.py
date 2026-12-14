@@ -50,13 +50,7 @@ def _audit_record_hash(
     return hashlib.sha256(canonical).hexdigest()
 
 
-def audit_log_integrity_check(db_path: str | None = None) -> dict:
-    """Verify the application-level hash chain; this is detection, not immutability."""
-    with connect(db_path) as conn:
-        rows = conn.execute(
-            "SELECT id,admin_telegram_id,action,target_type,target_id,details,"
-            "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id"
-        ).fetchall()
+def _audit_chain_result(rows) -> dict:
     previous = AUDIT_GENESIS_HASH
     checked = 0
     for row in rows:
@@ -74,6 +68,16 @@ def audit_log_integrity_check(db_path: str | None = None) -> dict:
     return {"healthy": True, "checked": checked, "head_hash": previous}
 
 
+def audit_log_integrity_check(db_path: str | None = None) -> dict:
+    """Verify the application-level hash chain; this is detection, not immutability."""
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id,admin_telegram_id,action,target_type,target_id,details,"
+            "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id"
+        ).fetchall()
+    return _audit_chain_result(rows)
+
+
 def append_audit_record(
     conn: sqlite3.Connection,
     actor_id: int,
@@ -85,19 +89,14 @@ def append_audit_record(
 ) -> int:
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
-    latest = conn.execute(
+    rows = conn.execute(
         "SELECT id,admin_telegram_id,action,target_type,target_id,details,"
-        "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    previous = AUDIT_GENESIS_HASH if latest is None else latest["audit_hash"]
-    if latest is not None:
-        expected_latest = _audit_record_hash(
-            latest["id"], latest["admin_telegram_id"], latest["action"],
-            latest["target_type"], latest["target_id"], latest["details"],
-            latest["created_at"], latest["previous_hash"],
-        )
-        if not previous or latest["audit_hash"] != expected_latest:
-            raise RuntimeError("Audit log integrity check failed; refusing to append.")
+        "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id"
+    ).fetchall()
+    chain = _audit_chain_result(rows)
+    if not chain["healthy"]:
+        raise RuntimeError("Audit log integrity check failed; refusing to append.")
+    previous = chain["head_hash"]
     sequence = conn.execute(
         "SELECT COALESCE(MAX(id),0), "
         "COALESCE((SELECT seq FROM sqlite_sequence WHERE name='admin_logs'),0) "
