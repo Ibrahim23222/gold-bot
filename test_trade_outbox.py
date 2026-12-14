@@ -285,7 +285,10 @@ class TradeOutboxTests(unittest.TestCase):
 
 
     def test_stale_worker_cannot_ack_after_owner_authorizes_new_attempt(self):
-        row = self.make_uncertain("stale-worker-after-retry")
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="stale-worker-after-retry", channel_type="vip",
+            notification_type="entry", message_text="original entry", db_path=self.db,
+        )
         first_claim = trade_outbox.claim_notifications(db_path=self.db)[0]
         # The initial claim token is the worker that may return late.
         first_token = first_claim["claim_token"]
