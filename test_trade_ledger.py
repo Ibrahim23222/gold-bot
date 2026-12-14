@@ -1,0 +1,86 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import admin_database
+import trade_ledger
+
+
+class TradeLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "trades.sqlite3")
+        admin_database.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_trade(self, key="signal-001"):
+        return trade_ledger.create_trade(
+            signal_key=key, direction="BUY", entry_low=2000, entry_high=2002,
+            reference_entry=2001, stop_loss=1991, tp1=2011, tp2=2016, tp3=2021,
+            opened_at_utc="2026-12-14T10:00:00+00:00", db_path=self.db,
+        )
+
+    def test_create_trade_is_idempotent_and_rejects_key_collision(self):
+        first = self.make_trade()
+        second = self.make_trade()
+        self.assertEqual(first["id"], second["id"])
+        with self.assertRaises(ValueError):
+            trade_ledger.create_trade(
+                signal_key="signal-001", direction="BUY", entry_low=2000,
+                entry_high=2002, reference_entry=2001, stop_loss=1990,
+                tp1=2011, tp2=2016, tp3=2021,
+                opened_at_utc="2026-12-14T10:00:00+00:00", db_path=self.db,
+            )
+
+    def test_event_and_publication_are_idempotent(self):
+        trade = self.make_trade()
+        event1 = trade_ledger.add_trade_event(
+            trade_id=trade["id"], event_key="signal-001:tp1", event_type="tp1_reached",
+            price=2011, points=10, details={"stage":1}, db_path=self.db,
+        )
+        event2 = trade_ledger.add_trade_event(
+            trade_id=trade["id"], event_key="signal-001:tp1", event_type="tp1_reached",
+            price=2011, points=10, details={"stage":1}, db_path=self.db,
+        )
+        self.assertEqual(event1["id"], event2["id"])
+        pub1 = trade_ledger.mark_published(trade_id=trade["id"],channel_type="vip",entry_message_id=77,db_path=self.db)
+        pub2 = trade_ledger.mark_published(trade_id=trade["id"],channel_type="vip",entry_message_id=77,db_path=self.db)
+        self.assertEqual(pub1["id"],pub2["id"])
+
+    def test_tp1_protection_result_is_recorded_as_win_label_not_recomputed(self):
+        trade = self.make_trade()
+        closed = trade_ledger.close_trade(
+            trade_id=trade["id"],outcome="TP1_BE",points=10,close_price=2001,
+            close_reason="TP1 reached then protected at entry",db_path=self.db,
+        )
+        self.assertEqual(closed["final_outcome"],"TP1_BE")
+        self.assertEqual(closed["points"],10)
+        self.assertEqual(trade_ledger.close_trade(
+            trade_id=trade["id"],outcome="TP1_BE",points=10,close_price=2001,
+            close_reason="TP1 reached then protected at entry",db_path=self.db,
+        )["status"],"closed")
+        with self.assertRaises(ValueError):
+            trade_ledger.close_trade(
+                trade_id=trade["id"],outcome="SL",points=-10,close_price=1991,
+                close_reason="conflicting close",db_path=self.db,
+            )
+
+    def test_rejects_invalid_price_levels_and_event_key_collision(self):
+        with self.assertRaises(ValueError):
+            trade_ledger.create_trade(
+                signal_key="bad",direction="BUY",entry_low=2000,entry_high=2002,
+                reference_entry=2001,stop_loss=2010,tp1=2011,tp2=2016,tp3=2021,
+                db_path=self.db,
+            )
+        trade=self.make_trade()
+        trade_ledger.add_trade_event(trade_id=trade["id"],event_key="same",
+            event_type="tp1_reached",db_path=self.db)
+        with self.assertRaises(ValueError):
+            trade_ledger.add_trade_event(trade_id=trade["id"],event_key="same",
+                event_type="tp2_reached",db_path=self.db)
+
+
+if __name__ == "__main__":
+    unittest.main()
