@@ -1,8 +1,9 @@
 """Atomic JSON state persistence primitives.
 
-This module is intentionally not wired into the live bot yet. Callers must
-treat every PersistenceError as a stop condition and must not continue
-signal/trade processing after a failed durable write.
+The development-branch bot uses these primitives for JSON state writes and
+process-local fail-closed behavior. This does not make Telegram delivery and
+state persistence one transaction; ambiguous sends still require reconciliation.
+Callers must treat every PersistenceError as a stop condition.
 """
 import json
 import os
