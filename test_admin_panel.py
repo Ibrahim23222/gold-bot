@@ -130,6 +130,11 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                         (request["payment_request_id"],)
                     ).fetchone()[0]
                     self.assertEqual(count, 1)
+                    resolved_at = conn.execute(
+                        "SELECT resolved_at_utc FROM payment_requests WHERE id=?",
+                        (request["payment_request_id"],)
+                    ).fetchone()[0]
+                    self.assertTrue(resolved_at)
                     payment_audit = conn.execute(
                         "SELECT details FROM admin_logs "
                         "WHERE action='payment_confirmed_and_subscription_created' "
@@ -454,9 +459,42 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 with panel.db_session() as conn:
                     states={row["id"]:row["status"] for row in conn.execute(
                         "SELECT id,status FROM payment_requests").fetchall()}
+                    resolutions={row["id"]:row["resolved_at_utc"] for row in conn.execute(
+                        "SELECT id,resolved_at_utc FROM payment_requests").fetchall()}
                 self.assertEqual(states[pending["payment_request_id"]],"expired")
+                self.assertTrue(resolutions[pending["payment_request_id"]])
+                self.assertIsNone(resolutions[needs_review["payment_request_id"]])
+                self.assertIsNone(resolutions[verified["payment_request_id"]])
                 self.assertEqual(states[needs_review["payment_request_id"]],"needs_review")
                 self.assertEqual(states[verified["payment_request_id"]],"verified_waiting_owner")
+            finally:
+                if old_db is None: os.environ.pop("GOLD_AI_ADMIN_DB_PATH",None)
+                else: os.environ["GOLD_AI_ADMIN_DB_PATH"]=old_db
+                if old_owner is None: os.environ.pop("GOLD_AI_OWNER_SETUP_SECRET",None)
+                else: os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=old_owner
+
+
+    def test_payment_rejection_records_final_resolution_timestamp(self):
+        owner_secret="TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=str(Path(tmp)/"payment_rejection.sqlite3")
+            old_db=os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+            old_owner=os.environ.get("GOLD_AI_OWNER_SETUP_SECRET")
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"]=db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=owner_secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789,owner_secret)
+                panel.add_or_update_user(7002)
+                request=panel.create_payment_request(7002,"monthly")
+                self.assertTrue(panel.reject_payment(123456789,request["payment_request_id"],"test rejection"))
+                with panel.db_session() as conn:
+                    row=conn.execute(
+                        "SELECT status,resolved_at_utc FROM payment_requests WHERE id=?",
+                        (request["payment_request_id"],)
+                    ).fetchone()
+                self.assertEqual(row["status"],"rejected")
+                self.assertTrue(row["resolved_at_utc"])
             finally:
                 if old_db is None: os.environ.pop("GOLD_AI_ADMIN_DB_PATH",None)
                 else: os.environ["GOLD_AI_ADMIN_DB_PATH"]=old_db
