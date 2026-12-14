@@ -4,7 +4,7 @@ Telegram XAUUSD signal bot.
 
 ## Isolated development foundation
 
-The administration, payment, ledger, reporting, backup, and market-data modules remain isolated from the trading lifecycle. This development branch does include fail-closed persistence/startup changes in `bot.py`; the live FadeHost copy remains unchanged.
+The administration, payment, trade-ledger/outbox, reporting, backup, and VIP-worker modules remain isolated from the live trading lifecycle. The development branch `bot.py` includes fail-closed persistence/startup controls and provider-timestamp market continuity monitoring; the live FadeHost copy remains unchanged.
 
 ### Included
 
@@ -41,10 +41,10 @@ A documentation-only SMC/ICT future-phase brief is stored at `docs/future/SMC_IC
 
 ### Not yet production-integrated
 
-- The branch `bot.py` calls the fail-closed startup preflight, but the admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker, maintenance orchestrator, market continuity guard, and backfill adapter are not started by it. The live FadeHost copy is unchanged.
+- The branch `bot.py` calls the fail-closed startup preflight and uses the provider-timestamp candle builder plus market-gap guard. The admin/payment system, trade ledger/outbox sender, reports, backup helpers, VIP membership worker, maintenance orchestrator, and automatic backfill adapter are not started by it. The live FadeHost copy is unchanged.
 - The branch `load_state()` now blocks malformed/incomplete/unknown state instead of continuing without an active trade. Missing state blocks unless `GOLD_AI_ALLOW_EMPTY_STATE=1` is explicitly set for a verified fresh install. A sanitized real FadeHost state-file validation is still required before deployment.
 - The reconciliation preview is read-only; no production state file has been tested and no JSON state has been imported into SQLite.
-- Provider timestamp preservation and market gap pausing are not wired into the live bot. BiQuote's mixed-source historical OHLC data must be explicitly accepted before it is used to repair production gaps.
+- Provider UTC timestamps now define live candle boundaries in the development bot. Stale/out-of-order ticks are ignored, unresolved gaps pause new-entry analysis without synthetic candles, and valid ticks continue monitoring an already-open trade. Actual BiQuote payload semantics, historical/live source provenance, market-session behavior, and FadeHost end-to-end recovery still require external validation; automatic backfill remains disabled.
 - Telegram payment UI, owner uncertain-send UI, report schedule/message format, and end-to-end integration remain pending.
 - Autonomous startup recovery and process-kill/restart tests around Telegram's network acceptance boundary remain required. Ambiguous sends still require owner reconciliation and are never auto-retried.
 - Smart Early Exit, Friday protection, high-impact news filter, and VIP D1 chart/report remain pending.
