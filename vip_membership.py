@@ -61,9 +61,14 @@ def claim_next_action(*, db_path: Optional[str]=None, lease_seconds: int=90) -> 
             conn.execute("""UPDATE vip_membership_actions SET status=?,claim_token=NULL,
                 lease_until_utc=NULL,last_error=? WHERE id=? AND status='sending'""",
                 (status,error,row["id"]))
+        # A link_created action may still be owned by a worker that is
+        # delivering the private message. Do not let another worker claim it
+        # until that worker's lease has expired (or it explicitly released it).
         candidates=conn.execute("""SELECT * FROM vip_membership_actions
-            WHERE status IN ('pending','retryable','link_created')
-            ORDER BY id""").fetchall()
+            WHERE status IN ('pending','retryable')
+               OR (status='link_created'
+                   AND (lease_until_utc IS NULL OR lease_until_utc<=?))
+            ORDER BY id""",(now_text,)).fetchall()
         row=None
         for candidate in candidates:
             try:
