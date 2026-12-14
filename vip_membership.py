@@ -18,6 +18,21 @@ from config import VIP_CHANNEL
 UTC=timezone.utc
 MAX_ATTEMPTS=8
 MAX_BACKOFF_SECONDS=3600
+_SAFE_EXCEPTION_TYPES={"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimedOut","NetworkError","TelegramError"}
+_SAFE_ERROR_PREFIXES={
+    "private invite delivery failed",
+    "invite-link creation outcome unknown",
+    "membership removal failed",
+}
+
+
+def _safe_membership_error(error: Any) -> str:
+    """Persist only a known exception class or a fixed generic label."""
+    if isinstance(error,str):
+        prefix,separator,suffix=error.partition(": ")
+        if separator and prefix in _SAFE_ERROR_PREFIXES and suffix in _SAFE_EXCEPTION_TYPES:
+            return f"{suffix}: Telegram membership operation failed"
+    return "Telegram membership operation failed; inspect protected operational logs"
 
 
 def _now() -> datetime:
@@ -108,7 +123,7 @@ def _mark_uncertain(action: dict, error: str, *, db_path: Optional[str]=None) ->
         cur=conn.execute("""UPDATE vip_membership_actions SET status='uncertain',
             last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
-            (str(error)[:500],action["id"],action["claim_token"]))
+            (_safe_membership_error(error),action["id"],action["claim_token"]))
         return cur.rowcount==1
 
 
@@ -131,7 +146,7 @@ def _mark_retryable(action: dict, error: str, *, db_path: Optional[str]=None) ->
         cur=conn.execute("""UPDATE vip_membership_actions SET status=?,
             available_at_utc=?,last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
-            (status,available,str(error)[:500],action["id"],action["claim_token"]))
+            (status,available,_safe_membership_error(error),action["id"],action["claim_token"]))
         return cur.rowcount==1
 
 
