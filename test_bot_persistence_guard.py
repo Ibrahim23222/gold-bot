@@ -368,3 +368,21 @@ class BotPersistenceFailureTests(unittest.TestCase):
         bot.write_failure_marker(str(self.state_path), "unresolved lifecycle write")
         with self.assertRaises(PersistenceError):
             bot.load_state()
+
+
+    def test_post_init_does_not_send_channel_notice_by_default(self):
+        app = types.SimpleNamespace(bot_data={})
+        with mock.patch.dict("os.environ", {"GOLD_AI_SEND_STARTUP_NOTICE": "0"}):
+            with mock.patch.object(bot, "test_channels", new=mock.AsyncMock()) as notice:
+                with mock.patch.object(bot.asyncio, "create_task") as create_task:
+                    asyncio.run(bot.post_init(app))
+        notice.assert_not_awaited()
+        create_task.assert_called_once()
+
+    def test_post_init_sends_channel_notice_only_when_explicitly_enabled(self):
+        app = types.SimpleNamespace(bot_data={})
+        with mock.patch.dict("os.environ", {"GOLD_AI_SEND_STARTUP_NOTICE": "1"}):
+            with mock.patch.object(bot, "test_channels", new=mock.AsyncMock()) as notice:
+                with mock.patch.object(bot.asyncio, "create_task"):
+                    asyncio.run(bot.post_init(app))
+        notice.assert_awaited_once_with(app)
