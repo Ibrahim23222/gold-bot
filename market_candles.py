@@ -106,7 +106,7 @@ class MinuteCandleBuilder:
         elapsed_minutes = int((minute - current_minute).total_seconds() // 60)
         completed = dict(self._current)
         missing = max(0, elapsed_minutes - 1)
-        self._current = self._new_candle(minute, mid, bid, ask)
+        self._current = self._new_candle(minute, mid, bid, ask, self.symbol)
         return {"status": "closed", "completed_candle": completed,
                 "missing_minutes": missing,
                 "gap_from_utc": (current_minute.replace(tzinfo=timezone.utc).isoformat()
