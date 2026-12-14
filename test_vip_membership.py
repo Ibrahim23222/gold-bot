@@ -1,0 +1,113 @@
+import asyncio
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import admin_database
+import admin_panel
+import vip_membership
+
+
+class FakeBot:
+    def __init__(self):
+        self.calls=[]
+        self.fail_send=False
+    async def create_chat_invite_link(self,**kwargs):
+        self.calls.append(("create",kwargs))
+        return SimpleNamespace(invite_link="https://t.me/+ONE_TIME_TEST_LINK")
+    async def send_message(self,**kwargs):
+        self.calls.append(("send",kwargs))
+        if self.fail_send: raise RuntimeError("temporary send failure")
+    async def approve_chat_join_request(self,**kwargs):
+        self.calls.append(("approve",kwargs))
+    async def decline_chat_join_request(self,**kwargs):
+        self.calls.append(("decline",kwargs))
+    async def revoke_chat_invite_link(self,**kwargs):
+        self.calls.append(("revoke",kwargs))
+    async def ban_chat_member(self,**kwargs):
+        self.calls.append(("ban",kwargs))
+    async def unban_chat_member(self,**kwargs):
+        self.calls.append(("unban",kwargs))
+
+
+class VipMembershipTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.db=str(Path(self.tmp.name)/"vip.sqlite3")
+        admin_database.init_db(self.db)
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id) VALUES(7001)")
+            conn.execute("INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) VALUES(7001,'monthly',?,?,'active')",
+                ((datetime.now(timezone.utc)-timedelta(minutes=1)).isoformat(),
+                 (datetime.now(timezone.utc)+timedelta(days=30)).isoformat()))
+            sub_id=conn.execute("SELECT id FROM subscriptions WHERE telegram_id=7001").fetchone()["id"]
+            conn.execute("INSERT INTO vip_membership_actions(action_key,subscription_id,telegram_id,action_type,status) VALUES(?,?,?,'create_invite','pending')",
+                (f"vip:{sub_id}:create_invite",sub_id,7001))
+            self.subscription_id=sub_id
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_invite_is_join_request_and_is_sent_privately(self):
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"invite_sent")
+        self.assertEqual([c[0] for c in bot.calls],["create","send"])
+        self.assertTrue(bot.calls[0][1]["creates_join_request"])
+        with admin_database.connect(self.db) as conn:
+            member=conn.execute("SELECT status,invite_link FROM vip_memberships WHERE telegram_id=7001").fetchone()
+            action=conn.execute("SELECT status FROM vip_membership_actions").fetchone()
+        self.assertEqual(member["status"],"pending_invite")
+        self.assertEqual(action["status"],"done")
+
+    def test_failed_private_delivery_retries_same_link_not_create_new_one(self):
+        bot=FakeBot(); bot.fail_send=True
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"retryable")
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,invite_link FROM vip_membership_actions").fetchone()
+            conn.execute("UPDATE vip_membership_actions SET available_at_utc=?",(datetime.now(timezone.utc).isoformat(),))
+        self.assertEqual(action["status"],"retryable")
+        self.assertTrue(action["invite_link"])
+        bot.fail_send=False
+        retry=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(retry["outcome"],"invite_sent")
+        self.assertEqual(sum(1 for name,_ in bot.calls if name=="create"),1)
+
+    def test_only_intended_active_user_is_approved(self):
+        bot=FakeBot()
+        asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        invite="https://t.me/+ONE_TIME_TEST_LINK"
+        good=SimpleNamespace(chat_join_request=SimpleNamespace(
+            chat=SimpleNamespace(id=int(vip_membership._channel_id())),
+            from_user=SimpleNamespace(id=7001),
+            invite_link=SimpleNamespace(invite_link=invite)))
+        context=SimpleNamespace(bot=bot)
+        self.assertTrue(asyncio.run(vip_membership.handle_chat_join_request(good,context,db_path=self.db)))
+        wrong=SimpleNamespace(chat_join_request=SimpleNamespace(
+            chat=SimpleNamespace(id=int(vip_membership._channel_id())),
+            from_user=SimpleNamespace(id=7002),
+            invite_link=SimpleNamespace(invite_link=invite)))
+        self.assertFalse(asyncio.run(vip_membership.handle_chat_join_request(wrong,context,db_path=self.db)))
+        names=[name for name,_ in bot.calls]
+        self.assertIn("approve",names); self.assertIn("decline",names); self.assertIn("revoke",names)
+
+    def test_expiry_removal_bans_then_unbans(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,status) VALUES(7001,?,'joined')",(self.subscription_id,))
+            conn.execute("UPDATE subscriptions SET ends_at_utc=? WHERE id=?",
+                ((datetime.now(timezone.utc)-timedelta(days=1)).isoformat(),self.subscription_id))
+        self.assertEqual(admin_panel.expire_subscriptions(db_path=self.db),1)
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"removed")
+        self.assertEqual([c[0] for c in bot.calls],["ban","unban"])
+        with admin_database.connect(self.db) as conn:
+            status=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=7001").fetchone()["status"]
+        self.assertEqual(status,"removed")
+
+
+if __name__=="__main__":
+    unittest.main()
