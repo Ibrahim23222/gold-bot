@@ -96,3 +96,8 @@ Operator procedure for a controlled maintenance window:
 5. Keep the variable set until the owner explicitly approves release. To release, set it to `0` (or remove it), verify state and backups, then start one instance.
 
 **Limit:** this is a code-level safety latch controlled by a host environment variable. It is outside `/data`, but it still depends on the deployed bot code reading the variable. It does not prevent the hosting platform from launching an old build, changing the start command, or bypassing the application. It is defense-in-depth only; it does not close the independent host-level HOLD/NO-START requirement. No FadeHost variable was changed and no app was stopped or started during this review.
+
+
+## 10. Startup channel-connectivity notice
+
+The development branch no longer posts «قنواتنا متصلة بنجاح» automatically on every application restart. The existing message text and explicit connectivity check are preserved, but the notice is opt-in through `GOLD_AI_SEND_STARTUP_NOTICE=1` during a controlled operator check. When unset or set to any other value, startup proceeds without publishing channel notices. This prevents restart loops from repeatedly posting the same notice. The variable has not been changed on FadeHost; the live deployment remains unchanged.
