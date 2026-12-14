@@ -95,7 +95,7 @@ def _mark_retryable(action: dict, error: str, *, db_path: Optional[str]=None) ->
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row=conn.execute("""SELECT attempts FROM vip_membership_actions
-            WHERE id=? AND status='sending' AND claim_token=?""",
+            WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
             (action["id"],action["claim_token"])).fetchone()
         if row is None:
             return False
@@ -109,7 +109,7 @@ def _mark_retryable(action: dict, error: str, *, db_path: Optional[str]=None) ->
             available=_iso(_now()+timedelta(seconds=delay))
         cur=conn.execute("""UPDATE vip_membership_actions SET status=?,
             available_at_utc=?,last_error=?,claim_token=NULL,lease_until_utc=NULL
-            WHERE id=? AND status='sending' AND claim_token=?""",
+            WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
             (status,available,str(error)[:500],action["id"],action["claim_token"]))
         return cur.rowcount==1
 
