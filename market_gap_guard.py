@@ -1,8 +1,8 @@
-"""Fail-closed continuity gate for candidate historical candle backfill.
+"""Fail-closed live market continuity guard and candidate backfill validator.
 
-No network access, provenance verification, or synthetic candle generation
-is performed here. This validates structure only. The caller must independently
-verify the provider/source and insert genuine history before acknowledging.
+The development bot uses this guard to pause new-entry analysis on unresolved
+feed gaps. This module performs no network access or provenance verification
+and never creates synthetic candles; automatic backfill remains disabled.
 """
 from __future__ import annotations
 
