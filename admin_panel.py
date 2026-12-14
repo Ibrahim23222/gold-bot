@@ -333,9 +333,10 @@ def get_tron_receiver_address():
 def record_chain_verification(integration_secret,payment_request_id,verification_source,txid,chain_status,sender_address,receiver_address,received_amount_usdt,transfer_time_utc,token_contract,is_solidified,block_number,network=NETWORK_NAME):
     """Record an external provider's result; this function does not call TRON.
 
-    chain_status is preserved verbatim as the provider's input. Our independent
-    evaluation is stored in audit details and payment status. Only a provider
-    result of 'success' can pass validation. A transfer must use the official
+    Provider-supplied status/source/contract values are normalized to fixed
+    allowlisted values before storage; unknown strings are never preserved.
+    Our independent evaluation is stored in audit details and payment status.
+    Only an allowlisted 'success' result can pass validation. A transfer must use the official
     Tether USDT TRC20 contract and be confirmed/solidified on TRON. The trusted
     integration must derive these fields from on-chain transaction/receipt data.
     Eligible needs_review requests can be retried; successful requests await
