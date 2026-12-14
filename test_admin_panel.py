@@ -335,6 +335,7 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 self.assertTrue(extended["success"])
                 self.assertEqual(extended["extra_days"], 10)
                 self.assertTrue(panel.cancel_subscription(123456789, sub["subscription_id"], "test cancellation"))
+                panel.set_user_blocked(123456789, 555001, True)
                 with self.assertRaises(ValueError):
                     panel.extend_subscription(123456789, sub["subscription_id"], 5, "should fail")
                 with sqlite3.connect(db_path) as conn:
@@ -348,6 +349,18 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                     self.assertEqual(remove_action, "pending")
                     audit_count = conn.execute("SELECT COUNT(*) FROM admin_logs WHERE action IN ('payment_confirmed_and_subscription_created','subscription_extended','subscription_cancelled')").fetchone()[0]
                     self.assertEqual(audit_count, 3)
+                    audit_rows = conn.execute(
+                        "SELECT action, target_id, details FROM admin_logs "
+                        "WHERE action IN ('subscription_extended','subscription_cancelled','user_block_status_changed')"
+                    ).fetchall()
+                    self.assertEqual(len(audit_rows), 3)
+                    for action, target_id, details_text in audit_rows:
+                        details = json.loads(details_text)
+                        self.assertNotIn("telegram_id", details)
+                        self.assertNotIn("reason", details)
+                        self.assertNotIn("555001", details_text)
+                        if action == "user_block_status_changed":
+                            self.assertEqual(target_id, "redacted")
             finally:
                 for k, v in old.items():
                     if v is None: os.environ.pop(k, None)
