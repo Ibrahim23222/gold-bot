@@ -191,7 +191,7 @@ def mark_uncertain(notification_id: int, claim_token: str, reason: str,
 def mark_dead(notification_id: int, claim_token: str, error: str,
               *, db_path: Optional[str] = None) -> bool:
     token = _text(claim_token, "claim token", 64)
-    reason = _text(error, "error", 500)
+    reason = _safe_delivery_error(error)
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute("""UPDATE trade_notifications SET status='dead',
