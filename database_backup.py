@@ -209,7 +209,7 @@ def list_backups(backup_dir: str) -> list[dict]:
     items = []
     for path in sorted(
         directory.glob("gold_ai_admin_v*_*.sqlite3"),
-        key=lambda p: p.stat().st_mtime,
+        key=_safe_mtime_ns,
         reverse=True,
     ):
         try:
