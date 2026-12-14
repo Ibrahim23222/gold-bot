@@ -98,3 +98,4 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - Every listed backup is still validated as a regular non-symlink SQLite file; invalid entries return a fixed generic error and do not expose raw filesystem or SQLite diagnostics.
 - A regression test covers a dangling symlink inside the backup directory.
 - This is local filesystem hardening only. It does not provide encryption, off-host copies, protection against a compromised host administrator, or proof of FadeHost filesystem semantics.
+- Invalid backup-list entries expose only the backup basename and a fixed validation message, not the absolute filesystem path or raw SQLite error. Valid backup paths remain available to the trusted local operator function for restore selection.
