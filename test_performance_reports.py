@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import admin_database
 import trade_ledger
@@ -32,7 +33,7 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(start.isoformat(),"2026-12-13T21:00:00+00:00")
         self.assertEqual(end.isoformat(),"2026-12-14T21:00:00+00:00")
         ws,we=performance_reports.period_bounds("weekly",now)
-        self.assertEqual((ws.weekday(),we-ws),(6,timedelta(days=7)))
+        self.assertEqual((ws.astimezone(ZoneInfo('Asia/Riyadh')).weekday(),we-ws),(6,timedelta(days=7)))
         ms,me=performance_reports.period_bounds("monthly",now)
         self.assertEqual(ms.day,1)
         self.assertEqual(me.day,1)
