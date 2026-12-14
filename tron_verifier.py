@@ -379,6 +379,11 @@ def verify_transfer(
     if power >= 0:
         expected_raw_amount = coefficient * (10 ** power)
     else:
+        # A nonzero coefficient with fewer digits than the divisor cannot be
+        # exactly represented at six decimals. Bound this before exponentiation
+        # to avoid huge allocations from inputs such as 1e-1000000000.
+        if -power > len(parts.digits):
+            raise InvalidInputError("Expected USDT amount cannot exceed 6 decimal places")
         divisor = 10 ** (-power)
         if coefficient % divisor:
             raise InvalidInputError("Expected USDT amount cannot exceed 6 decimal places")
