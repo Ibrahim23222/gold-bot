@@ -68,7 +68,7 @@ class TradeRuntimeTests(unittest.TestCase):
             trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00","message",public_allowed=False,db_path=self.db)
 
     def test_retry_repairs_entry_outbox_after_injected_failure(self):
-        with patch.object(trade_runtime.trade_outbox,"enqueue_notification",side_effect=RuntimeError("simulated failure")):
+        with patch.object(trade_runtime, "_enqueue", side_effect=RuntimeError("simulated failure")):
             with self.assertRaises(RuntimeError):
                 trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","exact entry",public_allowed=True,db_path=self.db)
         repaired=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","exact entry",public_allowed=True,db_path=self.db)
@@ -82,7 +82,7 @@ class TradeRuntimeTests(unittest.TestCase):
         record=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","entry",public_allowed=True,db_path=self.db)
         trade_id=record["trade"]["id"]
         args=dict(trade_id=trade_id,outcome="TP1_BE",points=10,close_price=2001,close_reason="TP1 then protection",message_text="exact final template",db_path=self.db)
-        with patch.object(trade_runtime.trade_outbox,"enqueue_notification",side_effect=RuntimeError("simulated failure")):
+        with patch.object(trade_runtime, "_enqueue", side_effect=RuntimeError("simulated failure")):
             with self.assertRaises(RuntimeError):
                 trade_runtime.finalize_trade(**args)
         repaired=trade_runtime.finalize_trade(**args)
