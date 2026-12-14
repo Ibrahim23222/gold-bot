@@ -61,16 +61,16 @@ def _console_view(owner_id: int):
     needs_review=admin_panel.list_payment_requests(
         owner_id,status="needs_review",limit=5)
     if needs_review:
-        text+="\\n\\nمدفوعات بانتظار فحص TRON (لا يمكن تأكيدها من هنا):"
+        text+="\n\nمدفوعات بانتظار فحص TRON (لا يمكن تأكيدها من هنا):"
         for item in needs_review:
             txid=(item.get("txid") or "")
-            text+=(f"\\nطلب #{item['id']} — حساب {item['telegram_id']}"
+            text+=(f"\nطلب #{item['id']} — حساب {item['telegram_id']}"
                    f" | {item['expected_amount_usdt']} USDT"
-                   f"\\nTXID: {txid[:12]}…")
+                   f"\nTXID: {txid[:12]}…")
 
     uncertain=vip_membership.list_uncertain_invite_actions(owner_id,limit=5)
     if uncertain:
-        text+="\n\nدعوات VIP التي تحتاج مراجعة يدوية:"
+        text+="\n\nدعوات VIP غير المؤكدة: افحص محادثة العميل الخاصة أولاً؛ لا تسمح بإعادة الإرسال إلا بعد التأكد أن الرسالة لم تصل."
         for item in uncertain:
             text+=(f"\n\nإجراء #{item['id']} — حساب {item['telegram_id']}"
                    f"\nحالة الاشتراك: {item['subscription_status'] or 'غير موجود'}"
@@ -78,8 +78,14 @@ def _console_view(owner_id: int):
             try:
                 expiry=datetime.fromisoformat(
                     item["invite_expires_at_utc"].replace("Z","+00:00"))
+                now_utc=datetime.now(timezone.utc)
+                starts=datetime.fromisoformat(item["starts_at_utc"].replace("Z","+00:00"))
+                ends=datetime.fromisoformat(item["ends_at_utc"].replace("Z","+00:00"))
                 link_valid=bool(item["invite_link"] and expiry.tzinfo is not None
-                    and expiry.astimezone(timezone.utc)>datetime.now(timezone.utc))
+                    and starts.tzinfo is not None and ends.tzinfo is not None
+                    and starts.astimezone(timezone.utc)<=now_utc
+                    and ends.astimezone(timezone.utc)>now_utc
+                    and expiry.astimezone(timezone.utc)>now_utc)
             except (AttributeError,ValueError):
                 link_valid=False
             if link_valid and item["subscription_status"]=="active":
@@ -93,17 +99,17 @@ def _console_view(owner_id: int):
         text+="\n\nلا توجد رسائل دعوة VIP معلّقة للمراجعة."
     uncertain_reports=report_scheduler.list_uncertain_deliveries(owner_id,limit=5)
     if uncertain_reports:
-        text+="\\n\\nتقارير Telegram التي تحتاج مطابقة يدوية:"
+        text+="\n\nتقارير Telegram غير المؤكدة: افحص القناة المستهدفة؛ أدخل رقم الرسالة الفعلي إذا كانت موجودة، ولا تسمح بالإعادة إلا إذا تأكدت من عدم وجودها."
         for item in uncertain_reports:
-            text+=(f"\\n\\nتسليم #{item['id']} — {item['channel_type']}"
+            text+=(f"\n\nتسليم #{item['id']} — {item['channel_type']}"
                    f" | {item['period_type']} | التقرير #{item['report_id']}"
-                   f"\\nالسبب: {item['last_error'] or 'غير محدد'}")
+                   f"\nالسبب: {item['last_error'] or 'غير محدد'}")
             keyboard.append([
                 InlineKeyboardButton(f"تأكيد إرسال التقرير #{item['id']}",callback_data=f"report:sent:{item['id']}"),
                 InlineKeyboardButton(f"السماح بإعادة التقرير #{item['id']}",callback_data=f"report:retry:{item['id']}")
             ])
     else:
-        text+="\\n\\nلا توجد تقارير معلّقة للمطابقة."
+        text+="\n\nلا توجد تقارير معلّقة للمطابقة."
 
     return text,InlineKeyboardMarkup(keyboard)
 
