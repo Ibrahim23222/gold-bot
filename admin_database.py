@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def get_db_path() -> str:
@@ -223,6 +223,24 @@ CREATE TABLE IF NOT EXISTS performance_reports (
     telegram_message_id INTEGER,
     UNIQUE(channel_type, period_type, period_start_utc)
 );
+
+CREATE TABLE IF NOT EXISTS performance_report_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id INTEGER NOT NULL REFERENCES performance_reports(id),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','sending','sent','retryable','uncertain','dead')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    available_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    lease_until_utc TEXT,
+    claim_token TEXT,
+    telegram_message_id INTEGER,
+    last_error TEXT,
+    sent_at_utc TEXT,
+    created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE(report_id)
+);
+CREATE INDEX IF NOT EXISTS idx_report_deliveries_delivery
+    ON performance_report_deliveries(status,available_at_utc,lease_until_utc);
 
 CREATE TABLE IF NOT EXISTS discount_codes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
