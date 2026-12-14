@@ -1,0 +1,169 @@
+"""Process-restart integration tests for the isolated trade ledger/outbox.
+
+These tests use a fake Telegram transport. They do not import bot.py, contact
+Telegram, or touch FadeHost.
+"""
+import tempfile
+import unittest
+from pathlib import Path
+
+import admin_database
+import trade_outbox
+import trade_runtime
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.next_message_id = 500
+        self.accepted = []
+
+    def send_message(self, notification):
+        self.next_message_id += 1
+        message_id = self.next_message_id
+        self.accepted.append({
+            "notification_id": notification["id"],
+            "channel_type": notification["channel_type"],
+            "text": notification["message_text"],
+            "reply_to_message_id": notification["reply_to_message_id"],
+            "message_id": message_id,
+        })
+        return message_id
+
+
+class TradeRecoveryIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "recovery.sqlite3")
+        admin_database.init_db(self.db)
+        self.telegram = FakeTelegram()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def signal_result():
+        return {
+            "signal": "BUY", "entry": 2001, "entry_zone": [2000, 2002],
+            "stop_loss": 1991, "take_profit": [2011, 2016, 2021],
+        }
+
+    def deliver_claimed(self, claimed):
+        for item in claimed:
+            message_id = self.telegram.send_message(item)
+            self.assertTrue(trade_outbox.mark_sent(
+                item["id"], item["claim_token"], message_id, db_path=self.db
+            ))
+
+    def test_entry_tp1_and_final_result_survive_process_restart(self):
+        created = trade_runtime.create_signal_record(
+            self.signal_result(), "2026-12-14T10:00:00Z",
+            "EXACT ORIGINAL ENTRY TEMPLATE", public_allowed=True, db_path=self.db,
+        )
+        trade_id = created["trade"]["id"]
+
+        first_claim = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+        self.assertEqual([x["channel_type"] for x in first_claim], ["vip"])
+        self.deliver_claimed(first_claim)
+
+        # New worker/process: the public entry is still durable and claimable.
+        restarted_claim = trade_outbox.claim_notifications(limit=10, db_path=self.db)
+        self.assertEqual([x["channel_type"] for x in restarted_claim], ["public"])
+        self.deliver_claimed(restarted_claim)
+
+        with admin_database.connect(self.db) as conn:
+            pointers = {
+                row["channel_type"]: row["entry_message_id"]
+                for row in conn.execute(
+                    "SELECT channel_type,entry_message_id FROM trade_publications WHERE trade_id=?",
+                    (trade_id,),
+                ).fetchall()
+            }
+        self.assertEqual(set(pointers), {"vip", "public"})
+
+        tp1_rows = trade_runtime.enqueue_trade_update(
+            trade_id=trade_id, event_key=f"trade:{trade_id}:tp1",
+            event_type="tp1_reached", message_text="EXACT ORIGINAL TP1 TEMPLATE",
+            price=2011, points=10, db_path=self.db,
+        )
+        self.assertEqual(
+            {row["channel_type"]: row["reply_to_message_id"] for row in tp1_rows},
+            pointers,
+        )
+        self.deliver_claimed(trade_outbox.claim_notifications(limit=10, db_path=self.db))
+
+        final = trade_runtime.finalize_trade(
+            trade_id=trade_id, outcome="TP1_BE", points=10, close_price=2001,
+            close_reason="TP1 then protection", message_text="EXACT ORIGINAL FINAL TEMPLATE",
+            db_path=self.db,
+        )
+        self.assertEqual(final["trade"]["status"], "closed")
+        self.deliver_claimed(trade_outbox.claim_notifications(limit=10, db_path=self.db))
+
+        with admin_database.connect(self.db) as conn:
+            trade = conn.execute(
+                "SELECT status,final_outcome,points FROM trades WHERE id=?", (trade_id,)
+            ).fetchone()
+            events = conn.execute(
+                "SELECT COUNT(*) FROM trade_events WHERE trade_id=?", (trade_id,)
+            ).fetchone()[0]
+            notifications = conn.execute(
+                "SELECT status,COUNT(*) AS n FROM trade_notifications GROUP BY status"
+            ).fetchall()
+        self.assertEqual(
+            (trade["status"], trade["final_outcome"], trade["points"]),
+            ("closed", "TP1_BE", 10),
+        )
+        self.assertGreaterEqual(events, 3)
+        self.assertEqual(sum(row["n"] for row in notifications), 6)
+        self.assertTrue(all(row["status"] == "sent" for row in notifications))
+
+    def test_telegram_accepted_but_response_lost_requires_owner_reconciliation(self):
+        created = trade_runtime.create_signal_record(
+            self.signal_result(), "2026-12-14T11:00:00Z",
+            "EXACT ENTRY TEMPLATE", public_allowed=False, db_path=self.db,
+        )
+        trade_id = created["trade"]["id"]
+        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+        item = claimed[0]
+
+        # Telegram accepted the message, but the client response was lost.
+        actual_message_id = self.telegram.send_message(item)
+        self.assertTrue(trade_outbox.mark_uncertain(
+            item["id"], item["claim_token"], "Telegram response lost after acceptance",
+            db_path=self.db,
+        ))
+        self.assertEqual(trade_outbox.claim_notifications(limit=10, db_path=self.db), [])
+        self.assertEqual(
+            trade_outbox.get_notification(item["id"], db_path=self.db)["status"],
+            "uncertain",
+        )
+
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO admins(telegram_id,role,is_active) VALUES(9001,'owner',1)"
+            )
+        reconciled = trade_outbox.resolve_uncertain_as_sent(
+            9001, item["id"], actual_message_id, db_path=self.db,
+        )
+        self.assertEqual(reconciled["status"], "sent")
+
+        with admin_database.connect(self.db) as conn:
+            pointer = conn.execute(
+                "SELECT entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type='vip'",
+                (trade_id,),
+            ).fetchone()
+        self.assertEqual(pointer["entry_message_id"], actual_message_id)
+
+        updates = trade_runtime.enqueue_trade_update(
+            trade_id=trade_id, event_key=f"trade:{trade_id}:recovered-tp1",
+            event_type="tp1_reached", message_text="EXACT TP1 TEMPLATE",
+            price=2011, points=10, db_path=self.db,
+        )
+        vip = next(row for row in updates if row["channel_type"] == "vip")
+        public = next(row for row in updates if row["channel_type"] == "public")
+        self.assertEqual(vip["reply_to_message_id"], actual_message_id)
+        self.assertIsNone(public["reply_to_message_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
