@@ -104,5 +104,58 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(trade_outbox.claim_notifications(db_path=self.db),[])
 
 
+
+    def test_read_only_integrity_report_flags_missing_results_and_uncertain_sends(self):
+        record = trade_runtime.create_signal_record(
+            {"signal":"BUY","entry":2001,"entry_zone":[2000,2002],
+             "stop_loss":1991,"take_profit":[2011,2016,2021]},
+            "2026-12-14T10:00:00Z", "original entry", public_allowed=False,
+            db_path=self.db,
+        )
+        trade_id = record["trade"]["id"]
+        trade_ledger.close_trade(
+            trade_id=trade_id, outcome="TP1_BE", points=10,
+            close_price=2001, close_reason="TP1 then protection",
+            db_path=self.db,
+        )
+        trade_outbox.enqueue_notification(
+            idempotency_key="final-vip-pending", trade_id=trade_id,
+            channel_type="vip", notification_type="final_result",
+            message_text="original final template", db_path=self.db,
+        )
+        uncertain = self.enqueue("manual-check")
+        claimed = next(
+            row for row in trade_outbox.claim_notifications(db_path=self.db)
+            if row["id"] == uncertain["id"]
+        )
+        self.assertTrue(trade_outbox.mark_uncertain(
+            uncertain["id"], claimed["claim_token"], "response lost", db_path=self.db
+        ))
+        with admin_database.connect(self.db) as conn:
+            before = conn.execute("SELECT COUNT(*) FROM trade_notifications").fetchone()[0]
+        report = background_jobs.inspect_trade_delivery_integrity(db_path=self.db)
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["automatic_resend_performed"])
+        self.assertFalse(report["automatic_repair_performed"])
+        kinds = [item["type"] for item in report["anomalies"]]
+        self.assertIn("missing_final_result_notification", kinds)
+        self.assertIn("final_result_not_confirmed_sent", kinds)
+        self.assertIn("uncertain_telegram_delivery", kinds)
+        with admin_database.connect(self.db) as conn:
+            after = conn.execute("SELECT COUNT(*) FROM trade_notifications").fetchone()[0]
+        self.assertEqual(before, after)
+
+    def test_integrity_report_is_healthy_for_open_trade_with_creation_event(self):
+        trade_runtime.create_signal_record(
+            {"signal":"BUY","entry":2001,"entry_zone":[2000,2002],
+             "stop_loss":1991,"take_profit":[2011,2016,2021]},
+            "2026-12-14T10:00:00Z", "original entry", public_allowed=True,
+            db_path=self.db,
+        )
+        report = background_jobs.inspect_trade_delivery_integrity(db_path=self.db)
+        self.assertTrue(report["healthy"])
+        self.assertEqual(report["counts"]["open_trades"], 1)
+
+
 if __name__=="__main__":
     unittest.main()
