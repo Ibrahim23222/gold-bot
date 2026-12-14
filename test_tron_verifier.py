@@ -73,6 +73,20 @@ class VerifierTests(unittest.TestCase):
         with self.assertRaises(v.RejectedTransferError):
             verify(client=FakeClient(tx=tx))
 
+    def test_safe_provider_error_result_does_not_expose_provider_body(self):
+        class ErrorClient:
+            def get_solidified_transaction(self, txid):
+                raise v.ProviderError("SENSITIVE_PROVIDER_RESPONSE_WITH_ECHOED_DATA")
+        result=v.verify_transfer_safely(
+            txid="a"*64,
+            expected_amount_usdt="50",
+            expected_receiver_address="TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY",
+            client=ErrorClient(),
+        )
+        self.assertEqual(result.status,"provider_error")
+        self.assertIn("manual review",result.reason)
+        self.assertNotIn("SENSITIVE_PROVIDER_RESPONSE",result.reason)
+
     def test_malformed_raw_data_hex_provider_error(self):
         tx = FakeClient().tx
         tx['raw_data_hex'] = 'xyz'
