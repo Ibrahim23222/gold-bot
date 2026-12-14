@@ -109,8 +109,18 @@ def write_failure_marker(state_path: str, reason: str) -> None:
 
 def ensure_no_failure_marker(state_path: str) -> None:
     marker = failure_marker_path(state_path)
-    if marker.exists():
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
         raise PersistenceError(
-            "Startup blocked: unresolved persistence failure marker exists at "
-            f"{marker}; owner reconciliation and explicit marker removal required"
-        )
+            "Startup blocked: persistence failure marker cannot be inspected; "
+            "owner reconciliation is required"
+        ) from exc
+    # Any filesystem entry at the marker path blocks startup, including a
+    # dangling symlink that Path.exists() would otherwise treat as absent.
+    raise PersistenceError(
+        "Startup blocked: unresolved or unsafe persistence failure marker exists; "
+        "owner reconciliation and explicit marker removal required"
+    )
