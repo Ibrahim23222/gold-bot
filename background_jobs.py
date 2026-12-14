@@ -14,6 +14,7 @@ import admin_panel
 import trade_outbox
 import trade_ledger
 import vip_membership
+import report_scheduler
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 
 logger=logging.getLogger(__name__)
@@ -228,6 +229,8 @@ async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
     notifications=await deliver_trade_notifications(bot,limit=limit,db_path=db_path)
     synced_publications=sync_entry_publications(db_path=db_path)
     delivery_integrity=inspect_trade_delivery_integrity(db_path=db_path)
+    reports=await report_scheduler.run_report_cycle(
+        bot,limit=min(limit,6),db_path=db_path)
     return {
         "expired_subscriptions":expired_subscriptions,
         "expired_payment_requests":expired_payment_requests,
@@ -235,6 +238,7 @@ async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
         "trade_notifications":notifications,
         "synced_entry_publications":synced_publications,
         "trade_delivery_integrity":delivery_integrity,
+        "performance_reports":reports,
     }
 
 
