@@ -228,3 +228,87 @@ async def run_report_cycle(bot: Any,*,now: Optional[datetime]=None,
             break
         outcomes[result["outcome"]]+=1
     return {"scheduled":scheduled,"deliveries":outcomes}
+
+
+def list_uncertain_deliveries(owner_telegram_id: int,*,limit: int=50,
+                              db_path: Optional[str]=None) -> list[dict]:
+    if type(owner_telegram_id) is not int or owner_telegram_id<=0:
+        raise PermissionError("Owner authentication required")
+    if type(limit) is not int or not 1<=limit<=100:
+        raise ValueError("limit must be between 1 and 100")
+    with admin_database.connect(db_path) as conn:
+        owner=conn.execute("""SELECT 1 FROM admins
+            WHERE telegram_id=? AND role='owner' AND is_active=1""",
+            (owner_telegram_id,)).fetchone()
+        if owner is None:
+            raise PermissionError("Owner access required")
+        rows=conn.execute("""SELECT d.id,d.report_id,d.last_error,d.attempts,
+            r.channel_type,r.period_type,r.period_start_utc,r.period_end_utc
+            FROM performance_report_deliveries d
+            JOIN performance_reports r ON r.id=d.report_id
+            WHERE d.status='uncertain' ORDER BY d.id LIMIT ?""",(limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def reconcile_uncertain_delivery(owner_telegram_id: int,delivery_id: int,
+                                 decision: str,reason: str,*,
+                                 telegram_message_id: Optional[int]=None,
+                                 db_path: Optional[str]=None) -> dict:
+    if type(owner_telegram_id) is not int or owner_telegram_id<=0:
+        raise PermissionError("Owner authentication required")
+    if type(delivery_id) is not int or delivery_id<=0:
+        raise ValueError("Invalid report delivery ID")
+    if decision not in {"delivered","retry"}:
+        raise ValueError("decision must be delivered or retry")
+    if not isinstance(reason,str) or not reason.strip() or len(reason.strip())>500:
+        raise ValueError("A reconciliation reason of 1–500 characters is required")
+    if decision=="delivered" and (type(telegram_message_id) is not int or telegram_message_id<=0):
+        raise ValueError("A verified Telegram message ID is required")
+    instant=datetime.now(UTC)
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        owner=conn.execute("""SELECT 1 FROM admins
+            WHERE telegram_id=? AND role='owner' AND is_active=1""",
+            (owner_telegram_id,)).fetchone()
+        if owner is None:
+            raise PermissionError("Owner access required")
+        row=conn.execute("""SELECT d.*,r.sent_at_utc AS report_sent_at,
+            r.telegram_message_id AS report_message_id
+            FROM performance_report_deliveries d
+            JOIN performance_reports r ON r.id=d.report_id
+            WHERE d.id=? AND d.status='uncertain'""",(delivery_id,)).fetchone()
+        if row is None:
+            raise ValueError("Uncertain report delivery not found")
+        if decision=="retry":
+            if row["report_sent_at"] is not None:
+                raise ValueError("Report is already marked sent; retry is prohibited")
+            cur=conn.execute("""UPDATE performance_report_deliveries SET status='retryable',
+                available_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+                last_error=? WHERE id=? AND status='uncertain'""",
+                (instant.isoformat(),"Owner authorized retry after inspection: "+reason.strip(),delivery_id))
+            status="retryable"
+        else:
+            if row["report_sent_at"] is not None and row["report_message_id"]!=telegram_message_id:
+                raise ValueError("Report already has a conflicting Telegram message ID")
+            cur=conn.execute("""UPDATE performance_report_deliveries SET status='sent',
+                telegram_message_id=?,sent_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+                last_error=NULL WHERE id=? AND status='uncertain'""",
+                (telegram_message_id,instant.isoformat(),delivery_id))
+            if cur.rowcount==1:
+                conn.execute("""UPDATE performance_reports SET sent_at_utc=?,telegram_message_id=?
+                    WHERE id=? AND sent_at_utc IS NULL""",
+                    (instant.isoformat(),telegram_message_id,row["report_id"]))
+            status="sent"
+        if cur.rowcount!=1:
+            raise ValueError("Report reconciliation lost a concurrent update")
+        import json
+        conn.execute("""INSERT INTO admin_logs(
+            admin_telegram_id,action,target_type,target_id,details,created_at
+        ) VALUES(?,?,?,?,?,?)""",
+            (owner_telegram_id,"performance_report_delivery_reconciled",
+             "performance_report_delivery",str(delivery_id),
+             json.dumps({"decision":decision,"reason":reason.strip(),
+                 "telegram_message_id":telegram_message_id,
+                 "report_id":row["report_id"]},ensure_ascii=False),
+             instant.isoformat()))
+        return {"delivery_id":delivery_id,"status":status,"decision":decision}
