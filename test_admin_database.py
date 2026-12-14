@@ -63,6 +63,8 @@ class AdminDatabaseTests(unittest.TestCase):
             with sqlite3.connect(path) as conn:
                 conn.execute("PRAGMA user_version=5")
                 conn.execute("UPDATE schema_meta SET value='5' WHERE key='schema_version'")
+                conn.execute("DROP TRIGGER IF EXISTS trg_admin_logs_hash_immutable")
+                conn.execute("DROP TRIGGER IF EXISTS trg_admin_logs_require_hash_insert")
                 conn.execute("UPDATE admin_logs SET previous_hash=NULL,audit_hash=NULL")
                 conn.execute("DROP TABLE IF EXISTS trade_events")
                 conn.commit()
@@ -99,6 +101,23 @@ class AdminDatabaseTests(unittest.TestCase):
                     admin_database.append_audit_record(
                         conn, 123, "must_not_append", "test", "3", "{}", "2026-12-14T00:00:02Z"
                     )
+
+    def test_audit_hash_metadata_is_required_and_chain_links_cannot_be_rewritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "audit-guards.sqlite3")
+            admin_database.init_db(path)
+            with admin_database.connect(path) as conn:
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "Audit hash fields are required"):
+                    conn.execute(
+                        "INSERT INTO admin_logs(admin_telegram_id,action,details,created_at) "
+                        "VALUES(1,'direct_insert','{}','2026-12-14T00:00:00Z')"
+                    )
+                admin_database.append_audit_record(
+                    conn, 123, "protected_action", "test", "1", "{}", "2026-12-14T00:00:00Z"
+                )
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "Audit hash links cannot be rewritten"):
+                    conn.execute("UPDATE admin_logs SET audit_hash=? WHERE id=1", ("f" * 64,))
+            self.assertTrue(admin_database.audit_log_integrity_check(path)["healthy"])
 
     def test_audit_hash_chain_detects_deleted_middle_record(self):
         with tempfile.TemporaryDirectory() as tmp:
