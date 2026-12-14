@@ -630,3 +630,14 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - `bot.py:load_historical_candles()` now rejects non-finite/non-positive OHLC values, inconsistent highs/lows, and any duplicate or missing one-minute interval among the 200 closed bars before analysis starts.
 - Regression tests cover a valid contiguous window, a missing minute, and a non-finite price. CI push run **49249396651** and PR run **49249400463** passed all Python 3.10/3.11/3.12 jobs.
 - This does **not** close live continuity: the current `process_price()` still derives candle boundaries from local process time, and reconnect-gap detection/backfill are not connected to the live loop. Do not treat this validation as proof that live market candles are continuous.
+
+
+## Live market-feed continuity integration — development branch
+
+- `bot.py` now consumes the provider UTC timestamp from the normalized BiQuote tick and delegates M1 candle construction to `MinuteCandleBuilder`; local receive time no longer defines candle boundaries.
+- The live path ignores stale/out-of-order ticks, detects gaps between historical and live data and across reconnects, and trips `MarketGapGuard`.
+- While a gap is unresolved, entry analysis and signal publication remain paused without synthetic candles. Valid ticks continue to reach the active-trade monitor.
+- The guard is deliberately not auto-cleared. A controlled application restart after any active trade is resolved reloads 200 contiguous closed historical candles; the first live tick must immediately follow the latest historical minute.
+- Automatic BiQuote backfill remains disabled until real provider payload semantics and historical/live source provenance are independently verified. Structural parser tests alone are not sufficient evidence.
+- Regression tests cover provider-time candle boundaries, startup gaps, reconnect gaps, no synthetic candles, continued active-trade monitoring while paused, and out-of-order tick rejection.
+- FadeHost/provider end-to-end validation remains outstanding. This integration is not production-ready and has not been deployed.
