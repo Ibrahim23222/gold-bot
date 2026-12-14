@@ -31,6 +31,8 @@ class ReportSchedulerTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.db=str(Path(self.tmp.name)/"reports.sqlite3")
         admin_database.init_db(self.db)
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO admins(telegram_id,role,is_active) VALUES(9001,'owner',1)")
         self.now=datetime(2026,11,1,0,30,tzinfo=report_scheduler.SAUDI)
 
     def tearDown(self):
@@ -103,6 +105,51 @@ class ReportSchedulerTests(unittest.TestCase):
             row=conn.execute("SELECT status,attempts FROM performance_report_deliveries ORDER BY id LIMIT 1").fetchone()
         self.assertEqual(row["status"],"retryable")
         self.assertEqual(row["attempts"],1)
+
+
+    def test_owner_reconciles_uncertain_report_as_delivered(self):
+        report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
+        bot=FakeBot()
+        bot.accept_then_raise=True
+        result=asyncio.run(report_scheduler.deliver_next_report(bot,now=self.now,db_path=self.db))
+        self.assertEqual(result["outcome"],"uncertain")
+        rows=report_scheduler.list_uncertain_deliveries(9001,db_path=self.db)
+        self.assertEqual(len(rows),1)
+        fixed=report_scheduler.reconcile_uncertain_delivery(
+            9001,rows[0]["id"],"delivered","Verified the report in the public channel",
+            telegram_message_id=777,db_path=self.db)
+        self.assertEqual(fixed["status"],"sent")
+        with admin_database.connect(self.db) as conn:
+            delivery=conn.execute("SELECT status,telegram_message_id FROM performance_report_deliveries WHERE id=?",
+                (rows[0]["id"],)).fetchone()
+            report=conn.execute("SELECT sent_at_utc,telegram_message_id FROM performance_reports WHERE id=?",
+                (rows[0]["report_id"],)).fetchone()
+        self.assertEqual(delivery["status"],"sent")
+        self.assertEqual(delivery["telegram_message_id"],777)
+        self.assertEqual(report["telegram_message_id"],777)
+        self.assertIsNotNone(report["sent_at_utc"])
+
+    def test_owner_authorizes_retry_after_manual_non_delivery_check(self):
+        report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
+        bot=FakeBot()
+        bot.accept_then_raise=True
+        asyncio.run(report_scheduler.deliver_next_report(bot,now=self.now,db_path=self.db))
+        row=report_scheduler.list_uncertain_deliveries(9001,db_path=self.db)[0]
+        fixed=report_scheduler.reconcile_uncertain_delivery(
+            9001,row["id"],"retry","Verified no message exists in the target channel",db_path=self.db)
+        self.assertEqual(fixed["status"],"retryable")
+        self.assertIsNotNone(report_scheduler.claim_next_delivery(now=self.now,db_path=self.db))
+
+    def test_non_owner_cannot_reconcile_report_delivery(self):
+        report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
+        bot=FakeBot()
+        bot.accept_then_raise=True
+        asyncio.run(report_scheduler.deliver_next_report(bot,now=self.now,db_path=self.db))
+        row=report_scheduler.list_uncertain_deliveries(9001,db_path=self.db)[0]
+        with self.assertRaises(PermissionError):
+            report_scheduler.reconcile_uncertain_delivery(
+                7001,row["id"],"retry","Not the owner",db_path=self.db)
+
 
 
 if __name__=="__main__":
