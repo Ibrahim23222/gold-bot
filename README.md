@@ -10,7 +10,7 @@ All new payment, administration, ledger, reporting, and backup modules in this b
 - Admin database schema v9 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly report support, discount/referral schema foundations, durable notification outbox, and append-only trade events.
 - Admin backend candidate with owner-only blocking, payment rejection, subscription extension and cancellation; discounted payments are checked against the official base price and exact net amount.
 - Read-only TRON USDT verifier and authenticated adapter. Discounted payments are verified against their net amount; verification does not activate a subscription, and owner confirmation remains mandatory.
-- Idempotent trade ledger primitives for signal identity, lifecycle events, channel publication records, and one-time final outcomes.
+- Idempotent trade ledger and runtime adapter for signal identity, lifecycle events, both-channel updates/results, channel publication records, and one-time final outcomes. Existing message text is passed through unchanged.
 - One-use custom discounts, one non-stackable referral reward per customer, and 20% rewards for both referrer and new customer after owner-confirmed payment. Rejected/expired payment requests release reserved discounts.
 - VIP membership action queue with private join-request invite links, per-user approval checks, link revocation after approval, and subscription-expiry removal actions.
 - Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, and retry-safe trade notification delivery.
@@ -22,7 +22,7 @@ All new payment, administration, ledger, reporting, and backup modules in this b
 Python 3.10+:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py
 python -m unittest discover -v
 ```
 
