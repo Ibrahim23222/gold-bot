@@ -145,7 +145,7 @@ async def _defer_action_until(action: dict, starts_at: datetime, *, db_path: Opt
         return cur.rowcount==1
 
 
-def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
+async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
     channel=_channel_id()
     with admin_database.connect(db_path) as conn:
         sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
