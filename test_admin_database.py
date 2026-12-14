@@ -48,9 +48,25 @@ class AdminDatabaseTests(unittest.TestCase):
                 self.assertIn("receiver_address_snapshot", columns)
                 self.assertIn("monthly", report_sql)
                 self.assertEqual(old_report[0], 7)
-                self.assertEqual(version, 5)
+                self.assertEqual(version, 6)
                 conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
                 conn.commit()
+
+    def test_v5_migration_adds_trade_event_ledger_without_losing_trades(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "v5.sqlite3")
+            admin_database.init_db(path)
+            with sqlite3.connect(path) as conn:
+                conn.execute("PRAGMA user_version=5")
+                conn.execute("UPDATE schema_meta SET value='5' WHERE key='schema_version'")
+                conn.execute("DROP TABLE IF EXISTS trade_events")
+                conn.commit()
+            admin_database.init_db(path)
+            with sqlite3.connect(path) as conn:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertEqual(version, 6)
+            self.assertIn("trade_events", names)
 
     def test_new_schema_contains_discount_and_referral_foundations(self):
         with tempfile.TemporaryDirectory() as tmp:
