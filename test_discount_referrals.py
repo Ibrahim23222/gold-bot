@@ -42,6 +42,18 @@ class DiscountReferralTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             discount_referrals.create_payment_request_with_discount(1001,"monthly",discount_code="SAVE20",referral_reward_code="REFTEST")
 
+    def test_discounted_payment_audit_omits_customer_identifier(self):
+        discount_referrals.create_discount_code(123456789,"AUDIT20",20,max_uses=1)
+        request=discount_referrals.create_payment_request_with_discount(
+            1001,"monthly",discount_code="AUDIT20")
+        with admin_panel.db_session() as conn:
+            row=conn.execute(
+                "SELECT details FROM admin_logs WHERE action='discounted_payment_request_created' AND target_id=?",
+                (str(request["payment_request_id"]),)).fetchone()
+        details=__import__("json").loads(row["details"])
+        self.assertNotIn("telegram_id",details)
+        self.assertNotIn("1001",row["details"])
+
     def test_referral_code_rewards_both_people_only_after_owner_confirms(self):
         code=discount_referrals.get_or_create_referral_code(1001)
         referral=discount_referrals.register_referral_by_code(1002,code)
