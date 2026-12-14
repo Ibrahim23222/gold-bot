@@ -123,14 +123,14 @@ The branch now includes:
 - `bot.py`: `save_state()` no longer swallows persistence errors. A failure trips the guard and propagates; the market monitor stops rather than reconnecting and continuing. Shutdown skips a second save after a latched failure.
 - A best-effort persistent marker at `/data/gold_ai_state.json.persistence_failed`. If it was durably written, the next startup blocks until an owner has reconciled the state and explicitly removes the marker. The bot never clears it automatically.
 - Unit tests cover atomic replacement, fsync/replace failure, marker persistence/startup blocking, and the one-way latch.
-- Bot-level tests import the development bot with Telegram stubs and verify that a failed save trips the guard and writes the marker; subsequent price processing, trade checks, and signal publication are rejected; the market monitor does not spawn/reconnect its feed after a latch; and shutdown skips a second state write after a known persistence failure. These tests are mocked and do not contact Telegram or FadeHost.
+- Bot-level tests import the development bot with Telegram stubs and verify failed daily-quota reset, entry-state persistence after both channels accepted the signal, TP1/TP2 protection-state persistence, stop-loss close persistence, final TP3 close persistence, shutdown persistence failure, startup marker enforcement, blocked price/trade/signal processing, no market-feed respawn after a latch, and shutdown save suppression after a known failure. Telegram sends are mocked; no real channel or FadeHost calls occur.
 
 **Critical limitation:** marker creation itself can fail when the volume is unavailable or read-only. In that case a host-level automatic restart could load the previous state and cannot be proven safe by this process-local latch. The marker is a defense-in-depth mechanism, not a substitute for an external operator-controlled restart gate or durable transactional ledger/outbox.
 
 **Telegram ambiguity remains unresolved in the legacy bot path:** entry/result messages can be accepted by Telegram before the corresponding JSON state write fails. Such a send may be uncertain, and a restart from the previous state could duplicate a notification or replay a lifecycle transition. The new SQLite outbox supports safer acknowledgement/reconciliation, but it is not wired into the live `bot.py` path. Do not auto-resend or infer delivery from a failed client call.
 
 Required before any deployment:
-- Add bot-level tests for failed daily quota reset, entry persistence, TP/protection persistence, stop-loss/final-close persistence, and shutdown behavior; include Telegram accepted-then-client-error simulations.
+- Add process-kill/restart and Telegram accepted-then-client-error simulations; current tests cover successful mocked channel acceptance followed by a failed state write, but not a lost Telegram response.
 - Establish a host-level restart gate that cannot restart trading after a persistence failure until owner reconciliation, including the case where the marker cannot be written.
 - Test file and directory fsync semantics on the actual FadeHost persistent volume.
 - Obtain and validate a sanitized copy of the real `/data/gold_ai_state.json`; synthetic fixtures do not establish production schema compatibility.
