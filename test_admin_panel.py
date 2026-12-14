@@ -215,6 +215,16 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 panel.set_user_blocked(123456789, 555001, True)
                 panel.set_user_blocked(123456789, 555001, False)
                 request = panel.create_payment_request(555001, "monthly")
+                # Full payment evidence includes TXIDs, wallet addresses, and
+                # rejection details; only the owner may retrieve this listing.
+                with self.assertRaises(PermissionError):
+                    panel.list_payment_requests(222222)
+                with self.assertRaises(PermissionError):
+                    panel.list_payment_requests(333333)
+                self.assertEqual(
+                    panel.list_payment_requests(123456789)[0]["id"],
+                    request["payment_request_id"],
+                )
                 with self.assertRaises(PermissionError):
                     panel.reject_payment(222222, request["payment_request_id"], "admin must not reject")
                 with self.assertRaises(PermissionError):
