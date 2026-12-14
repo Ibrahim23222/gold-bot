@@ -22,6 +22,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile Python modules
-        run: python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py market_candles.py market_feed_contract.py market_data.py biquote_history.py legacy_state_importer.py state_reconciliation.py startup_guard.py market_gap_guard.py
+        run: python -m py_compile bot.py startup_guard.py admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py market_candles.py market_feed_contract.py market_data.py biquote_history.py legacy_state_importer.py state_reconciliation.py startup_guard.py market_gap_guard.py
       - name: Run unit tests
         run: python -m unittest discover -v
