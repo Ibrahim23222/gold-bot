@@ -70,6 +70,9 @@ def _validate_sqlite(path: str, *, require_current_schema: bool = True) -> dict:
         integrity = conn.execute("PRAGMA integrity_check").fetchone()
         if not integrity or integrity[0] != "ok":
             raise ValueError("SQLite integrity check failed")
+        foreign_key_violations = conn.execute("PRAGMA foreign_key_check").fetchmany(1)
+        if foreign_key_violations:
+            raise ValueError("SQLite foreign key check failed")
         user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         meta_exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'"
