@@ -77,6 +77,15 @@ class BackgroundJobTests(unittest.TestCase):
             pub=conn.execute("SELECT entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type='vip'",(trade["id"],)).fetchone()
         self.assertEqual(pub["entry_message_id"],6543)
 
+
+    def test_full_maintenance_cycle_runs_without_pending_work(self):
+        result=asyncio.run(background_jobs.run_maintenance_cycle(FakeBot(),db_path=self.db,limit=5))
+        self.assertEqual(result["expired_subscriptions"],0)
+        self.assertEqual(result["expired_payment_requests"],0)
+        self.assertEqual(result["membership_actions"]["errors"],0)
+        self.assertEqual(result["trade_notifications"]["sent"],0)
+        self.assertEqual(result["synced_entry_publications"],0)
+
     def test_permanent_telegram_error_is_dead(self):
         row=self.enqueue()
         bot=FakeBot(Forbidden)
