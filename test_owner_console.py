@@ -94,7 +94,7 @@ class OwnerConsoleTests(unittest.TestCase):
                 asyncio.run(message_handler(wrong,context))
                 action.assert_not_called()
                 context.user_data["owner_console_retry_requested_at"]=(
-                    datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())
+                    datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat()
                 stale=SimpleNamespace(effective_user=SimpleNamespace(id=9001),
                     effective_chat=SimpleNamespace(type="private"),
                     effective_message=SimpleNamespace(
