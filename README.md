@@ -7,11 +7,12 @@ Telegram XAUUSD signal bot.
 All new payment, administration, ledger, reporting, and backup modules in this branch remain isolated from the live trading bot. `bot.py` is unchanged.
 
 ### Included
-- Admin database schema v8 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly report support, discount/referral schema foundations, durable notification outbox, and append-only trade events.
+- Admin database schema v9 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly report support, discount/referral schema foundations, durable notification outbox, and append-only trade events.
 - Admin backend candidate with owner-only blocking, payment rejection, subscription extension and cancellation; discounted payments are checked against the official base price and exact net amount.
 - Read-only TRON USDT verifier and authenticated adapter. Discounted payments are verified against their net amount; verification does not activate a subscription, and owner confirmation remains mandatory.
 - Idempotent trade ledger primitives for signal identity, lifecycle events, channel publication records, and one-time final outcomes.
 - One-use custom discounts, one non-stackable referral reward per customer, and 20% rewards for both referrer and new customer after owner-confirmed payment. Rejected/expired payment requests release reserved discounts.
+- VIP membership action queue with private join-request invite links, per-user approval checks, link revocation after approval, and subscription-expiry removal actions.
 - Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi `Asia/Riyadh` calendar. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, permissions, and retention controls.
 
@@ -20,14 +21,14 @@ All new payment, administration, ledger, reporting, and backup modules in this b
 Python 3.10+:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py
 python -m unittest discover -v
 ```
 
 GitHub Actions runs the compile and unit-test suite on Python 3.10, 3.11 and 3.12.
 
 ### Not yet production-integrated
-- The admin/payment system, trade ledger, outbox, reports and backup helpers are not wired into `bot.py`.
+- The admin/payment system, trade ledger, outbox, reports, backup helpers and VIP membership worker are not started by `bot.py` yet.
 - Telegram payment UI, VIP invite/revoke, expiry worker, delivery worker and report scheduler remain pending.
 - Discount/referral tables are schema foundations only; reward creation, redemption, one-use and non-stacking enforcement remain pending.
 - Live trade monitoring still needs a carefully tested adapter that persists state before/after notifications without changing the existing Arabic message templates.
