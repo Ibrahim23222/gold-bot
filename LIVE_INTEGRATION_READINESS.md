@@ -646,3 +646,8 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 ## Repeated unresolved market gaps — follow-up hardening
 
 When the first feed gap has already paused entry analysis, later distinct gaps are now logged as additional diagnostics without attempting to overwrite the original pending interval. This prevents the guard's intentional "different unresolved gap" exception from escaping the tick handler and restarting the market-feed monitor. The original pause remains active; no synthetic candles or new entry signals are allowed. A regression test now exercises two separate gaps in one process and confirms active-trade monitoring continues.
+
+
+## Provider timestamp is mandatory
+
+The candle builder no longer falls back to `received_at` when `timestamp` is absent or empty. The source/provider timestamp is mandatory for candle boundaries and gap detection; local receive time is diagnostic only. A regression test confirms receive-time-only payloads are rejected.
