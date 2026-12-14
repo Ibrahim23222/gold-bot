@@ -226,3 +226,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Weekly reports are due every Sunday from 00:15 Asia/Riyadh for the previous Sunday-to-Sunday week.
 - Monthly reports are due on day 1 from 00:20 Asia/Riyadh for the previous calendar month.
 - The maintenance loop may check more frequently; unique report/delivery rows make repeated checks idempotent. Missed schedule windows are not silently backfilled by an unbounded historical scan; an operator must decide how to handle prolonged downtime.
+
+
+### 14. Owner reconciliation for ambiguous report delivery
+
+- The owner console now lists report deliveries in `uncertain`, with channel, period, and delivery error.
+- The owner may mark a report delivered only after checking the target Telegram channel and entering its actual message ID; the report row and delivery row are reconciled atomically and audited.
+- The owner may authorize a retry only after checking that the report is absent from the target channel. This is an explicit audited action; no automatic retry is introduced.
+- Non-owner access is rejected by the reconciliation API. The owner console remains private-chat-only and is not wired into `bot.py`.
