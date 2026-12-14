@@ -1,8 +1,8 @@
-"""Fail-closed continuity gate for real historical candle backfill.
+"""Fail-closed continuity gate for candidate historical candle backfill.
 
-No network access and no synthetic candle generation are performed here.
-A caller must insert verified historical candles into its own history before
-acknowledging the gap and resuming signal generation.
+No network access, provenance verification, or synthetic candle generation
+is performed here. This validates structure only. The caller must independently
+verify the provider/source and insert genuine history before acknowledging.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _price(value: Any, field: str) -> float:
 
 
 class MarketGapGuard:
-    """Tracks a single unresolved minute gap and validates real backfill."""
+    """Tracks one unresolved gap and validates backfill shape, not provenance."""
 
     def __init__(self, symbol: str = "XAUUSD") -> None:
         if not isinstance(symbol, str) or not symbol.strip():
@@ -91,7 +91,8 @@ class MarketGapGuard:
         normalized = []
         expected_time = self._gap_from
         for candle in candles:
-            if not isinstance(candle, dict) or candle.get("symbol", self.symbol).upper() != self.symbol:
+            if (not isinstance(candle, dict) or not isinstance(candle.get("symbol", self.symbol), str)
+                    or candle.get("symbol", self.symbol).upper() != self.symbol):
                 raise ValueError("Backfill candle symbol is invalid")
             stamp = _minute(candle.get("open_time_utc"), "open_time_utc")
             if stamp != expected_time:
@@ -106,31 +107,31 @@ class MarketGapGuard:
                 "symbol": self.symbol,
                 "open_time_utc": stamp.isoformat().replace("+00:00", "Z"),
                 "open": opening, "high": high, "low": low, "close": close,
-                "source": "VERIFIED_HISTORICAL_BACKFILL",
+                "source": "BACKFILL_CANDIDATE",
             })
             expected_time += timedelta(minutes=1)
 
         return {
-            "status": "VERIFIED_READ_ONLY",
+            "status": "STRUCTURALLY_VALIDATED_READ_ONLY",
             "gap_from_utc": self._gap_from.isoformat(),
             "gap_to_utc": self._gap_to.isoformat(),
             "candles": normalized,
             "resume_allowed": False,
         }
 
-    def acknowledge_inserted_backfill(self, verified_backfill: dict) -> bool:
-        """Clear pause only after caller confirms real candles were inserted."""
+    def acknowledge_inserted_backfill(self, validated_backfill: dict) -> bool:
+        """Clear pause only after caller independently verifies and inserts history."""
         if not self.paused:
             return False
-        if not isinstance(verified_backfill, dict):
-            raise ValueError("verified_backfill must be a dictionary")
-        if verified_backfill.get("status") != "VERIFIED_READ_ONLY":
-            raise ValueError("Backfill has not passed validation")
-        if verified_backfill.get("gap_from_utc") != self._gap_from.isoformat():
+        if not isinstance(validated_backfill, dict):
+            raise ValueError("validated_backfill must be a dictionary")
+        if validated_backfill.get("status") != "STRUCTURALLY_VALIDATED_READ_ONLY":
+            raise ValueError("Backfill structure has not passed validation")
+        if validated_backfill.get("gap_from_utc") != self._gap_from.isoformat():
             raise ValueError("Backfill start does not match pending gap")
-        if verified_backfill.get("gap_to_utc") != self._gap_to.isoformat():
+        if validated_backfill.get("gap_to_utc") != self._gap_to.isoformat():
             raise ValueError("Backfill end does not match pending gap")
-        candles = verified_backfill.get("candles")
+        candles = validated_backfill.get("candles")
         # Re-validate the exact data before allowing the caller to resume.
         checked = self.validate_backfill(candles)
         if checked["candles"] != candles:
