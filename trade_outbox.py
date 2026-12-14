@@ -57,6 +57,11 @@ def enqueue_notification(*, idempotency_key: str, channel_type: str,
         ) VALUES(?,?,?,?,?,?,'pending',0,?)""",
         (key, trade_id, channel_type, kind, message, reply_to_message_id, _iso(_now())))
         row = conn.execute("SELECT * FROM trade_notifications WHERE idempotency_key=?", (key,)).fetchone()
+        expected = (trade_id,channel_type,kind,message,reply_to_message_id)
+        actual = (row["trade_id"],row["channel_type"],row["notification_type"],
+                  row["message_text"],row["reply_to_message_id"])
+        if actual != expected:
+            raise ValueError("idempotency_key already exists with different notification data")
         return dict(row)
 
 
