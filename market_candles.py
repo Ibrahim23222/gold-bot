@@ -85,7 +85,7 @@ class MinuteCandleBuilder:
 
         minute = _minute_start(stamp)
         if self._current is None:
-            self._current = self._new_candle(minute, mid, bid, ask)
+            self._current = self._new_candle(minute, mid, bid, ask, self.symbol)
             self._last_tick_at = stamp
             return {"status": "started", "completed_candle": None,
                     "missing_minutes": 0, "candle": self.current_candle}
@@ -124,9 +124,9 @@ class MinuteCandleBuilder:
         return completed
 
     @staticmethod
-    def _new_candle(minute: datetime, mid: float, bid: float, ask: float) -> Dict[str, Any]:
+    def _new_candle(minute: datetime, mid: float, bid: float, ask: float, symbol: str) -> Dict[str, Any]:
         return {
-            "symbol": "XAUUSD",
+            "symbol": symbol,
             "open_time_utc": minute.isoformat().replace("+00:00", "Z"),
             "open": mid, "high": mid, "low": mid, "close": mid,
             "tick_count": 1, "last_bid": bid, "last_ask": ask,
