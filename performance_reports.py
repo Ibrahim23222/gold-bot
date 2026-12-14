@@ -182,7 +182,12 @@ def save_report(report: dict, *, db_path: Optional[str] = None) -> dict:
             loss_points=excluded.loss_points,
             net_points=excluded.net_points,
             win_rate=excluded.win_rate
-        WHERE performance_reports.sent_at_utc IS NULL""",
+        WHERE performance_reports.sent_at_utc IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM performance_report_deliveries d
+              WHERE d.report_id=performance_reports.id
+                AND d.status IN ('sending','uncertain','sent')
+          )""",
         (report["channel_type"],report["period_type"],report["period_start_utc"],
          report["period_end_utc"],report["total_trades"],report["winning_trades"],
          report["losing_trades"],report["breakeven_trades"],report["profit_points"],
