@@ -56,6 +56,8 @@ class OwnerConsoleTests(unittest.TestCase):
         self.assertIn("BUY XAUUSD", text)
          self.assertNotIn("response lost", text)
          self.assertIn("تفاصيل الخطأ مخفية", text)
+         self.assertNotIn("response lost", text)
+         self.assertIn("تفاصيل الخطأ مخفية", text)
         callbacks = {
             button.callback_data
             for row in markup.inline_keyboard
