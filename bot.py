@@ -147,7 +147,7 @@ def load_state():
         logging.error(
             "Unsafe or missing trade state; refusing to start signal generation; "
             "error_type=%s",
-            type(StartupStateBlocked).__name__
+            StartupStateBlocked.__name__
         )
         raise RuntimeError(
             "GOLD AI ELITE startup blocked: trade state is missing, malformed, or inconsistent."
