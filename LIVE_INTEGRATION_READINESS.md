@@ -162,3 +162,7 @@ A host-level gate must live outside the same /data volume used by gold_ai_state.
 6. A drill must prove that the process cannot start while HOLD is set, including when /data is read-only/unavailable and when the bot marker cannot be written.
 
 This is an architecture/acceptance specification only. No FadeHost supervisor API, external control plane, or restart setting has been verified or changed. Do not infer that FadeHost currently supports this gate; verify its actual controls before implementation.
+
+### 10. Staged legacy-to-outbox migration plan
+
+A design-only integration plan is available at docs/integration/LEGACY_BOT_OUTBOX_MIGRATION.md. It defines blocking prerequisites, ledger shadow-write without Telegram delivery, isolated worker crash tests, a private test-channel canary, and a single-sender lifecycle cutover. It explicitly prevents simultaneous legacy/outbox senders, requires owner reconciliation for uncertain sends, preserves the existing Arabic templates and public/VIP rules, and prohibits cutover while an unresolved active trade exists. No runtime integration is enabled by this document.
