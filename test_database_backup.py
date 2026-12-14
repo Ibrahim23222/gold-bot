@@ -87,16 +87,20 @@ class DatabaseBackupTests(unittest.TestCase):
                 backup_path=str(corrupt), target_path=str(self.root / "out.sqlite3")
             )
 
-    def test_backup_retention_keeps_requested_count(self):
+    def test_backup_creation_never_prunes_existing_backups(self):
         directory = self.root / "backups"
         for _ in range(3):
-            database_backup.create_backup(
+            result = database_backup.create_backup(
                 source_path=self.source, backup_dir=str(directory), keep=2
             )
+            self.assertEqual(
+                result["retention_pruning"],
+                "disabled_until_encrypted_backup_and_restore_drill",
+            )
         self.assertEqual(
-            len(list(directory.glob("gold_ai_admin_v*_*.sqlite3"))), 2
+            len(list(directory.glob("gold_ai_admin_v*_*.sqlite3"))), 3
         )
-        self.assertEqual(len(database_backup.list_backups(str(directory))), 2)
+        self.assertEqual(len(database_backup.list_backups(str(directory))), 3)
 
     def test_backup_rejects_symlink_source(self):
         link = self.root / "source-link.sqlite3"
