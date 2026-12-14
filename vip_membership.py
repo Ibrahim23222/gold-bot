@@ -52,7 +52,7 @@ def claim_next_action(*, db_path: Optional[str]=None, lease_seconds: int=90) -> 
         conn.execute("BEGIN IMMEDIATE")
         expired=conn.execute("""SELECT id,action_type FROM vip_membership_actions
             WHERE status IN ('sending','link_created')
-              AND lease_until_utc IS NOT NULL AND lease_until_utc<=?""",(now_text,)).fetchall()
+              AND (lease_until_utc IS NULL OR lease_until_utc<=?)""",(now_text,)).fetchall()
         for row in expired:
             if row["action_type"]=="create_invite":
                 # The worker may have died before, during, or after Telegram
