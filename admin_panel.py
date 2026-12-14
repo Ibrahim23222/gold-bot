@@ -533,8 +533,9 @@ def expire_subscriptions(db_path: Optional[str]=None):
             if cur.rowcount != 1:
                 continue
             remaining = c.execute("""SELECT id FROM subscriptions
-                WHERE telegram_id=? AND status='active' AND ends_at_utc>?
-                ORDER BY ends_at_utc DESC LIMIT 1""",(sub["telegram_id"],now)).fetchone()
+                WHERE telegram_id=? AND status='active'
+                  AND starts_at_utc<=? AND ends_at_utc>?
+                ORDER BY ends_at_utc DESC LIMIT 1""",(sub["telegram_id"],now,now)).fetchone()
             if remaining is None:
                 c.execute("""UPDATE vip_membership_actions SET status='done',
                     completed_at_utc=?,last_error='subscription expired before invite delivery',
