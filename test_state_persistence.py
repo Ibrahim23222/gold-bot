@@ -44,6 +44,21 @@ class AtomicStatePersistenceTests(unittest.TestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
 
 
+    def test_failure_marker_blocks_startup_until_owner_removes_it(self):
+        state_persistence.write_failure_marker(str(self.path), "disk write failed")
+        with self.assertRaises(PersistenceError):
+            state_persistence.ensure_no_failure_marker(str(self.path))
+        marker = state_persistence.failure_marker_path(str(self.path))
+        marker.unlink()
+        state_persistence.ensure_no_failure_marker(str(self.path))
+
+    def test_failure_marker_write_is_atomic_json(self):
+        state_persistence.write_failure_marker(str(self.path), "uncertain state")
+        marker = state_persistence.failure_marker_path(str(self.path))
+        payload = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertEqual(payload["status"], "PERSISTENCE_FAILURE")
+        self.assertIn("uncertain state", payload["reason"])
+
     def test_guard_latches_after_first_failure_and_never_resets(self):
         guard = state_persistence.TradingPersistenceGuard()
         guard.ensure_ready()
