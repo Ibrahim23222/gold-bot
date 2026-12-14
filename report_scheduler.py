@@ -1,0 +1,225 @@
+"""Durable Saudi-time performance report scheduler and Telegram delivery worker.
+
+This module is isolated from bot.py. Scheduling is idempotent; ambiguous Telegram
+sends are quarantined and never automatically retried.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Any
+from zoneinfo import ZoneInfo
+
+import admin_database
+import performance_reports
+from config import PUBLIC_CHANNEL, VIP_CHANNEL
+
+UTC=timezone.utc
+SAUDI=ZoneInfo("Asia/Riyadh")
+
+
+def _now(value: Optional[datetime]=None) -> datetime:
+    instant=value or datetime.now(UTC)
+    if instant.tzinfo is None:
+        raise ValueError("now must include a timezone")
+    return instant.astimezone(UTC)
+
+
+def _channels() -> dict:
+    return {"public":PUBLIC_CHANNEL,"vip":VIP_CHANNEL}
+
+
+def schedule_completed_reports(*, now: Optional[datetime]=None,
+                               db_path: Optional[str]=None) -> int:
+    """Create the previous completed daily, weekly, and monthly reports."""
+    instant=_now(now)
+    periods={
+        "daily":performance_reports.period_bounds("daily",instant-timedelta(days=1)),
+        "weekly":performance_reports.period_bounds("weekly",instant-timedelta(days=7)),
+    }
+    local=instant.astimezone(SAUDI)
+    first_this_month=datetime(local.year,local.month,1,tzinfo=SAUDI)
+    previous_month_instant=(first_this_month-timedelta(days=1)).astimezone(UTC)
+    periods["monthly"]=performance_reports.period_bounds("monthly",previous_month_instant)
+    created=0
+    for period_type,(start,end) in periods.items():
+        for channel_type in ("public","vip"):
+            report=performance_reports.aggregate_report(
+                channel_type=channel_type,period_type=period_type,
+                now=start+timedelta(seconds=1),db_path=db_path)
+            # Aggregate at the exact requested period; period_bounds(now)
+            # must resolve to the same period, otherwise fail closed.
+            if report["period_start_utc"]!=start.isoformat() or report["period_end_utc"]!=end.isoformat():
+                raise RuntimeError("Computed report period did not match scheduler period")
+            saved=performance_reports.save_report(report,db_path=db_path)
+            with admin_database.connect(db_path) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                cur=conn.execute("""INSERT OR IGNORE INTO performance_report_deliveries(
+                    report_id,status,available_at_utc
+                ) VALUES(?,'pending',?)""",(saved["id"],instant.isoformat()))
+                created+=cur.rowcount
+    return created
+
+
+def claim_next_delivery(*, now: Optional[datetime]=None,
+                        lease_seconds: int=90,
+                        db_path: Optional[str]=None) -> Optional[dict]:
+    instant=_now(now)
+    if type(lease_seconds) is not int or not 15<=lease_seconds<=900:
+        raise ValueError("lease_seconds must be between 15 and 900")
+    now_text=instant.isoformat()
+    lease=(instant+timedelta(seconds=lease_seconds)).isoformat()
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # A process may have died after Telegram accepted the report. Never
+        # convert an expired send lease back into a retryable delivery.
+        conn.execute("""UPDATE performance_report_deliveries SET status='uncertain',
+            claim_token=NULL,lease_until_utc=NULL,
+            last_error='delivery lease expired; Telegram acceptance is unknown'
+            WHERE status='sending' AND lease_until_utc<=?""",(now_text,))
+        row=conn.execute("""SELECT * FROM performance_report_deliveries
+            WHERE status IN ('pending','retryable') AND available_at_utc<=?
+            ORDER BY id LIMIT 1""",(now_text,)).fetchone()
+        if row is None:
+            return None
+        token=uuid.uuid4().hex
+        cur=conn.execute("""UPDATE performance_report_deliveries SET status='sending',
+            attempts=attempts+1,claim_token=?,lease_until_utc=?
+            WHERE id=? AND status IN ('pending','retryable')""",
+            (token,lease,row["id"]))
+        if cur.rowcount!=1:
+            return None
+        claimed=conn.execute("""SELECT d.*,r.channel_type,r.period_type,
+            r.period_start_utc,r.period_end_utc,r.total_trades,r.winning_trades,
+            r.losing_trades,r.breakeven_trades,r.profit_points,r.loss_points,
+            r.net_points,r.win_rate
+            FROM performance_report_deliveries d
+            JOIN performance_reports r ON r.id=d.report_id WHERE d.id=?""",
+            (row["id"],)).fetchone()
+        return dict(claimed)
+
+
+def render_report(row: dict) -> str:
+    """Stable Arabic report body; distinct from existing signal/result templates."""
+    def points(value: Any) -> str:
+        number=float(value or 0)
+        return f"{number:+g}" if number else "0"
+    period={"daily":"اليومي","weekly":"الأسبوعي","monthly":"الشهري"}[row["period_type"]]
+    channel={"public":"العامة","vip":"VIP"}[row["channel_type"]]
+    start=datetime.fromisoformat(row["period_start_utc"].replace("Z","+00:00")).astimezone(SAUDI)
+    end=datetime.fromisoformat(row["period_end_utc"].replace("Z","+00:00")).astimezone(SAUDI)
+    end_label=(end-timedelta(seconds=1)).strftime("%Y-%m-%d")
+    return (
+        f"📊 تقرير الأداء {period} — قناة {channel}\n"
+        f"الفترة: {start:%Y-%m-%d} إلى {end_label}\n"
+        f"إجمالي الصفقات: {row['total_trades']}\n"
+        f"الرابحة: {row['winning_trades']} | الخاسرة: {row['losing_trades']} | "
+        f"التعادل: {row['breakeven_trades']}\n"
+        f"نسبة الفوز: {float(row['win_rate']):.2f}%\n"
+        f"إجمالي النقاط الرابحة: {points(row['profit_points'])}\n"
+        f"إجمالي النقاط الخاسرة: -{abs(float(row['loss_points'] or 0)):g}\n"
+        f"الصافي: {points(row['net_points'])}"
+    )
+
+
+def _mark_retryable(row: dict,error: str,*,now: Optional[datetime]=None,
+                    db_path: Optional[str]=None) -> bool:
+    instant=_now(now)
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current=conn.execute("""SELECT attempts FROM performance_report_deliveries
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (row["id"],row["claim_token"])).fetchone()
+        if current is None:
+            return False
+        attempts=int(current["attempts"])
+        if attempts>=8:
+            status="dead"
+            available=instant
+        else:
+            status="retryable"
+            available=instant+timedelta(seconds=min(30*(2**max(0,attempts-1)),3600))
+        cur=conn.execute("""UPDATE performance_report_deliveries SET status=?,
+            available_at_utc=?,last_error=?,claim_token=NULL,lease_until_utc=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (status,available.isoformat(),str(error)[:500],row["id"],row["claim_token"]))
+        return cur.rowcount==1
+
+
+def _mark_terminal(row: dict,status: str,error: str,*,db_path: Optional[str]=None) -> bool:
+    if status not in {"uncertain","dead"}:
+        raise ValueError("Unsupported terminal report delivery status")
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE performance_report_deliveries SET status=?,
+            last_error=?,claim_token=NULL,lease_until_utc=NULL
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (status,str(error)[:500],row["id"],row["claim_token"]))
+        return cur.rowcount==1
+
+
+def _mark_sent(row: dict,message_id: int,*,now: Optional[datetime]=None,
+               db_path: Optional[str]=None) -> bool:
+    instant=_now(now)
+    if type(message_id) is not int or message_id<=0:
+        raise ValueError("Telegram message ID must be a positive integer")
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE performance_report_deliveries SET status='sent',
+            telegram_message_id=?,sent_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+            last_error=NULL WHERE id=? AND status='sending' AND claim_token=?""",
+            (message_id,instant.isoformat(),row["id"],row["claim_token"]))
+        if cur.rowcount!=1:
+            return False
+        report=conn.execute("SELECT sent_at_utc,telegram_message_id FROM performance_reports WHERE id=?",
+            (row["report_id"],)).fetchone()
+        if report is None:
+            raise ValueError("Performance report disappeared before delivery acknowledgement")
+        if report["sent_at_utc"] is not None and report["telegram_message_id"]!=message_id:
+            raise ValueError("Report already acknowledged with a different Telegram message ID")
+        conn.execute("""UPDATE performance_reports SET sent_at_utc=?,telegram_message_id=?
+            WHERE id=? AND sent_at_utc IS NULL""",
+            (instant.isoformat(),message_id,row["report_id"]))
+        return True
+
+
+async def deliver_next_report(bot: Any,*,now: Optional[datetime]=None,
+                              db_path: Optional[str]=None) -> Optional[dict]:
+    row=claim_next_delivery(now=now,db_path=db_path)
+    if row is None:
+        return None
+    channel=_channels()[row["channel_type"]]
+    try:
+        message=await bot.send_message(chat_id=channel,text=render_report(row))
+        message_id=getattr(message,"message_id",None)
+        if type(message_id) is not int or message_id<=0:
+            _mark_terminal(row,"uncertain","Telegram returned no valid message ID",db_path=db_path)
+            return {"delivery_id":row["id"],"outcome":"uncertain"}
+        if not _mark_sent(row,message_id,now=now,db_path=db_path):
+            return {"delivery_id":row["id"],"outcome":"uncertain"}
+        return {"delivery_id":row["id"],"outcome":"sent"}
+    except Exception as exc:
+        kind=type(exc).__name__
+        reason=f"{kind}: {str(exc)[:400]}"
+        if kind=="RetryAfter":
+            _mark_retryable(row,reason,now=now,db_path=db_path)
+            return {"delivery_id":row["id"],"outcome":"retryable"}
+        if kind in {"Forbidden","BadRequest","ChatMigrated"}:
+            _mark_terminal(row,"dead",reason,db_path=db_path)
+            return {"delivery_id":row["id"],"outcome":"dead"}
+        _mark_terminal(row,"uncertain",reason,db_path=db_path)
+        return {"delivery_id":row["id"],"outcome":"uncertain"}
+
+
+async def run_report_cycle(bot: Any,*,now: Optional[datetime]=None,
+                           limit: int=6,db_path: Optional[str]=None) -> dict:
+    if type(limit) is not int or not 1<=limit<=20:
+        raise ValueError("limit must be between 1 and 20")
+    scheduled=schedule_completed_reports(now=now,db_path=db_path)
+    outcomes={"sent":0,"retryable":0,"uncertain":0,"dead":0}
+    for _ in range(limit):
+        result=await deliver_next_report(bot,now=now,db_path=db_path)
+        if result is None:
+            break
+        outcomes[result["outcome"]]+=1
+    return {"scheduled":scheduled,"deliveries":outcomes}
