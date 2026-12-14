@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def get_db_path() -> str:
@@ -78,6 +78,10 @@ CREATE TABLE IF NOT EXISTS payment_requests (
     telegram_id INTEGER NOT NULL REFERENCES users(telegram_id),
     package_code TEXT NOT NULL CHECK (package_code IN ('monthly','quarterly','yearly')),
     expected_amount_usdt TEXT NOT NULL,
+    base_amount_usdt TEXT,
+    discount_percent INTEGER NOT NULL DEFAULT 0 CHECK (discount_percent BETWEEN 0 AND 100),
+    discount_code_id INTEGER REFERENCES discount_codes(id),
+    referral_reward_id INTEGER REFERENCES referral_rewards(id),
     network TEXT NOT NULL DEFAULT 'TRON-TRC20',
     txid TEXT UNIQUE,
     sender_address TEXT,
@@ -267,6 +271,14 @@ CREATE TABLE IF NOT EXISTS referral_rewards (
     UNIQUE(referral_id, beneficiary_telegram_id)
 );
 
+CREATE TABLE IF NOT EXISTS referral_reward_redemptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    referral_reward_id INTEGER NOT NULL UNIQUE REFERENCES referral_rewards(id),
+    beneficiary_telegram_id INTEGER NOT NULL REFERENCES users(telegram_id),
+    payment_request_id INTEGER NOT NULL UNIQUE REFERENCES payment_requests(id),
+    redeemed_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 CREATE TABLE IF NOT EXISTS trade_notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     idempotency_key TEXT NOT NULL UNIQUE,
@@ -346,6 +358,10 @@ def init_db(db_path: str | None = None) -> str:
             "is_solidified": "ALTER TABLE payment_requests ADD COLUMN is_solidified INTEGER CHECK (is_solidified IN (0,1) OR is_solidified IS NULL)",
             "block_number": "ALTER TABLE payment_requests ADD COLUMN block_number INTEGER",
             "receiver_address_snapshot": "ALTER TABLE payment_requests ADD COLUMN receiver_address_snapshot TEXT",
+            "base_amount_usdt": "ALTER TABLE payment_requests ADD COLUMN base_amount_usdt TEXT",
+            "discount_percent": "ALTER TABLE payment_requests ADD COLUMN discount_percent INTEGER NOT NULL DEFAULT 0 CHECK (discount_percent BETWEEN 0 AND 100)",
+            "discount_code_id": "ALTER TABLE payment_requests ADD COLUMN discount_code_id INTEGER REFERENCES discount_codes(id)",
+            "referral_reward_id": "ALTER TABLE payment_requests ADD COLUMN referral_reward_id INTEGER REFERENCES referral_rewards(id)",
         }
         for column, statement in migrations.items():
             if column not in existing:
