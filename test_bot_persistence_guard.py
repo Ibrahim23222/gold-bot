@@ -1,11 +1,12 @@
 import asyncio
 import importlib
 import logging
+import json
 import sys
 import tempfile
 import types
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
@@ -386,3 +387,52 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 with mock.patch.object(bot.asyncio, "create_task"):
                     asyncio.run(bot.post_init(app))
         notice.assert_awaited_once_with(app)
+
+
+    def _mock_biquote_history(self, bars):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps({"bars": bars}, allow_nan=True).encode("utf-8")
+        return mock.patch.object(bot.urllib.request, "urlopen", return_value=Response())
+
+    def _valid_history_bars(self):
+        start = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+        return [
+            {
+                "openTime": (start + timedelta(minutes=i)).isoformat().replace("+00:00", "Z"),
+                "open": 2000.0, "high": 2002.0, "low": 1999.0, "close": 2001.0,
+                "isOpen": False,
+            }
+            for i in range(200)
+        ]
+
+    def test_historical_loader_accepts_only_200_contiguous_valid_closed_candles(self):
+        bars = self._valid_history_bars()
+        with self._mock_biquote_history(bars):
+            candles = bot.load_historical_candles()
+        self.assertEqual(len(candles), 200)
+        self.assertEqual(
+            datetime.fromisoformat(candles[-1]["time"]) - datetime.fromisoformat(candles[0]["time"]),
+            timedelta(minutes=199),
+        )
+
+    def test_historical_loader_rejects_missing_minute(self):
+        bars = self._valid_history_bars()
+        bars.pop(100)
+        extra = self._valid_history_bars()[-1].copy()
+        extra["openTime"] = "2026-12-14T13:20:00Z"
+        bars.append(extra)
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "not unique and contiguous"):
+                bot.load_historical_candles()
+
+    def test_historical_loader_rejects_non_finite_ohlc(self):
+        bars = self._valid_history_bars()
+        bars[20]["high"] = float("nan")
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "non-finite"):
+                bot.load_historical_candles()
