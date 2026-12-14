@@ -218,3 +218,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Report delivery acknowledgement updates the delivery row and report sent marker in one SQLite transaction. The Arabic report body is separate from the existing signal/result templates.
 - Added tests for idempotent scheduling, successful atomic acknowledgement, ambiguous Telegram acceptance, expired leases, rate-limit retry, and owner-console private-chat authorization.
 - Neither the owner console nor report scheduler is started from `bot.py`. Telegram end-to-end testing, owner reconciliation UX drill, scheduler timing/operations approval, and production database migration remain pending.
+
+
+#### Report dispatch clock
+
+- Daily reports are due from 00:10 Asia/Riyadh for the previous Saudi calendar day.
+- Weekly reports are due every Sunday from 00:15 Asia/Riyadh for the previous Sunday-to-Sunday week.
+- Monthly reports are due on day 1 from 00:20 Asia/Riyadh for the previous calendar month.
+- The maintenance loop may check more frequently; unique report/delivery rows make repeated checks idempotent. Missed schedule windows are not silently backfilled by an unbounded historical scan; an operator must decide how to handle prolonged downtime.
