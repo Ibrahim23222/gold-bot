@@ -271,3 +271,13 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The second scenario simulates Telegram accepting an entry message while the client loses the response. It verifies the notification becomes uncertain, a restarted worker does not claim/resend it, owner reconciliation records the actual Telegram message ID, and subsequent TP1 replies target that recovered entry.
 - The new test is included in CI compilation and unittest discovery.
 - Scope is deliberately isolated: it tests the SQLite ledger/outbox contract with fake transport, not the legacy `bot.py` trading loop, real Telegram channels, or FadeHost. It does not prove production integration or host-level recovery.
+
+
+### 18. Update/final-result recovery after ambiguous Telegram acceptance
+
+- Extended `test_trade_recovery_integration.py` with two additional process-recovery scenarios.
+- TP1 update: persist the lifecycle event and both channel outbox rows, simulate both Telegram sends being accepted while acknowledgements are lost, mark both rows uncertain, restart/re-enter the update idempotently, and verify there is one event, the same two notification IDs, and no automatic second send.
+- Final result: commit the closed trade and final outcome before delivery, simulate accepted-but-unacknowledged final sends to both channels, mark both rows uncertain, replay finalization after restart, and verify the trade remains closed with the same outcome, exactly two final notification rows, and no automatic resend.
+- These tests intentionally cover the two-channel behavior: an unresolved row for one channel must not be mistaken for a duplicate of the other channel's still-pending delivery.
+- GitHub Actions push run **49211022821** and pull-request run **49211028948** passed compile and the full unittest suite on Python 3.10, 3.11, and 3.12.
+- This remains a fake-Telegram/temporary-SQLite integration test of the isolated ledger/outbox. It does not prove real Telegram delivery, FadeHost filesystem durability, or connection of the outbox to the live `bot.py` loop. No production behavior was changed.
