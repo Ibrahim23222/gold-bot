@@ -1,6 +1,6 @@
 # Data Retention, Erasure, and Backup Protection Plan
 
-Status: design-only. The owner-approved retention schedule is `docs/operations/DATA_RETENTION_AND_DELETION_POLICY.md` version 1.1 (2026-12-14). This implementation plan does not enable deletion, encryption, backup upload, or production jobs.
+Status: partial development implementation. The owner-approved retention schedule is `docs/operations/DATA_RETENTION_AND_DELETION_POLICY.md` version 1.2 (2026-12-14). `retention_manager.py` now provides owner-controlled legal holds, read-only dry-run planning, and explicitly gated test-database cleanup for sent Outbox message text (45 days) and closed/cancelled trades (365 days). It is not imported by the live bot, has no scheduler, and refuses production hosting paths. It does not implement customer erasure, payment deletion, audit-log purge, backup lifecycle, or production execution.
 
 ## 1. Current state
 
@@ -16,7 +16,7 @@ Status: design-only. The owner-approved retention schedule is `docs/operations/D
 - The trade ledger also stores `trade_events.details_json`, `trades.close_reason`, and Telegram publication message IDs. These are trading/operational records, not customer support notes; keep details limited to fixed trading metadata and bounded close reasons, never put customer identifiers, payment evidence, invite URLs, secrets, or free-form customer text in them.
 - Audit details have been minimized in the development branch: payment confirmation does not duplicate TXID or customer Telegram ID; referral reward events do not duplicate beneficiary IDs; discount-code creation records that a code was created without duplicating the redeemable code; user block events redact the customer ID; payment rejection and subscription events record that a reason was supplied without copying the free-form reason into audit details. Audit actor IDs and some admin-target IDs remain for operator accountability and must be included in the approved retention schedule.
 - Local backup files are currently plaintext. Local file permissions and integrity checks do not provide encryption, off-host disaster recovery, or protection from a compromised host administrator.
-- Retention durations are approved in policy v1.1, but they are not enforced by code. The class-to-table/column mapping below must be completed and reviewed before any scheduler or erasure job is enabled.
+- Retention durations are approved in policy v1.2. Only the limited test-only actions described above have code and tests; the remaining class-to-table/column mapping and review must be completed before any scheduler or production erasure job is enabled.
 
 ## 2. Data classes and retention decision required
 
@@ -36,7 +36,7 @@ Status: design-only. The owner-approved retention schedule is `docs/operations/D
 | Backups | SQLite copies and off-host copies | 15-day target only after secure, encrypted, restorable backups exist. Current local backups are plaintext; no production retention job is active. |
 | Secrets | Bot token, integration/bootstrap secrets, backup encryption keys | Never store in database, source control, logs, or backup metadata; use a dedicated secret manager/environment injection and rotate on exposure. |
 
-## 3. Erasure workflow — not implemented
+## 3. Customer erasure workflow — not implemented
 
 1. Accept an authenticated owner request and identify the account internally.
 2. Check active subscriptions, unsettled payment requests, disputes, fraud/duplicate-payment investigations, legal holds, and any applicable recordkeeping obligations.
@@ -125,3 +125,19 @@ FadeHost's current App Hosting documentation describes an optional daily backup 
 - No FadeHost backup setting was enabled, no backup was requested, and no restore was performed as part of this review.
 
 Reference: https://fadehost.com/docs/app-hosting/
+
+
+## 8. Implemented development-only retention controls (2026-12-15)
+
+- `retention_manager.py` creates `retention_holds` and `retention_runs` on demand. Active holds can be global or scoped to a trade, trade notification, payment request, user, or audit-log record. Only an active owner can create or release a hold; hold reasons are fixed reason codes rather than free text.
+- `plan_retention(db_path=..., now=...)` is read-only with respect to business data. It reports eligible internal record IDs and counts only; it does not expose message bodies, customer identifiers, TXIDs, or payment contents.
+- `apply_test_retention(...)` requires the literal test environment and confirmation phrase, rejects `/data` production paths and FadeHost environment, and is not scheduled or imported by the live bot.
+- Implemented test-only actions: blank the rendered `trade_notifications.message_text` for sent rows older than 45 days while retaining delivery/idempotency metadata; delete closed or maintenance-cancelled trades older than 365 days only when no notification row still references them, deleting their dependent trade events/publications transactionally.
+- Active trades, unresolved Outbox states, held records, and trades with remaining Outbox metadata are retained. Test coverage includes dry-run non-mutation, age boundaries, active/uncertain protection, owner-only holds, legal hold behavior, and test-only apply.
+- GitHub Actions validated the new tests in the repository's Python 3.10, 3.11, and 3.12 matrix. This validates isolated fixtures, not FadeHost data or production database behavior.
+
+### Still blocked / not implemented
+
+- `admin_logs`: no purge until signed external checkpoints or a segmented-chain anchor are implemented and verified; deleting the oldest rows currently breaks full-chain verification.
+- Payment requests, TXID/payment evidence, customer profiles, subscriptions, discounts/referrals, VIP membership/action rows, generic notifications, performance reports/deliveries, and backup files: no automated deletion yet. Their foreign-key, statutory-retention, external Telegram revocation, and/or unresolved lifecycle rules need explicit mappings and tests.
+- No automated schedule, no live database migration, no production invocation, no backup encryption/restore implementation, and no FadeHost integration.
