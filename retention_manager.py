@@ -84,8 +84,8 @@ def add_hold(*, owner_telegram_id: int, scope_type: str, scope_id=None,
         raise ValueError("A bounded scope ID is required.")
     instant = _iso(_now(now))
     with admin_database.connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
         _ensure_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
         _require_owner(conn, owner_telegram_id)
         cur = conn.execute(
             "INSERT INTO retention_holds(scope_type,scope_id,reason_code,created_by,created_at_utc) "
@@ -102,8 +102,8 @@ def release_hold(*, owner_telegram_id: int, hold_id: int,
     if type(hold_id) is not int or hold_id <= 0:
         raise ValueError("Invalid hold ID.")
     with admin_database.connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
         _ensure_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
         _require_owner(conn, owner_telegram_id)
         cur = conn.execute(
             "UPDATE retention_holds SET released_by=?,released_at_utc=? "
@@ -131,7 +131,6 @@ def _is_held(conn, scope_type: str, scope_id, trade_id=None) -> bool:
 
 
 def _build_plan(conn, instant: datetime) -> dict:
-    _ensure_schema(conn)
     outbox_cutoff = _iso(instant - timedelta(days=45))
     trade_cutoff = _iso(instant - timedelta(days=365))
     message_candidates = []
@@ -179,6 +178,7 @@ def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
     """Read-only dry-run; returns identifiers/counts only, never message/customer data."""
     instant = _now(now)
     with admin_database.connect(db_path) as conn:
+        _ensure_schema(conn)
         plan = _build_plan(conn, instant)
         summary = {
             "erase_outbox_message_text": len(plan["erase_outbox_message_text_ids"]),
@@ -214,12 +214,20 @@ def apply_test_retention(*, db_path: str, environment: str,
         raise PermissionError("Retention apply is restricted to an existing regular test database under the system temporary directory.")
     instant = _now(now)
     with admin_database.connect(str(path)) as conn:
+        _ensure_schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         plan = _build_plan(conn, instant)
         for notification_id in plan["erase_outbox_message_text_ids"]:
+            row = conn.execute(
+                "SELECT trade_id FROM trade_notifications WHERE id=? AND status='sent' "
+                "AND sent_at_utc<=? AND message_text!=''",
+                (notification_id, plan["cutoffs_utc"]["outbox_text_45_days"]),
+            ).fetchone()
+            if row is None or _is_held(conn, "trade_notification", notification_id, row["trade_id"]):
+                continue
             conn.execute(
                 "UPDATE trade_notifications SET message_text='' "
-                "WHERE id=? AND status='sent' AND sent_at_utc<=?",
+                "WHERE id=? AND status='sent' AND sent_at_utc<=? AND message_text!=''",
                 (notification_id, plan["cutoffs_utc"]["outbox_text_45_days"]),
             )
         deleted_trades = 0
