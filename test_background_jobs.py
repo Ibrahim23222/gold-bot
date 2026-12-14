@@ -163,5 +163,46 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(report["counts"]["open_trades"], 1)
 
 
+    def test_maintenance_cycle_delivers_both_entry_channels_once_and_reports_healthy(self):
+        signal = {
+            "signal": "BUY", "entry": 2001, "entry_zone": [2000, 2002],
+            "stop_loss": 1991, "take_profit": [2011, 2016, 2021],
+        }
+        created = trade_runtime.create_signal_record(
+            signal, "2026-12-14T10:00:00Z",
+            "EXACT ENTRY TEMPLATE", public_allowed=True, db_path=self.db,
+        )
+        trade_id = created["trade"]["id"]
+        bot = FakeBot()
+        fixed_now = datetime(2026, 12, 14, 12, 30, tzinfo=ZoneInfo("Asia/Riyadh"))
+
+        first = asyncio.run(background_jobs.run_maintenance_cycle(
+            bot, db_path=self.db, limit=10, report_now=fixed_now
+        ))
+        self.assertEqual(first["trade_notifications"]["sent"], 2)
+        self.assertEqual(first["trade_notifications"]["uncertain"], 0)
+        self.assertEqual(first["synced_entry_publications"], 2)
+        self.assertTrue(first["trade_delivery_integrity"]["healthy"])
+        self.assertEqual(first["trade_delivery_integrity"]["counts"]["open_trades"], 1)
+        self.assertEqual(len(bot.calls), 2)
+        self.assertEqual({call["text"] for call in bot.calls}, {"EXACT ENTRY TEMPLATE"})
+
+        # Re-running the orchestrator must not send either entry again.
+        second = asyncio.run(background_jobs.run_maintenance_cycle(
+            bot, db_path=self.db, limit=10, report_now=fixed_now
+        ))
+        self.assertEqual(second["trade_notifications"]["sent"], 0)
+        self.assertEqual(len(bot.calls), 2)
+        with admin_database.connect(self.db) as conn:
+            rows = conn.execute(
+                "SELECT channel_type,status,telegram_message_id FROM trade_notifications "
+                "WHERE trade_id=? AND notification_type='entry' ORDER BY channel_type",
+                (trade_id,),
+            ).fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["status"] == "sent" for row in rows))
+        self.assertTrue(all(row["telegram_message_id"] == 9876 for row in rows))
+
+
 if __name__=="__main__":
     unittest.main()
