@@ -284,5 +284,61 @@ class TradeOutboxTests(unittest.TestCase):
                 trade_outbox.list_uncertain_notifications(111, limit=limit, db_path=self.db)
 
 
+    def test_stale_worker_cannot_ack_after_owner_authorizes_new_attempt(self):
+        row = self.make_uncertain("stale-worker-after-retry")
+        first_claim = trade_outbox.claim_notifications(db_path=self.db)[0]
+        # The initial claim token is the worker that may return late.
+        first_token = first_claim["claim_token"]
+        self.assertTrue(trade_outbox.mark_uncertain(
+            row["id"], first_token, "worker result ambiguous", db_path=self.db
+        ))
+        self.add_admin(111)
+        trade_outbox.authorize_uncertain_retry(
+            111, row["id"], "I_CONFIRMED_NOT_SENT",
+            "Inspected the target channel; no message exists", db_path=self.db,
+        )
+        second_claim = trade_outbox.claim_notifications(db_path=self.db)[0]
+        self.assertNotEqual(second_claim["claim_token"], first_token)
+
+        # The old worker finally returns with a late acknowledgement. It must
+        # not overwrite the new attempt or create a sent publication pointer.
+        self.assertFalse(trade_outbox.mark_sent(
+            row["id"], first_token, 7001, db_path=self.db
+        ))
+        still_sending = trade_outbox.get_notification(row["id"], db_path=self.db)
+        self.assertEqual(still_sending["status"], "sending")
+        self.assertIsNone(still_sending["telegram_message_id"])
+
+        self.assertTrue(trade_outbox.mark_sent(
+            row["id"], second_claim["claim_token"], 7002, db_path=self.db
+        ))
+        saved = trade_outbox.get_notification(row["id"], db_path=self.db)
+        self.assertEqual(saved["status"], "sent")
+        self.assertEqual(saved["telegram_message_id"], 7002)
+
+    def test_two_workers_cannot_claim_the_same_notification(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="concurrent-claim-once", channel_type="vip",
+            notification_type="entry", message_text="one exact entry",
+            db_path=self.db,
+        )
+        barrier = Barrier(2)
+
+        def claim_once():
+            barrier.wait(timeout=5)
+            return trade_outbox.claim_notifications(limit=1, db_path=self.db)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: claim_once(), range(2)))
+
+        claimed = [item for batch in results for item in batch]
+        self.assertEqual(len(claimed), 1)
+        self.assertEqual(claimed[0]["id"], row["id"])
+        self.assertEqual(claimed[0]["status"], "sending")
+
+
 if __name__ == "__main__":
     unittest.main()
