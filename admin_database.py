@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def get_db_path() -> str:
@@ -247,6 +247,28 @@ CREATE TABLE IF NOT EXISTS referral_rewards (
     created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     UNIQUE(referral_id, beneficiary_telegram_id)
 );
+
+CREATE TABLE IF NOT EXISTS trade_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    trade_id INTEGER REFERENCES trades(id),
+    channel_type TEXT NOT NULL CHECK (channel_type IN ('public','vip')),
+    notification_type TEXT NOT NULL,
+    message_text TEXT NOT NULL,
+    reply_to_message_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','sending','sent','retryable','uncertain','dead')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    available_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    lease_until_utc TEXT,
+    claim_token TEXT,
+    telegram_message_id INTEGER,
+    last_error TEXT,
+    created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    sent_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_trade_notifications_delivery
+    ON trade_notifications(status, available_at_utc, lease_until_utc);
 
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
