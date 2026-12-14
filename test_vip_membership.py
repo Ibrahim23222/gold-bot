@@ -162,6 +162,48 @@ class VipMembershipTests(unittest.TestCase):
         visible=vip_membership.list_uncertain_invite_actions(9001,db_path=self.db)
         self.assertEqual([item["id"] for item in visible],[1])
 
+    def test_owner_retry_replaces_expired_vip_invite_before_sending(self):
+        old_link="https://t.me/+EXPIRED_OLD_LINK"
+        past=(datetime.now(timezone.utc)-timedelta(minutes=1)).isoformat()
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""UPDATE vip_membership_actions SET status='retryable',
+                invite_link=?,invite_expires_at_utc=?,available_at_utc=?
+                WHERE action_type='create_invite'""",
+                (old_link,past,datetime.now(timezone.utc).isoformat()))
+            conn.execute("""INSERT INTO vip_memberships(
+                telegram_id,subscription_id,invite_link,invite_expires_at_utc,status
+            ) VALUES(7001,?,?,?,'pending_invite')""",
+                (self.subscription_id,old_link,past))
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"invite_sent")
+        self.assertEqual([name for name,_ in bot.calls],["create","send"])
+        self.assertNotIn(old_link,bot.calls[-1][1]["text"])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,invite_link,invite_expires_at_utc FROM vip_membership_actions").fetchone()
+            member=conn.execute("SELECT invite_link,status FROM vip_memberships WHERE telegram_id=7001").fetchone()
+        self.assertEqual(action["status"],"done")
+        self.assertEqual(action["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
+        self.assertGreater(datetime.fromisoformat(action["invite_expires_at_utc"]),datetime.now(timezone.utc))
+        self.assertEqual(member["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
+        self.assertEqual(member["status"],"pending_invite")
+
+    def test_owner_retry_with_unknown_vip_invite_expiry_is_quarantined(self):
+        old_link="https://t.me/+UNKNOWN_EXPIRY_LINK"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""UPDATE vip_membership_actions SET status='retryable',
+                invite_link=?,invite_expires_at_utc=NULL,available_at_utc=?
+                WHERE action_type='create_invite'""",
+                (old_link,datetime.now(timezone.utc).isoformat()))
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"uncertain")
+        self.assertEqual(bot.calls,[])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,invite_link FROM vip_membership_actions").fetchone()
+        self.assertEqual(action["status"],"uncertain")
+        self.assertEqual(action["invite_link"],old_link)
+
     def test_future_subscription_invite_is_deferred_until_start(self):
         future=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
         with admin_database.connect(self.db) as conn:
