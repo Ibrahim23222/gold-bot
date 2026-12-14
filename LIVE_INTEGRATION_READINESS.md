@@ -451,3 +451,14 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - `admin_logs` remains append-only by application convention only. No database-enforced UPDATE/DELETE guard or immutable off-host audit archive was added because the retention and erasure policy must be approved first.
 - No retention period was invented. Payment evidence must not be deleted until the owner-approved retention basis and applicable accounting/dispute requirements are established.
 - Parent-directory ownership/mode, production host access boundaries, backup encryption, off-host retention, and actual restore behavior remain unverified release blockers.
+
+
+### 35. Additional diagnostic and incident-marker privacy hardening
+
+- `trade_outbox.mark_dead` now uses the same persistence-boundary redaction as retryable/uncertain states. A regression test verifies that arbitrary authorization/provider text cannot be stored when a notification becomes terminal.
+- `database_backup.list_backups` no longer returns raw SQLite/filesystem exception text to its caller; invalid entries expose a fixed generic validation message while retaining the backup path needed by the owner to identify the item.
+- `state_persistence.write_failure_marker` now writes a fixed generic reason instead of caller-supplied exception text. This prevents filesystem paths, authorization strings, or other exception details from being copied into the marker.
+- Bot and market-feed exception logs for Telegram send outcomes, market parsing, and connection failures now log only the exception class, not raw exception messages or tracebacks that may contain provider response/request details. The process still halts on ambiguous Telegram delivery as before.
+- Regression coverage added for terminal trade error redaction, backup-list diagnostic redaction, and failure-marker reason redaction.
+- Branch-protection verification remains inconclusive: the GitHub rulesets listing returned an empty list, while the branch-protection endpoint for `main` returned HTTP 403 `Resource not accessible by integration`. This connection cannot independently read the legacy branch-protection endpoint, so no claim is made that protection is enabled or disabled. Owner must verify it in repository Settings.
+- Validation for this newest code set is pending; do not treat these changes as tested until both push and pull-request Actions complete successfully on the latest head.
