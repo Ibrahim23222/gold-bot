@@ -486,7 +486,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Admin database schema is now v11. admin_logs receives previous_hash and audit_hash fields. Existing rows are backfilled in ID order during the transactional v10-to-v11 migration; this creates a baseline only and cannot prove historical pre-migration integrity.
 - New audit writes route through admin_database.append_audit_record, which links each row to the prior digest and hashes canonical record fields with SHA-256. It checks the latest row's own digest before appending.
 - admin_database.audit_log_integrity_check verifies the full chain and reports the first failing record ID. This is application-level tamper evidence, not tamper-proof storage: a privileged database actor could rewrite the whole chain.
-- No SQLite UPDATE/DELETE triggers were added. Deletion remains technically possible pending an approved retention/erasure policy; no external signed checkpoint or off-host immutable anchor exists.
+- SQLite triggers require hash metadata on new audit inserts and prevent rewriting the previous_hash/audit_hash columns. They do not block edits to event fields or DELETE, preserving the ability to implement approved erasure/retention; the full-chain verifier detects such edits/deletions. No external signed checkpoint or off-host immutable anchor exists.
 - Added tests for normal chain verification, changed-record detection, deleted-middle-record detection, legacy v10 backfill, and refusing to append after a modified latest record. GitHub Actions push run 49230938371 and PR run 49230945687 passed compile and all 257 unit tests on Python 3.10, 3.11, and 3.12.
 - No production database was migrated, no FadeHost changes were made, and no audit data was deleted.
 
@@ -498,3 +498,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression coverage proving unknown source/status/contract strings do not enter payment records or audit details. Verification acceptance conditions and owner confirmation remain unchanged.
 - GitHub Actions push run 49230938371 and PR run 49230945687 passed compile and 257 unit tests on Python 3.10, 3.11, and 3.12.
 - These checks ran only against isolated test databases; no real TRON provider, real payment, or production database was used.
+
+
+### 40. Audit writer unification and limited database guards — 2026-12-14
+
+- The remaining direct admin_logs inserts in vip_membership.py, report_scheduler.py, and trade_outbox.py now use admin_database.append_audit_record. This closes the alternate write paths that would have bypassed the v11 hash chain.
+- The database now requires previous_hash/audit_hash on new admin_logs inserts and prevents updates to those two link columns. Event-field edits and row deletion remain possible and are detectable by the full-chain verifier; they are not blocked pending the retention/erasure decision.
+- append_audit_record obtains an immediate write transaction when called outside an existing transaction and allocates the next audit ID while holding the write lock.
+- Added tests for missing hash metadata rejection and hash-link rewrite rejection. The complete CI matrix passed: push run 49231319109 and PR run 49231326107; compile and all 258 unit tests succeeded on Python 3.10, 3.11, and 3.12.
+- All review changes remain on the development branch. No production database, FadeHost, live Telegram, or TRON provider was used.
