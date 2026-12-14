@@ -462,9 +462,9 @@ def confirm_payment(owner_telegram_id,payment_request_id):
           (int(req["telegram_id"]),rid,package,start.isoformat(),end.isoformat(),now.isoformat(),owner))
         sid=cur.lastrowid
         c.execute("""INSERT OR IGNORE INTO vip_membership_actions(
-            action_key,subscription_id,telegram_id,action_type,status
-        ) VALUES(?,?,?,'create_invite','pending')""",
-            (f"vip:{sid}:create_invite",sid,int(req["telegram_id"])))
+            action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+        ) VALUES(?,?,?,'create_invite','pending',?)""",
+            (f"vip:{sid}:create_invite",sid,int(req["telegram_id"]),now.isoformat()))
         updated=c.execute("UPDATE payment_requests SET status='confirmed',confirmed_at=?,confirmed_by=? WHERE id=? AND status='verified_waiting_owner'",(now.isoformat(),owner,rid))
         if updated.rowcount!=1: raise ValueError("Payment confirmation failed.")
         if req["referral_reward_id"]:
@@ -539,9 +539,9 @@ def expire_subscriptions(db_path: Optional[str]=None):
                       AND status IN ('pending','retryable','link_created')""",
                     (now,sub["id"]))
                 c.execute("""INSERT OR IGNORE INTO vip_membership_actions(
-                    action_key,subscription_id,telegram_id,action_type,status
-                ) VALUES(?,?,?,'remove_member','pending')""",
-                    (f"vip:{sub['id']}:remove_member",sub["id"],sub["telegram_id"]))
+                    action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+                ) VALUES(?,?,?,'remove_member','pending',?)""",
+                    (f"vip:{sub['id']}:remove_member",sub["id"],sub["telegram_id"],now))
             log_action(
                 c,
                 SYSTEM_AUDIT_ACTOR_ID,
