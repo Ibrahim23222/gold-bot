@@ -241,10 +241,33 @@ def search_users(admin_telegram_id,search_text,limit=100):
 def set_user_blocked(admin_telegram_id,telegram_id,blocked):
     if type(blocked) is not bool:
         raise ValueError("blocked must be a boolean value.")
+    uid=positive_int(telegram_id, "Telegram ID")
+    now=utc_now_string()
     with db_session() as c:
         begin_write_transaction(c); require_admin(c,admin_telegram_id,True)
-        cur=c.execute("UPDATE users SET is_blocked=?,updated_at=? WHERE telegram_id=?",(1 if blocked else 0,utc_now_string(),positive_int(telegram_id, "Telegram ID")))
-        if cur.rowcount!=1: raise ValueError("User not found.")
+        user=c.execute("SELECT is_blocked FROM users WHERE telegram_id=?",(uid,)).fetchone()
+        if user is None: raise ValueError("User not found.")
+        was_blocked=bool(user["is_blocked"])
+        cur=c.execute("UPDATE users SET is_blocked=?,updated_at=? WHERE telegram_id=?",(1 if blocked else 0,now,uid))
+        if cur.rowcount!=1: raise ValueError("User block status could not be updated.")
+        if blocked and not was_blocked:
+            # A block is an access suspension: stop queued invites and enqueue
+            # a durable VIP removal. Unblocking never silently restores access.
+            c.execute("""UPDATE vip_membership_actions SET status='done',
+                completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+                last_error='account blocked; invite delivery cancelled'
+                WHERE telegram_id=? AND action_type='create_invite'
+                  AND status IN ('pending','sending','link_created','retryable','uncertain')""",(now,uid))
+            membership=c.execute("SELECT subscription_id FROM vip_memberships WHERE telegram_id=?",(uid,)).fetchone()
+            sub_id=int(membership["subscription_id"]) if membership else None
+            if sub_id is None:
+                latest=c.execute("SELECT id FROM subscriptions WHERE telegram_id=? ORDER BY id DESC LIMIT 1",(uid,)).fetchone()
+                sub_id=int(latest["id"]) if latest else None
+            if sub_id is not None:
+                c.execute("""INSERT OR IGNORE INTO vip_membership_actions(
+                    action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+                ) VALUES(?,?,?,'remove_member','pending',?)""",
+                    (f"vip:{sub_id}:blocked:{uid}:{now}",sub_id,uid,now))
         log_action(c,admin_telegram_id,"user_block_status_changed","user","redacted",{"is_blocked":bool(blocked)})
     return True
 
