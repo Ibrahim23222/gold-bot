@@ -7,6 +7,7 @@ matches the stored invite is approved. This module is not started by bot.py yet.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
@@ -396,3 +397,90 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
         return True
     await bot.decline_chat_join_request(chat_id=chat_id,user_id=user_id)
     return False
+
+
+def list_uncertain_invite_actions(owner_telegram_id: int, *, limit: int=50,
+                                  db_path: Optional[str]=None) -> list[dict]:
+    """Owner-only list for VIP private-message outcomes requiring reconciliation."""
+    if type(owner_telegram_id) is not int or owner_telegram_id<=0:
+        raise PermissionError("Owner authentication required")
+    if type(limit) is not int or not 1<=limit<=100:
+        raise ValueError("limit must be between 1 and 100")
+    with admin_database.connect(db_path) as conn:
+        owner=conn.execute("""SELECT 1 FROM admins
+            WHERE telegram_id=? AND role='owner' AND is_active=1""",
+            (owner_telegram_id,)).fetchone()
+        if owner is None:
+            raise PermissionError("Owner access required")
+        rows=conn.execute("""SELECT a.id,a.subscription_id,a.telegram_id,a.status,
+            a.invite_link,a.invite_expires_at_utc,a.last_error,a.attempts,
+            u.username,u.first_name,u.last_name,s.status AS subscription_status,
+            s.starts_at_utc,s.ends_at_utc
+            FROM vip_membership_actions a
+            LEFT JOIN users u ON u.telegram_id=a.telegram_id
+            LEFT JOIN subscriptions s ON s.id=a.subscription_id
+            WHERE a.action_type='create_invite' AND a.status='uncertain'
+            ORDER BY a.id LIMIT ?""",(limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def reconcile_uncertain_invite(owner_telegram_id: int, action_id: int,
+                                decision: str, reason: str, *,
+                                db_path: Optional[str]=None) -> dict:
+    """Owner explicitly confirms delivery or authorizes one retry after inspection."""
+    if type(owner_telegram_id) is not int or owner_telegram_id<=0:
+        raise PermissionError("Owner authentication required")
+    if type(action_id) is not int or action_id<=0:
+        raise ValueError("Invalid VIP action ID")
+    if decision not in {"delivered","retry"}:
+        raise ValueError("decision must be delivered or retry")
+    if not isinstance(reason,str) or not reason.strip() or len(reason.strip())>500:
+        raise ValueError("A reconciliation reason of 1–500 characters is required")
+    now=_now()
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        owner=conn.execute("""SELECT 1 FROM admins
+            WHERE telegram_id=? AND role='owner' AND is_active=1""",
+            (owner_telegram_id,)).fetchone()
+        if owner is None:
+            raise PermissionError("Owner access required")
+        action=conn.execute("""SELECT * FROM vip_membership_actions
+            WHERE id=? AND action_type='create_invite' AND status='uncertain'""",
+            (action_id,)).fetchone()
+        if action is None:
+            raise ValueError("Uncertain VIP invite action not found")
+        if not action["invite_link"]:
+            raise ValueError("Invite-link creation itself is uncertain; manual Telegram inspection/revocation is required")
+        if not action["invite_expires_at_utc"] or _parse_utc(action["invite_expires_at_utc"])<=now:
+            raise ValueError("Invite link has expired; create a new owner-reviewed action instead of resending it")
+        sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
+            WHERE id=? AND telegram_id=?""",
+            (action["subscription_id"],action["telegram_id"])).fetchone()
+        if (sub is None or sub["status"]!="active"
+                or _parse_utc(sub["starts_at_utc"])>now
+                or _parse_utc(sub["ends_at_utc"])<=now):
+            raise ValueError("Subscription is not currently active; reconcile subscription state first")
+        if decision=="delivered":
+            status="done"
+            completed=_iso(now)
+            available=action["available_at_utc"]
+            error=None
+        else:
+            status="retryable"
+            completed=None
+            available=_iso(now)
+            error="Owner authorized one retry after inspection: "+reason.strip()
+        cur=conn.execute("""UPDATE vip_membership_actions SET status=?,
+            available_at_utc=?,completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+            last_error=? WHERE id=? AND status='uncertain'""",
+            (status,available,completed,error,action_id))
+        if cur.rowcount!=1:
+            raise ValueError("VIP reconciliation lost a concurrent update")
+        conn.execute("""INSERT INTO admin_logs(
+            admin_telegram_id,action,target_type,target_id,details,created_at
+        ) VALUES(?,?,?,?,?,?)""",
+            (owner_telegram_id,"vip_invite_delivery_reconciled","vip_membership_action",
+             str(action_id),json.dumps({"decision":decision,"reason":reason.strip(),
+                 "telegram_id":action["telegram_id"],"subscription_id":action["subscription_id"]},
+                 ensure_ascii=False),_iso(now)))
+        return {"action_id":action_id,"status":status,"decision":decision}
