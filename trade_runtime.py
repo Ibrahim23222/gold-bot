@@ -38,6 +38,23 @@ CLOSE_REASON_CODES = {
     "EARLY_EXIT", "FRIDAY_PROTECTION", "NEWS_PROTECTION",
     "MAINTENANCE_CANCELLED",
 }
+OUTCOME_REASON_CODES = {
+    "TP1_BE": "TP1_BE_PROTECTED",
+    "TP2": "TP2_REACHED",
+    "TP3": "TP3_REACHED",
+    "SL": "STOP_LOSS",
+    "EARLY_EXIT": "EARLY_EXIT",
+    "FRIDAY_PROTECTION": "FRIDAY_PROTECTION",
+    "NEWS_PROTECTION": "NEWS_PROTECTION",
+    "CANCELLED_MAINTENANCE": "MAINTENANCE_CANCELLED",
+}
+EVENT_OUTCOME_BY_TYPE = {
+    "early_exit": "EARLY_EXIT",
+    "friday_protection": "FRIDAY_PROTECTION",
+    "news_protection": "NEWS_PROTECTION",
+    "maintenance_cancelled": "CANCELLED_MAINTENANCE",
+}
+
 REASON_CODES = CLOSE_REASON_CODES | {"WORKER_RESTART", "STATE_RECONCILIATION", "MANUAL_REVIEW"}
 EVENT_TYPES = {
     "signal_created", "signal_published", "tp1_reached", "tp2_reached",
@@ -84,6 +101,9 @@ def _validate_event_details(event_type: str, details: Optional[dict]) -> dict:
         elif key == "outcome":
             if not isinstance(value, str) or value not in OUTCOMES:
                 raise ValueError("Invalid trade outcome metadata")
+            expected_outcome = EVENT_OUTCOME_BY_TYPE.get(event_type)
+            if expected_outcome is not None and value != expected_outcome:
+                raise ValueError("Trade outcome does not match event type")
             clean[key] = value
         elif key == "reason_code":
             if not isinstance(value, str) or value not in REASON_CODES:
@@ -295,6 +315,8 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
     price = _positive(close_price, "close_price")
     if not isinstance(close_reason, str) or close_reason not in CLOSE_REASON_CODES:
         raise ValueError("Unsupported close reason code")
+    if close_reason != OUTCOME_REASON_CODES[outcome]:
+        raise ValueError("Close reason does not match final outcome")
     reason = close_reason
     message = _message(message_text)
     status = "cancelled_maintenance" if outcome == "CANCELLED_MAINTENANCE" else "closed"
