@@ -9,6 +9,7 @@ from typing import Any
 
 import admin_panel
 import vip_membership
+import report_scheduler
 
 
 def _is_owner(update: Any, owner_telegram_id: int) -> bool:
@@ -83,6 +84,20 @@ def _console_view(owner_id: int):
                 text+="\nيلزم فحص يدوي للرابط/الاشتراك؛ لا يتوفر إجراء آلي آمن."
     else:
         text+="\n\nلا توجد رسائل دعوة VIP معلّقة للمراجعة."
+    uncertain_reports=report_scheduler.list_uncertain_deliveries(owner_id,limit=10)
+    if uncertain_reports:
+        text+="\\n\\nتقارير Telegram التي تحتاج مطابقة يدوية:"
+        for item in uncertain_reports:
+            text+=(f"\\n\\nتسليم #{item['id']} — {item['channel_type']}"
+                   f" | {item['period_type']} | التقرير #{item['report_id']}"
+                   f"\\nالسبب: {item['last_error'] or 'غير محدد'}")
+            keyboard.append([
+                InlineKeyboardButton(f"تأكيد إرسال التقرير #{item['id']}",callback_data=f"report:sent:{item['id']}"),
+                InlineKeyboardButton(f"السماح بإعادة التقرير #{item['id']}",callback_data=f"report:retry:{item['id']}")
+            ])
+    else:
+        text+="\\n\\nلا توجد تقارير معلّقة للمطابقة."
+
     return text,InlineKeyboardMarkup(keyboard)
 
 
@@ -131,6 +146,18 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 await query.edit_message_text(
                     f"اكتب سبب رفض طلب الدفع #{target_id} في رسالة واحدة.")
                 return
+            if kind=="report" and decision=="sent":
+                context.user_data["owner_console_report_sent_id"]=target_id
+                await query.edit_message_text(
+                    f"أدخل رقم رسالة Telegram للتقرير #{target_id} بعد التأكد من وجودها في القناة.")
+                return
+            if kind=="report" and decision=="retry":
+                result=report_scheduler.reconcile_uncertain_delivery(
+                    owner_telegram_id,target_id,"retry",
+                    "Owner inspected the target channel and confirmed no report message exists")
+                await query.edit_message_text(
+                    f"تم السماح بإعادة محاولة التقرير #{target_id} بعد تحققك. الحالة: {result['status']}")
+                return
             if kind=="vip" and decision in {"delivered","retry"}:
                 reason=("Owner verified the private Telegram message was delivered"
                         if decision=="delivered"
@@ -147,6 +174,22 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
 
     async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
         if not _is_owner(update,owner_telegram_id):
+            return
+        report_id=context.user_data.get("owner_console_report_sent_id")
+        if report_id is not None:
+            raw=(update.effective_message.text or "").strip()
+            try:
+                message_id=int(raw)
+                report_scheduler.reconcile_uncertain_delivery(
+                    owner_telegram_id,report_id,"delivered",
+                    "Owner verified report presence in the target Telegram channel",
+                    telegram_message_id=message_id)
+                context.user_data.pop("owner_console_report_sent_id",None)
+                await update.effective_message.reply_text(
+                    f"تم تسجيل التقرير #{report_id} كمرسل برقم الرسالة {message_id}.")
+            except Exception as exc:
+                await update.effective_message.reply_text(
+                    f"تعذر المطابقة: {str(exc)[:250]} أرسل رقم رسالة صحيحاً بعد التحقق.")
             return
         target_id=context.user_data.get("owner_console_reject_payment_id")
         if target_id is None:
