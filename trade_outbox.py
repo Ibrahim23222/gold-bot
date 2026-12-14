@@ -42,7 +42,11 @@ def enqueue_notification(*, idempotency_key: str, channel_type: str,
                          db_path: Optional[str] = None) -> dict:
     key = _text(idempotency_key, "idempotency key", 200)
     kind = _text(notification_type, "notification type", 80)
-    message = _text(message_text, "message", 4096)
+    if not isinstance(message_text, str) or not message_text.strip() or len(message_text) > 4096:
+        raise ValueError("Invalid message length")
+    # Preserve the exact caller-supplied template, including intentional
+    # leading/trailing whitespace and line breaks.
+    message = message_text
     if channel_type not in {"public", "vip"}:
         raise ValueError("Unsupported channel type")
     if trade_id is not None and (type(trade_id) is not int or trade_id <= 0):
