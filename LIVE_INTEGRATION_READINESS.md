@@ -63,7 +63,7 @@ The Telegram network call itself remains outside SQLite (it cannot participate i
 Automated crash-injection tests now verify rollback after the first channel outbox insert for entry, update, and final-result paths; retrying the same operation then repairs cleanly without duplicate trades/events or message-template changes. Separate tests verify atomic acknowledgement/publication persistence and conflict rollback.
 
 Remaining before live integration:
-- Add autonomous startup reconciliation for committed ledger/outbox rows and interrupted jobs; no automatic resend of uncertain Telegram sends.
+- Add autonomous startup reconciliation for committed ledger/outbox rows and interrupted jobs. A read-only delivery-integrity inspector now reports missing creation/final notifications, uncertain sends, in-flight sends, and publication-pointer mismatches; it never repairs message content or resends. Operator UI and alert routing remain required.
 - Expand process-kill/restart tests around the network send boundary, including Telegram acceptance followed by lost response and the manual owner reconciliation path.
 - Ensure final-result delivery remains queued independently for VIP and public, including public results for VIP-only entries.
 
@@ -76,7 +76,7 @@ Required before live integration:
 - Mark ambiguous outcomes `uncertain`; never auto-resend them.
 - Backend functions now support owner-only, audited reconciliation of uncertain rows: confirm sent with the Telegram message ID, or explicitly authorize retry using a deliberate confirmation phrase after checking the channel.
 - The retry path remains manual; it must never be invoked automatically. A Telegram/admin UI for these owner actions and end-to-end operator tests are still required.
-- Persist publication message IDs only after confirmed delivery and test crash/restart windows. The existing maintenance cycle can repair entry publication links after an owner confirms a sent entry notification.
+- Entry delivery acknowledgement and its publication pointer now commit in one SQLite transaction. The maintenance cycle also runs a read-only delivery-integrity inspection after safe publication-link reconciliation. Missing final message text is never invented; uncertain sends are never auto-resubmitted.
 
 ### 4. Existing live trade state is not yet reconciled with the new ledger
 
