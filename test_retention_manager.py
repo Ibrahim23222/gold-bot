@@ -200,6 +200,47 @@ class RetentionManagerTests(unittest.TestCase):
                 "SELECT id FROM trade_notifications WHERE id=?", (old["id"],)
             ).fetchone())
 
+    def test_old_no_txid_rejected_payment_is_review_candidate_not_deleted(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id) VALUES(7001)")
+            conn.execute(
+                "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,"
+                "status,submitted_at,resolved_at_utc) VALUES(7001,'monthly','50','rejected',?,?)",
+                ("2026-05-01T00:00:00+00:00", "2026-05-01T00:00:00+00:00"),
+            )
+            request_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertIn(request_id, plan["no_txid_payment_request_review_ids"])
+        self.assertIn("no payment request is deleted", plan["payment_request_review_only"])
+        with admin_database.connect(self.db) as conn:
+            self.assertIsNotNone(conn.execute(
+                "SELECT id FROM payment_requests WHERE id=?", (request_id,)
+            ).fetchone())
+
+    def test_payment_review_requires_no_txid_no_hold_and_no_fk_references(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id) VALUES(7002),(7003)")
+            conn.execute(
+                "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,"
+                "status,submitted_at,resolved_at_utc,txid) "
+                "VALUES(7002,'monthly','50','rejected',?,?,?)",
+                ("2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00", "a" * 64),
+            )
+            txid_request_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,"
+                "status,submitted_at,resolved_at_utc) VALUES(7003,'monthly','50','expired',?,?)",
+                ("2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"),
+            )
+            held_request_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="user", scope_id=7003,
+            reason_code="legal_request", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(txid_request_id, plan["no_txid_payment_request_review_ids"])
+        self.assertNotIn(held_request_id, plan["no_txid_payment_request_review_ids"])
+
     def test_production_path_and_missing_confirmation_are_blocked(self):
         with self.assertRaises(PermissionError):
             retention_manager.apply_test_retention(
