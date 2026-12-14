@@ -25,6 +25,15 @@ Status: development-only preparation. This document does not authorize registrat
 - If invite-link creation itself is uncertain and no link was saved, or the link expired or the subscription is inactive, the console offers no automatic action. Inspect/revoke the invite in Telegram and reconcile the underlying subscription manually.
 - Never authorize retry merely because a delivery is delayed or the first worker attempt is old.
 
+## Trade notification reconciliation
+
+- The owner console lists uncertain public/VIP trade notifications from the durable outbox, including trade ID, channel, notification type, a short message preview, attempts, and last error.
+- Inspect the exact target channel before choosing an action.
+- If the message is present, select **Confirm delivered** and enter the actual Telegram message ID. For an entry notification, this also restores the channel's entry publication pointer in the same database transaction. A conflicting existing message ID causes rollback and leaves the notification uncertain.
+- If the message is absent, select **Authorize retry** only after checking the channel. This is an explicit, audited owner action; the item becomes retryable and is not sent directly by the console.
+- Only an active owner can list or reconcile uncertain trade notifications. Support/admin roles cannot access these controls.
+- Do not interpret an old timestamp, a worker timeout, or a missing local acknowledgement as proof that Telegram did not receive the message.
+
 ## Performance reports
 
 - Daily: previous Saudi calendar day, due from 00:10 Asia/Riyadh.
