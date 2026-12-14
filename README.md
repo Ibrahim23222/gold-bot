@@ -4,39 +4,48 @@ Telegram XAUUSD signal bot.
 
 ## Isolated development foundation
 
-All new payment, administration, ledger, reporting, backup, and diagnostic-analysis modules in this branch remain isolated from the live trading bot. `bot.py` is unchanged.
+All administration, payments, ledger, reporting, backup, and market-data safety modules in this branch remain isolated from the live trading bot. `bot.py` is unchanged.
 
 ### Included
-- Admin database schema v9 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly report support, discount/referral tables, durable notification outbox, append-only trade events, and VIP membership actions.
-- Admin backend with owner-only blocking, payment rejection, subscription extension and cancellation; discounted payments are checked against the official package base price and exact net amount.
-- Read-only TRON USDT verifier and authenticated adapter. Verification checks the solidified transaction, official token contract, recipient, exact six-decimal amount, and execution receipt. Verification does not activate a subscription; owner confirmation remains mandatory.
+
+- Admin database schema v9 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly reporting, discount/referral tables, durable notification outbox, append-only trade events, and VIP membership actions.
+- Admin backend with owner-only sensitive controls; discounted payments are checked against the official package base price and exact net amount.
+- Read-only TRON USDT verifier and authenticated adapter. Verification does not activate a subscription; owner confirmation remains mandatory.
 - One-use custom discounts, non-stackable referral rewards, and separate 20% rewards for both referrer and new customer after owner-confirmed first payment. Rejected/expired requests release reserved discounts and referral rewards.
 - VIP membership worker with private join-request invite links, per-user approval checks, link revocation after approval, lease-safe delivery, scheduled-start deferral, renewal-safe removal, cancellation removal, and re-invitation after extending an expired subscription.
-- Analysis engine diagnostics for regular/hidden bullish/bearish RSI divergence using confirmed pivots. Divergence flags are returned as metadata only; existing entry conditions are unchanged pending backtesting.
+- Analysis engine diagnostics for regular/hidden bullish/bearish RSI divergence using confirmed pivots. Divergence flags are metadata only; existing entry conditions are unchanged pending backtesting.
 - Idempotent trade ledger and runtime adapter for signal identity, lifecycle events, both-channel updates/results, channel publication records, and one-time final outcomes. Existing message text is passed through unchanged.
+- Owner-only audited backend actions for uncertain Telegram notifications. An owner may confirm a message as sent with its Telegram message ID, or manually authorize retry after checking that it was not delivered. These actions do not yet have an admin UI.
 - Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, and retry-safe trade notification delivery.
-- Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi `Asia/Riyadh` calendar. Reports count a trade only after its final result was delivered to that channel, including public results for VIP trades whose entry signal was not published publicly. TP1 followed by break-even/protection is counted as a win.
+- Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi Asia/Riyadh calendar. Reports count a trade only after its final result was delivered to that channel, including public results for VIP trades whose entry signal was not published publicly. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, restrictive local file permissions, and retention controls. Backups are plaintext and are not production-ready.
+- Read-only legacy JSON-state validator and ledger reconciliation preview. They check protection levels, target progression, timestamps, channel message IDs, public quota, and conflicting open trades. No automatic migration is permitted.
+- UTC minute-candle builder and market gap guard. They reject out-of-order data, report exact missing-minute intervals, and structurally validate candidate backfill without synthetic candles.
+- BiQuote feed contract preserves provider UTC quote timestamp separately from local process receive time. The BiQuote OHLC backfill adapter requests exact 1m ranges and rejects incomplete, duplicate, open, or malformed bars. The documented M1 history is a rolling window of up to 300 bars and may combine upstream sources; no per-bar source provenance is exposed.
+- GitHub Actions compile and unit-test matrix for Python 3.10, 3.11, and 3.12.
 
 ### Validation
 
-Python 3.10+:
+Run locally:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py analysis_engine.py market_candles.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py analysis_engine.py market_candles.py market_feed_contract.py market_data.py legacy_state_importer.py state_reconciliation.py market_gap_guard.py biquote_history.py
 python -m unittest discover -v
 ```
 
-Latest recorded GitHub Actions validation: **102 unit tests passed** on Python 3.10, 3.11 and 3.12.
+The latest recorded CI run completed successfully on Python 3.10, 3.11, and 3.12. See the repository's GitHub Actions history for the commit-specific result.
 
 ### Not yet production-integrated
-- The admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker and maintenance orchestrator are not started by `bot.py` yet.
-- Telegram payment UI, starting the VIP membership worker in `bot.py`, expiry scheduling, outbox delivery worker and report scheduler remain pending.
-- Discount/referral business rules are implemented in the isolated backend; payment and referral UI in Telegram is still pending.
-- Live trade monitoring still needs a carefully tested adapter that persists state before/after notifications without changing the existing Arabic message templates.
-- Backup files are plaintext SQLite. Production requires encrypted/off-host storage, restricted access and tested recovery procedures.
-- Smart Early Exit, Friday protection, high-impact news filter, SMC/ICT and VIP D1 chart/report remain pending.
+
+- The admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker, maintenance orchestrator, market continuity guard, and backfill adapter are not started by `bot.py`.
+- The original live `load_state()` can ignore an incomplete active trade and continue without restoring it. A fail-closed startup change and validation against a sanitized real FadeHost state file are required.
+- The reconciliation preview is read-only; no production state file has been tested and no JSON state has been imported into SQLite.
+- Provider timestamp preservation and market gap pausing are not wired into the live bot. BiQuote's mixed-source historical OHLC data must be explicitly accepted before it is used to repair production gaps.
+- Telegram payment UI, owner uncertain-send UI, report schedule/message format, and end-to-end integration remain pending.
+- Autonomous startup recovery and full crash/restart tests across every individual channel-send boundary remain required.
+- Smart Early Exit, Friday protection, high-impact news filter, and VIP D1 chart/report remain pending.
+- **SMC/ICT are intentionally postponed to a separate future phase.** Their specifications may be prepared independently, but no SMC/ICT runtime logic or signal conditions may be integrated or activated until explicit owner approval.
 - RSI divergence is diagnostic only and has not been backtested as a signal filter.
-- A standalone UTC minute-candle builder validates ticks, rejects out-of-order data, and reports missing-minute gaps without creating synthetic candles. It is not connected to the live market feed; signal generation must remain paused until real missing history is restored.
+- Backup files are plaintext SQLite. Production requires encrypted/off-host storage, restricted access, and tested recovery procedures.
 
 **Do not deploy this branch to FadeHost or merge it into `main` yet.** The live `main` branch and production bot remain unchanged.
