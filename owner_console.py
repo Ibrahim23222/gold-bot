@@ -172,11 +172,15 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     "سيعالج عامل VIP الدعوة وفق دورة التشغيل المعتمدة.")
                 return
             if kind=="pay" and decision=="reject":
+                context.user_data.pop("owner_console_trade_sent_id",None)
+                context.user_data.pop("owner_console_report_sent_id",None)
                 context.user_data["owner_console_reject_payment_id"]=target_id
                 await query.edit_message_text(
                     f"اكتب سبب رفض طلب الدفع #{target_id} في رسالة واحدة.")
                 return
             if kind=="trade" and decision=="sent":
+                context.user_data.pop("owner_console_report_sent_id",None)
+                context.user_data.pop("owner_console_reject_payment_id",None)
                 context.user_data["owner_console_trade_sent_id"]=target_id
                 await query.edit_message_text(
                     f"أدخل رقم رسالة Telegram للإشعار #{target_id} بعد التأكد من وجوده في القناة المستهدفة.")
@@ -189,6 +193,8 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     f"تم السماح بإعادة محاولة الإشعار #{target_id} بعد تحققك. الحالة: {result['status']}")
                 return
             if kind=="report" and decision=="sent":
+                context.user_data.pop("owner_console_trade_sent_id",None)
+                context.user_data.pop("owner_console_reject_payment_id",None)
                 context.user_data["owner_console_report_sent_id"]=target_id
                 await query.edit_message_text(
                     f"أدخل رقم رسالة Telegram للتقرير #{target_id} بعد التأكد من وجودها في القناة.")
