@@ -47,16 +47,8 @@ async def deliver_trade_notifications(bot: Any, *, limit: int=10,
                 continue
             if trade_outbox.mark_sent(row["id"],row["claim_token"],message_id,db_path=db_path):
                 outcomes["sent"]+=1
-                if row["notification_type"]=="entry" and row["trade_id"] is not None:
-                    try:
-                        trade_ledger.mark_published(
-                            trade_id=int(row["trade_id"]),
-                            channel_type=row["channel_type"],
-                            entry_message_id=message_id,
-                            db_path=db_path,
-                        )
-                    except Exception:
-                        logger.exception("Could not persist Telegram entry publication")
+                # Entry publication pointer is persisted atomically by
+                # trade_outbox.mark_sent() in the same SQLite transaction.
             else:
                 outcomes["uncertain"]+=1
         except Exception as exc:
