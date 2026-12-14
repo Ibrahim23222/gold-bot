@@ -118,6 +118,8 @@ class DatabaseBackupTests(unittest.TestCase):
         listed = database_backup.list_backups(str(directory))
         symlink_entry = next(item for item in listed if item["path"] == str(link))
         self.assertFalse(symlink_entry["valid"])
+        self.assertEqual(symlink_entry["error"],
+            "Backup validation failed; inspect protected operator logs")
 
     def test_backup_directory_permissions_are_restricted_on_existing_directory(self):
         directory = self.root / "existing-backups"
