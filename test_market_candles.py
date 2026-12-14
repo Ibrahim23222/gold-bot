@@ -56,6 +56,21 @@ class MinuteCandleBuilderTests(unittest.TestCase):
             self.builder.ingest({"symbol":"XAUUSD","timestamp":"2026-12-14T10:00:00Z",
                                  "bid":2,"ask":1,"mid":1.5})
 
+    def test_missing_provider_timestamp_never_falls_back_to_received_at(self):
+        payload = {
+            "symbol": "XAUUSD",
+            "received_at": "2026-12-14T10:00:00Z",
+            "bid": 1999.9,
+            "ask": 2000.1,
+            "mid": 2000.0,
+        }
+        with self.assertRaises(InvalidTick):
+            self.builder.ingest(payload)
+
+        payload["timestamp"] = ""
+        with self.assertRaises(InvalidTick):
+            self.builder.ingest(payload)
+
     def test_configured_symbol_is_preserved_in_candles(self):
         builder=MinuteCandleBuilder("xauusd")
         result=builder.ingest(tick("2026-12-14T10:00:00Z", symbol="XAUUSD"))
