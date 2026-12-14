@@ -407,3 +407,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Regression test now clears the block flag before the removal worker runs and verifies the member is still removed with no pending invite.
 - Latest code/test head: `84a4ca8ddde43cb83213d358b2d591a75c3d3574`.
 - Push run **49222032702** and PR run **49222037096** passed compile and all unit tests on Python 3.10, 3.11, and 3.12.
+
+
+### 30. TRON provider-error privacy
+
+- `verify_transfer_safely` no longer returns raw TRON provider error bodies to the adapter/caller. Provider failures now return a stable manual-review message; detailed diagnostics require a separately access-controlled, redacted logging path.
+- Added a regression test with a simulated provider response containing sensitive echoed text and verified the text is absent from the verification result.
+- The TRON verifier remains read-only; owner confirmation is still required to create a subscription. No real provider API key, wallet, or payment was used by this test.
