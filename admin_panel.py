@@ -576,8 +576,11 @@ def expire_payment_requests(max_age_hours=24, now=None, db_path: Optional[str]=N
     cutoff=(instant.astimezone(timezone.utc)-timedelta(hours=max_age_hours)).isoformat()
     with db_session(db_path) as c:
         begin_write_transaction(c)
+        # Only abandoned requests with no submitted TXID may expire
+        # automatically. Once a customer submits a transaction, preserve the
+        # record for verification/owner review even if review exceeds the TTL.
         due=c.execute("""SELECT id,discount_code_id,referral_reward_id FROM payment_requests
-            WHERE status IN ('pending','needs_review','verified_waiting_owner')
+            WHERE status='pending' AND (txid IS NULL OR trim(txid)='')
               AND submitted_at<=? ORDER BY id""",(cutoff,)).fetchall()
         expired=0
         for req in due:
