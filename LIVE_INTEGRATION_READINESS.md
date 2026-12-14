@@ -548,3 +548,4 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Dangling symlinks and stale entries are handled without failing the sort; each candidate still passes regular-file/non-symlink SQLite validation before it is treated as a valid backup.
 - Added regression coverage for a dangling symlink in the backup directory. The behavior is local unit-test coverage only; no FadeHost filesystem behavior was inferred.
 - Backups remain plaintext and local. Encryption-at-rest, off-host storage, independent credentials, restore drills, and an approved retention schedule remain production blockers.
+- Invalid backup listing entries now return only the basename and a fixed validation message; absolute paths and raw filesystem/SQLite diagnostics are omitted. Valid backup paths remain available to the trusted local operator path.
