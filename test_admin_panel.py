@@ -379,5 +379,45 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 else: os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=old_owner
 
 
+    def test_payment_confirmation_rejects_expired_subscription_with_future_dates(self):
+        secret="TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+        owner_secret="TEST_ONLY_OWNER_BOOTSTRAP_SECRET_123456789"
+        receiver="TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+        sender="TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE"
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=str(Path(tmp)/"subscription_conflict.sqlite3")
+            keys=("GOLD_AI_ADMIN_DB_PATH","GOLD_AI_OWNER_SETUP_SECRET",panel.TRON_INTEGRATION_SECRET_ENV)
+            old={key:os.environ.get(key) for key in keys}
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"]=db_path
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=owner_secret
+                os.environ[panel.TRON_INTEGRATION_SECRET_ENV]=secret
+                panel.initialize_database()
+                panel.initialize_owner(123456789,owner_secret)
+                panel.add_or_update_user(7002)
+                panel.set_tron_receiver_address(123456789,receiver)
+                request=panel.create_payment_request(7002,"monthly")
+                txid="e"*64
+                panel.submit_payment_txid(7002,request["payment_request_id"],txid)
+                verified=panel.record_chain_verification(
+                    secret,request["payment_request_id"],"tron_provider",txid,"success",
+                    sender,receiver,"50",panel.utc_now_string(),
+                    panel.OFFICIAL_USDT_TRC20_CONTRACT,True,123456)
+                self.assertTrue(verified["success"])
+                now=panel.utc_now()
+                with panel.db_session() as conn:
+                    conn.execute("""INSERT INTO subscriptions(
+                        telegram_id,package_code,starts_at_utc,ends_at_utc,status
+                    ) VALUES(7002,'monthly',?,?,'expired')""",
+                        ((now+timedelta(days=1)).isoformat(),
+                         (now+timedelta(days=31)).isoformat()))
+                with self.assertRaisesRegex(ValueError,"status/date conflict"):
+                    panel.confirm_payment(123456789,request["payment_request_id"])
+            finally:
+                for key,value in old.items():
+                    if value is None: os.environ.pop(key,None)
+                    else: os.environ[key]=value
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
