@@ -21,12 +21,12 @@ class MarketGapGuardTests(unittest.TestCase):
              "open": 2001, "high": 2003, "low": 2000, "close": 2002},
         ]
 
-    def test_pause_remains_until_verified_backfill_is_inserted(self):
-        verified = self.guard.validate_backfill(self.candles())
-        self.assertEqual(verified["status"], "VERIFIED_READ_ONLY")
-        self.assertFalse(verified["resume_allowed"])
+    def test_pause_remains_until_validated_backfill_is_inserted(self):
+        validated = self.guard.validate_backfill(self.candles())
+        self.assertEqual(validated["status"], "STRUCTURALLY_VALIDATED_READ_ONLY")
+        self.assertFalse(validated["resume_allowed"])
         self.assertTrue(self.guard.paused)
-        self.assertTrue(self.guard.acknowledge_inserted_backfill(verified))
+        self.assertTrue(self.guard.acknowledge_inserted_backfill(validated))
         self.assertFalse(self.guard.paused)
 
     def test_missing_candle_fails_closed(self):
@@ -53,13 +53,13 @@ class MarketGapGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.guard.validate_backfill(candles)
 
-    def test_cannot_acknowledge_unverified_or_changed_gap(self):
+    def test_cannot_acknowledge_unvalidated_or_changed_gap(self):
         with self.assertRaises(ValueError):
-            self.guard.acknowledge_inserted_backfill({"status": "VERIFIED_READ_ONLY"})
-        verified = self.guard.validate_backfill(self.candles())
-        verified["candles"][0]["close"] = 5000
+            self.guard.acknowledge_inserted_backfill({"status": "STRUCTURALLY_VALIDATED_READ_ONLY"})
+        validated = self.guard.validate_backfill(self.candles())
+        validated["candles"][0]["close"] = 5000
         with self.assertRaises(ValueError):
-            self.guard.acknowledge_inserted_backfill(verified)
+            self.guard.acknowledge_inserted_backfill(validated)
         self.assertTrue(self.guard.paused)
 
     def test_gap_boundaries_must_match_missing_count(self):
