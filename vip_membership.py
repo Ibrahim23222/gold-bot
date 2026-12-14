@@ -409,14 +409,19 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
                     last_error='inactive subscription detected after join approval; removal queued',
                     updated_at_utc=? WHERE telegram_id=? AND invite_link=?""",
                     (_iso(checked_at),user_id,invite_link))
-                # Approval already reached Telegram. Queue a fresh removal
-                # event even if cancellation had an older removal in flight;
-                # that older kick may have completed before this approval.
-                conn.execute("""INSERT INTO vip_membership_actions(
-                    action_key,subscription_id,telegram_id,action_type,status,available_at_utc
-                ) VALUES(?,?,?,'remove_member','pending',?)""",
-                    (f"vip:{subscription_id}:post-approval-remove:{uuid.uuid4().hex}",
-                     subscription_id,user_id,_iso(checked_at)))
+                # Approval already reached Telegram. Reuse a pending removal
+                # queued by cancellation/expiry; otherwise queue a new event.
+                # A removal already in flight may have kicked before this
+                # approval, so it must not be treated as sufficient.
+                pending_removal=conn.execute("""SELECT 1 FROM vip_membership_actions
+                    WHERE telegram_id=? AND action_type='remove_member'
+                      AND status='pending' LIMIT 1""",(user_id,)).fetchone()
+                if pending_removal is None:
+                    conn.execute("""INSERT INTO vip_membership_actions(
+                        action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+                    ) VALUES(?,?,?,'remove_member','pending',?)""",
+                        (f"vip:{subscription_id}:post-approval-remove:{uuid.uuid4().hex}",
+                         subscription_id,user_id,_iso(checked_at)))
         try:
             await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
         except Exception:
