@@ -18,7 +18,7 @@ Status: design-only. This document does not enable deletion, encryption, backup 
 | Account/profile | Telegram ID, username, first/last name, blocked status | Collect only fields needed for account support and subscription delivery; remove or anonymize when no longer needed and no active entitlement or hold remains | Owner/accounting/legal review required |
 | Payment evidence | TXID, sender/receiver addresses, amount, contract, chain status, timestamps, receiver snapshot, bounded rejection reason | Preserve minimum payment evidence; prefer structured rejection codes over free text where possible; do not place secrets or unnecessary personal details in rejection_reason | Must be set with qualified local advice before production |
 | Subscription/access | Package, start/end, status, VIP membership action | Retain while access is active and for the approved post-expiry dispute/accounting window | Owner decision required |
-| Audit/security events | Actor, action, internal target, timestamp, limited reason metadata | Append-only; avoid copying customer identifiers, secrets, TXIDs, wallet addresses, or free-form user content into details | Set a review window; do not silently delete security evidence |
+| Audit/security events | Actor, action, internal target, timestamp, limited reason metadata | Hash-chained for application-level tamper detection; not database-enforced immutable. Avoid copying customer identifiers, secrets, TXIDs, wallet addresses, or free-form user content into details | Set a review window; do not silently delete security evidence |
 | Delivery/operational records | Outbox text, Telegram message IDs, retry/error states | Keep only as long as required for reconciliation, reliability analysis, and incident review; redact provider error strings before display | Owner decision required |
 | Secrets | Bot token, integration/bootstrap secrets, backup encryption keys | Never store in database, source control, logs, or backup metadata; use a dedicated secret manager/environment injection | Rotate on exposure and on a documented schedule |
 
@@ -55,3 +55,12 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - Successful isolated restore drill and reconciliation report.
 - Monitoring for backup age, upload failures, integrity failures, and restore readiness.
 - Explicit owner approval before any production data mutation or FadeHost integration.
+
+
+## 6. Audit hash-chain limitations
+
+- Schema v11 adds a SHA-256 hash chain over the ordered audit record fields and provides an integrity-check function. New audit writes append through the chain helper and refuse to append if the latest record's own hash is invalid.
+- The integrity checker validates the complete chain and reports the first broken record. This detects ordinary row edits, deletions, insertions, and reordering that do not also rebuild the chain.
+- This is application-level tamper evidence, not tamper-proof storage. A privileged actor with direct database access can rewrite the entire chain. No external signed checkpoint or off-host immutable anchor exists yet.
+- UPDATE/DELETE are deliberately not blocked by SQLite triggers. A hard append-only rule could conflict with approved erasure, retention expiry, correction, or legal-hold workflows. Do not add those triggers until the owner approves the table-by-table retention and erasure policy.
+- The initial v11 migration hashes existing rows as a baseline. It cannot prove that historical rows were not altered before migration.
