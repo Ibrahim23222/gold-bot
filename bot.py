@@ -846,15 +846,28 @@ async def process_price(data, app):
         return
 
     if result["missing_minutes"]:
-        MARKET_GAP_GUARD.observe(result)
-        logging.critical(
-            "MARKET FEED PAUSED: provider timestamp gap detected; "
-            "missing_minutes=%s; gap_from=%s; gap_to=%s; "
-            "no synthetic candles will be generated",
-            result["missing_minutes"],
-            result["gap_from_utc"],
-            result["gap_to_utc"],
-        )
+        if MARKET_GAP_GUARD.paused:
+            # Preserve the first unresolved interval. Later gaps are diagnostic
+            # evidence only; replacing the pending interval could invalidate
+            # operator recovery and must never crash/restart the feed monitor.
+            logging.critical(
+                "ADDITIONAL MARKET FEED GAP while paused; "
+                "original_gap=%s; additional_gap_from=%s; "
+                "additional_gap_to=%s; signal generation remains paused",
+                MARKET_GAP_GUARD.pending_gap,
+                result["gap_from_utc"],
+                result["gap_to_utc"],
+            )
+        else:
+            MARKET_GAP_GUARD.observe(result)
+            logging.critical(
+                "MARKET FEED PAUSED: provider timestamp gap detected; "
+                "missing_minutes=%s; gap_from=%s; gap_to=%s; "
+                "no synthetic candles will be generated",
+                result["missing_minutes"],
+                result["gap_from_utc"],
+                result["gap_to_utc"],
+            )
         return
 
     if MARKET_GAP_GUARD.paused:
