@@ -526,3 +526,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 ### 43. Verification metadata contract documentation consistency — 2026-12-14
 - Corrected the record_chain_verification docstring, which still described provider chain-status values as preserved verbatim even though the implementation now stores only allowlisted/normalized values.
 - This is a documentation correction only; verification rules, stored data, payment status transitions, and owner confirmation requirements are unchanged.
+
+
+### 44. Payment evidence least-privilege access — 2026-12-14
+- Found that `list_payment_requests` returned complete payment rows, including TXIDs, wallet addresses, customer identifiers, and free-form rejection reason, to owner, admin, and support roles.
+- Restricted this full evidence listing to the owner role. Admin and support roles are denied; the owner console continues to work because it is owner-only. No limited support projection is exposed yet.
+- Added role-boundary regression assertions for owner/admin/support. Payment submission, TRON verification, owner confirmation, and payment state transitions are unchanged.
+- Documented the nullable `payment_requests.notes` column as unused legacy free-text storage; no writer was found. Do not populate it until a purpose and bounded format are approved.
