@@ -584,9 +584,10 @@ def reconcile_uncertain_invite(owner_telegram_id: int, action_id: int,
             (status,available,completed,error,action_id))
         if cur.rowcount!=1:
             raise ValueError("VIP reconciliation lost a concurrent update")
-        conn.execute("""INSERT INTO admin_logs(
-            admin_telegram_id,action,target_type,target_id,details,created_at
-        ) VALUES(?,?,?,?,?,?)""",
-            (owner_telegram_id,"vip_invite_delivery_reconciled","vip_membership_action",
-             str(action_id),json.dumps({"decision":decision,"reason_recorded":bool(reason.strip())},ensure_ascii=False),_iso(now)))
+        admin_database.append_audit_record(
+            conn, owner_telegram_id, "vip_invite_delivery_reconciled",
+            "vip_membership_action", str(action_id),
+            json.dumps({"decision":decision,"reason_recorded":bool(reason.strip())},ensure_ascii=False,sort_keys=True),
+            _iso(now),
+        )
         return {"action_id":action_id,"status":status,"decision":decision}
