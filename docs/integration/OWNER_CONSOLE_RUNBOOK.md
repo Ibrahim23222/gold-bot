@@ -63,3 +63,10 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - The phrase is required after selecting **Authorize retry**. A mismatch does not authorize a retry.
 - For VIP invites, inspect the customer's private chat; for report/trade notifications, inspect the exact destination channel.
 - A known invite URL or expired worker lease is not evidence that the private message was not delivered.
+
+
+## Account blocking caveat
+
+- The current owner-only block flag prevents new payment requests and blocks payment confirmation.
+- It does **not** currently revoke an existing VIP membership or stop an invite action that is already in flight.
+- Do not treat the block flag alone as proof that Telegram VIP access has been removed. The block-to-VIP revocation policy and its race-safe worker integration remain a production gate.
