@@ -304,6 +304,91 @@ class VipMembershipTests(unittest.TestCase):
         self.assertEqual(member["status"],"removed")
 
 
+    def test_owner_block_revokes_vip_and_unblock_does_not_restore_access(self):
+        invite="https://t.me/+BLOCKED_ACCOUNT_LINK"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,invite_link,status) VALUES(7001,?,?,'joined')",
+                (self.subscription_id,invite))
+            conn.execute("UPDATE vip_membership_actions SET invite_link=? WHERE action_type='create_invite'",(invite,))
+        admin_panel.set_user_blocked(9001,7001,True)
+        with admin_database.connect(self.db) as conn:
+            blocked=conn.execute("SELECT is_blocked FROM users WHERE telegram_id=7001").fetchone()["is_blocked"]
+            invite_action=conn.execute("SELECT status FROM vip_membership_actions WHERE action_type='create_invite'").fetchone()["status"]
+            removal=conn.execute("SELECT status FROM vip_membership_actions WHERE action_type='remove_member'").fetchone()
+        self.assertEqual(blocked,1)
+        self.assertEqual(invite_action,"done")
+        self.assertIsNotNone(removal)
+        self.assertEqual(removal["status"],"pending")
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"removed_blocked_account")
+        self.assertEqual([name for name,_ in bot.calls],["revoke","ban","unban"])
+        with admin_database.connect(self.db) as conn:
+            member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=7001").fetchone()
+            pending_invites=conn.execute("SELECT COUNT(*) AS total FROM vip_membership_actions WHERE action_type='create_invite' AND status IN ('pending','retryable')").fetchone()["total"]
+        self.assertEqual(member["status"],"removed")
+        self.assertEqual(pending_invites,0)
+        admin_panel.set_user_blocked(9001,7001,False)
+        with admin_database.connect(self.db) as conn:
+            pending_after_unblock=conn.execute("SELECT COUNT(*) AS total FROM vip_membership_actions WHERE action_type='create_invite' AND status IN ('pending','retryable')").fetchone()["total"]
+        self.assertEqual(pending_after_unblock,0)
+
+    def test_block_during_invite_creation_revokes_link_and_never_sends_it(self):
+        class BlockingCreateBot(FakeBot):
+            async def create_chat_invite_link(inner,**kwargs):
+                result=await super(BlockingCreateBot,inner).create_chat_invite_link(**kwargs)
+                admin_panel.set_user_blocked(9001,7001,True)
+                return result
+        bot=BlockingCreateBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"skipped_blocked_account")
+        self.assertEqual([name for name,_ in bot.calls],["create","revoke"])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status FROM vip_membership_actions WHERE action_type='create_invite'").fetchone()
+            self.assertEqual(action["status"],"done")
+
+    def test_blocked_user_join_request_is_declined(self):
+        invite="https://t.me/+BLOCKED_JOIN_LINK"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,invite_link,invite_expires_at_utc,status) VALUES(7001,?,?,?,'pending_invite')",
+                (self.subscription_id,invite,(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()))
+            conn.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=7001")
+        update=SimpleNamespace(chat_join_request=SimpleNamespace(
+            chat=SimpleNamespace(id=int(vip_membership._channel_id())),
+            from_user=SimpleNamespace(id=7001),
+            invite_link=SimpleNamespace(invite_link=invite)))
+        bot=FakeBot()
+        accepted=asyncio.run(vip_membership.handle_chat_join_request(
+            update,SimpleNamespace(bot=bot),db_path=self.db))
+        self.assertFalse(accepted)
+        self.assertEqual([name for name,_ in bot.calls],["decline"])
+
+    def test_block_during_join_approval_queues_removal_even_with_active_subscription(self):
+        invite="https://t.me/+BLOCK_DURING_APPROVAL"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,invite_link,invite_expires_at_utc,status) VALUES(7001,?,?,?,'pending_invite')",
+                (self.subscription_id,invite,(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()))
+        class BlockingApprovalBot(FakeBot):
+            async def approve_chat_join_request(inner,**kwargs):
+                await super(BlockingApprovalBot,inner).approve_chat_join_request(**kwargs)
+                with admin_database.connect(self.db) as conn:
+                    conn.execute("UPDATE users SET is_blocked=1 WHERE telegram_id=7001")
+        update=SimpleNamespace(chat_join_request=SimpleNamespace(
+            chat=SimpleNamespace(id=int(vip_membership._channel_id())),
+            from_user=SimpleNamespace(id=7001),
+            invite_link=SimpleNamespace(invite_link=invite)))
+        bot=BlockingApprovalBot()
+        accepted=asyncio.run(vip_membership.handle_chat_join_request(
+            update,SimpleNamespace(bot=bot),db_path=self.db))
+        self.assertFalse(accepted)
+        with admin_database.connect(self.db) as conn:
+            member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=7001").fetchone()
+            removal=conn.execute("SELECT status FROM vip_membership_actions WHERE action_type='remove_member'").fetchone()
+        self.assertEqual(member["status"],"manual_review")
+        self.assertIsNotNone(removal)
+        self.assertEqual(removal["status"],"pending")
+        self.assertIn("revoke",[name for name,_ in bot.calls])
+
     def _make_uncertain_invite(self, *, with_link=True):
         now=datetime.now(timezone.utc)
         with admin_database.connect(self.db) as conn:
