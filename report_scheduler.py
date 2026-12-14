@@ -307,8 +307,6 @@ def reconcile_uncertain_delivery(owner_telegram_id: int,delivery_id: int,
         ) VALUES(?,?,?,?,?,?)""",
             (owner_telegram_id,"performance_report_delivery_reconciled",
              "performance_report_delivery",str(delivery_id),
-             json.dumps({"decision":decision,"reason":reason.strip(),
-                 "telegram_message_id":telegram_message_id,
-                 "report_id":row["report_id"]},ensure_ascii=False),
+             json.dumps({"decision":decision,"reason_recorded":bool(reason.strip()),"telegram_message_id_recorded":telegram_message_id is not None},ensure_ascii=False),
              instant.isoformat()))
         return {"delivery_id":delivery_id,"status":status,"decision":decision}
