@@ -1,0 +1,80 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import admin_panel
+import admin_database
+import discount_referrals
+
+
+OWNER_SECRET="TEST_ONLY_OWNER_SECRET_FOR_DISCOUNTS_123456"
+WALLET="TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+
+
+class DiscountReferralTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.db=str(Path(self.tmp.name)/"discounts.sqlite3")
+        self.old={k:os.environ.get(k) for k in ("GOLD_AI_ADMIN_DB_PATH","GOLD_AI_OWNER_SETUP_SECRET")}
+        os.environ["GOLD_AI_ADMIN_DB_PATH"]=self.db
+        os.environ["GOLD_AI_OWNER_SETUP_SECRET"]=OWNER_SECRET
+        admin_database.init_db(self.db)
+        admin_panel.initialize_owner(123456789,OWNER_SECRET)
+        admin_panel.set_tron_receiver_address(123456789,WALLET)
+        for uid in (1001,1002,1003):
+            admin_panel.add_or_update_user(uid)
+
+    def tearDown(self):
+        for k,v in self.old.items():
+            if v is None: os.environ.pop(k,None)
+            else: os.environ[k]=v
+        self.tmp.cleanup()
+
+    def test_custom_discount_applies_once_and_prevents_stacking(self):
+        discount_referrals.create_discount_code(123456789,"SAVE20",20,max_uses=1)
+        first=discount_referrals.create_payment_request_with_discount(1001,"monthly",discount_code="save20")
+        self.assertEqual(first["amount_usdt"],"40")
+        self.assertEqual(first["discount_percent"],20)
+        with self.assertRaises(ValueError):
+            discount_referrals.create_payment_request_with_discount(1002,"monthly",discount_code="SAVE20")
+        with self.assertRaises(ValueError):
+            discount_referrals.create_payment_request_with_discount(1001,"monthly",discount_code="SAVE20",referral_reward_code="REFTEST")
+
+    def test_referral_code_rewards_both_people_only_after_owner_confirms(self):
+        code=discount_referrals.get_or_create_referral_code(1001)
+        referral=discount_referrals.register_referral_by_code(1002,code)
+        self.assertEqual(referral["status"],"pending")
+        with admin_panel.db_session() as conn:
+            conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
+                VALUES(?,?,?,20)""",(referral["id"],1003,"NOT-USED",20))
+        rewards=discount_referrals.list_referral_rewards(1002)
+        self.assertEqual(rewards,[])
+        with admin_panel.db_session() as conn:
+            conn.execute("UPDATE referrals SET status='rewarded' WHERE id=?",(referral["id"],))
+        with self.assertRaises(ValueError):
+            discount_referrals.register_referral_by_code(1002,code)
+
+    def test_referral_reward_is_single_use_and_not_stackable(self):
+        code=discount_referrals.get_or_create_referral_code(1001)
+        referral=discount_referrals.register_referral_by_code(1002,code)
+        with admin_panel.db_session() as conn:
+            conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
+                VALUES(?,?,?,20)""",(referral["id"],1002,"REF-ABC123",20))
+        request=discount_referrals.create_payment_request_with_discount(1002,"quarterly",referral_reward_code="REF-ABC123")
+        self.assertEqual(request["amount_usdt"],"88")
+        with self.assertRaises(ValueError):
+            discount_referrals.create_payment_request_with_discount(1002,"quarterly",referral_reward_code="REF-ABC123")
+
+    def test_self_referral_and_referral_after_existing_subscription_are_rejected(self):
+        code=discount_referrals.get_or_create_referral_code(1001)
+        with self.assertRaises(ValueError):
+            discount_referrals.register_referral_by_code(1001,code)
+        with admin_panel.db_session() as conn:
+            conn.execute("INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) VALUES(1003,'manual','2026-01-01T00:00:00+00:00','2027-01-01T00:00:00+00:00','active')")
+        with self.assertRaises(ValueError):
+            discount_referrals.register_referral_by_code(1003,code)
+
+
+if __name__=="__main__":
+    unittest.main()
