@@ -13,6 +13,12 @@ import vip_membership
 import report_scheduler
 import trade_outbox
 
+RETRY_CONFIRMATION_TEXT = "أؤكد أنني فحصت القناة وتأكدت أن الرسالة غير موجودة"
+
+
+def _retry_confirmation_matches(value: Any) -> bool:
+    return isinstance(value,str) and value.strip()==RETRY_CONFIRMATION_TEXT
+
 
 def _is_owner(update: Any, owner_telegram_id: int) -> bool:
     user=getattr(update,"effective_user",None)
@@ -186,11 +192,9 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     f"أدخل رقم رسالة Telegram للإشعار #{target_id} بعد التأكد من وجوده في القناة المستهدفة.")
                 return
             if kind=="trade" and decision=="retry":
-                result=trade_outbox.authorize_uncertain_retry(
-                    owner_telegram_id,target_id,"I_CONFIRMED_NOT_SENT",
-                    "Owner inspected the target channel and confirmed the trade notification is absent")
+                context.user_data["owner_console_trade_retry_id"]=target_id
                 await query.edit_message_text(
-                    f"تم السماح بإعادة محاولة الإشعار #{target_id} بعد تحققك. الحالة: {result['status']}")
+                    f"قبل إعادة محاولة الإشعار #{target_id}، افحص القناة المستهدفة ثم اكتب العبارة حرفياً:\n{RETRY_CONFIRMATION_TEXT}")
                 return
             if kind=="report" and decision=="sent":
                 context.user_data.pop("owner_console_trade_sent_id",None)
@@ -200,21 +204,21 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     f"أدخل رقم رسالة Telegram للتقرير #{target_id} بعد التأكد من وجودها في القناة.")
                 return
             if kind=="report" and decision=="retry":
-                result=report_scheduler.reconcile_uncertain_delivery(
-                    owner_telegram_id,target_id,"retry",
-                    "Owner inspected the target channel and confirmed no report message exists")
+                context.user_data["owner_console_report_retry_id"]=target_id
                 await query.edit_message_text(
-                    f"تم السماح بإعادة محاولة التقرير #{target_id} بعد تحققك. الحالة: {result['status']}")
+                    f"قبل إعادة محاولة التقرير #{target_id}، افحص القناة المستهدفة ثم اكتب العبارة حرفياً:\n{RETRY_CONFIRMATION_TEXT}")
                 return
-            if kind=="vip" and decision in {"delivered","retry"}:
-                reason=("Owner verified the private Telegram message was delivered"
-                        if decision=="delivered"
-                        else "Owner inspected the chat and confirmed the message was not delivered")
+            if kind=="vip" and decision=="delivered":
                 result=vip_membership.reconcile_uncertain_invite(
-                    owner_telegram_id,target_id,decision,reason)
-                text=("تم تسجيل وصول الرسالة بعد تحققك." if decision=="delivered"
-                      else "تم السماح بمحاولة واحدة بعد تحققك؛ لن تحدث إعادة تلقائية دون هذا القرار.")
-                await query.edit_message_text(f"{text}\nحالة الإجراء: {result['status']}")
+                    owner_telegram_id,target_id,decision,
+                    "Owner verified the private Telegram message was delivered")
+                await query.edit_message_text(
+                    f"تم تسجيل وصول الرسالة بعد تحققك.\\nحالة الإجراء: {result['status']}")
+                return
+            if kind=="vip" and decision=="retry":
+                context.user_data["owner_console_vip_retry_id"]=target_id
+                await query.edit_message_text(
+                    f"قبل إعادة إرسال دعوة VIP #{target_id}، افحص محادثة العميل الخاصة ثم اكتب العبارة حرفياً:\n{RETRY_CONFIRMATION_TEXT}")
                 return
             raise ValueError("إجراء غير معروف")
         except Exception as exc:
@@ -222,6 +226,40 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
 
     async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
         if not _is_owner(update,owner_telegram_id):
+            return
+        raw=(update.effective_message.text or "").strip()
+        retry_keys=(
+            ("owner_console_trade_retry_id","trade"),
+            ("owner_console_report_retry_id","report"),
+            ("owner_console_vip_retry_id","vip"),
+        )
+        pending_retry=next(((key,kind) for key,kind in retry_keys
+                            if context.user_data.get(key) is not None),None)
+        if pending_retry is not None:
+            key,kind=pending_retry
+            if not _retry_confirmation_matches(raw):
+                await update.effective_message.reply_text(
+                    "لم تتطابق العبارة. لم تُنفذ إعادة الإرسال. أعد كتابة العبارة المطلوبة حرفياً.")
+                return
+            target_id=context.user_data.pop(key)
+            try:
+                if kind=="trade":
+                    result=trade_outbox.authorize_uncertain_retry(
+                        owner_telegram_id,target_id,"I_CONFIRMED_NOT_SENT",
+                        "Owner manually inspected the target channel and confirmed the message is absent")
+                elif kind=="report":
+                    result=report_scheduler.reconcile_uncertain_delivery(
+                        owner_telegram_id,target_id,"retry",
+                        "Owner manually inspected the target channel and confirmed the report is absent")
+                else:
+                    result=vip_membership.reconcile_uncertain_invite(
+                        owner_telegram_id,target_id,"retry",
+                        "Owner manually inspected the private chat and confirmed the invite message is absent")
+                await update.effective_message.reply_text(
+                    f"تم تسجيل موافقتك اليدوية. الحالة: {result['status']}")
+            except Exception:
+                await update.effective_message.reply_text(
+                    "تعذر تنفيذ إعادة المحاولة. راجع السجل التشغيلي الداخلي.")
             return
         trade_id=context.user_data.get("owner_console_trade_sent_id")
         if trade_id is not None:
