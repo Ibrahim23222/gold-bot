@@ -27,6 +27,13 @@ def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+def _parse_utc(value: str) -> datetime:
+    parsed=datetime.fromisoformat(value.replace("Z","+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("Timestamp must include timezone")
+    return parsed.astimezone(UTC)
+
+
 def _channel_id() -> int:
     try:
         return int(VIP_CHANNEL)
@@ -119,7 +126,7 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
     with admin_database.connect(db_path) as conn:
         sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
             WHERE id=? AND telegram_id=?""",(action["subscription_id"],action["telegram_id"])).fetchone()
-        if sub is None or sub["status"]!="active" or sub["ends_at_utc"]<=_iso(_now()):
+        if sub is None or sub["status"]!="active" or _parse_utc(sub["ends_at_utc"])<=_now():
             _mark_done(action,db_path=db_path)
             return "skipped_inactive_subscription"
         member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=?",(action["telegram_id"],)).fetchone()
@@ -227,16 +234,21 @@ async def handle_chat_join_request(update: Any, context: Any, *, db_path: Option
     bot=context.bot
     valid=False
     if chat_id==channel and isinstance(invite_link,str):
-        now=_iso(_now())
+        now_dt=_now()
         with admin_database.connect(db_path) as conn:
             row=conn.execute("""SELECT m.*,s.status AS subscription_status,
                 s.starts_at_utc,s.ends_at_utc FROM vip_memberships m
                 JOIN subscriptions s ON s.id=m.subscription_id
                 WHERE m.invite_link=? AND m.telegram_id=?""",(invite_link,user_id)).fetchone()
-            valid=bool(row and row["status"]=="pending_invite"
-                and row["subscription_status"]=="active"
-                and row["starts_at_utc"]<=now and row["ends_at_utc"]>now
-                and row["invite_expires_at_utc"] and row["invite_expires_at_utc"]>now)
+            try:
+                valid=bool(row and row["status"]=="pending_invite"
+                    and row["subscription_status"]=="active"
+                    and _parse_utc(row["starts_at_utc"])<=now_dt
+                    and _parse_utc(row["ends_at_utc"])>now_dt
+                    and row["invite_expires_at_utc"]
+                    and _parse_utc(row["invite_expires_at_utc"])>now_dt)
+            except (TypeError,ValueError):
+                valid=False
     if valid:
         await bot.approve_chat_join_request(chat_id=channel,user_id=user_id)
         with admin_database.connect(db_path) as conn:
