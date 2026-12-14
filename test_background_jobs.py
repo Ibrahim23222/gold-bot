@@ -86,6 +86,9 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(result["expired_payment_requests"],0)
         self.assertEqual(result["membership_actions"]["errors"],0)
         self.assertEqual(result["trade_notifications"]["sent"],0)
+        self.assertEqual(result["performance_reports"]["scheduled"],6)
+        self.assertEqual(result["performance_reports"]["deliveries"]["sent"],6)
+        self.assertEqual(len(FakeBot().calls),0)
         self.assertEqual(result["synced_entry_publications"],0)
 
     def test_permanent_telegram_error_is_dead(self):
