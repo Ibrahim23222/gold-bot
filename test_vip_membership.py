@@ -1,4 +1,5 @@
 import asyncio
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -42,6 +43,8 @@ class VipMembershipTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.db=str(Path(self.tmp.name)/"vip.sqlite3")
+        self.old_db_env=os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+        os.environ["GOLD_AI_ADMIN_DB_PATH"]=self.db
         admin_database.init_db(self.db)
         with admin_database.connect(self.db) as conn:
             conn.execute("INSERT INTO admins(telegram_id,role,is_active) VALUES(9001,'owner',1)")
@@ -55,6 +58,10 @@ class VipMembershipTests(unittest.TestCase):
             self.subscription_id=sub_id
 
     def tearDown(self):
+        if self.old_db_env is None:
+            os.environ.pop("GOLD_AI_ADMIN_DB_PATH",None)
+        else:
+            os.environ["GOLD_AI_ADMIN_DB_PATH"]=self.old_db_env
         self.tmp.cleanup()
 
 
