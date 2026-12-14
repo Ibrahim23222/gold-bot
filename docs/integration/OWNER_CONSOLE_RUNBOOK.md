@@ -93,6 +93,7 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - If an owner-authorized VIP invite retry reaches the worker after its subscription has become inactive, the worker attempts to revoke the saved invite link before completing the action.
 - On successful revocation, the saved URL and expiry are cleared from both the action and matching membership record.
 - If Telegram rejects/fails the revocation, the action remains `uncertain` so it stays visible in the owner's invite-review queue, records a fixed manual-review warning, and a pending membership is moved to `manual_review`. The link remains stored for controlled operator follow-up; it is not sent again automatically. The inactive subscription prevents the console from offering a retry.
+- On a definite Telegram rate-limit response, a retry may reuse the saved invite only while its recorded expiry is still in the future. If the worker resumes after expiry, it revokes/clears the old URL and creates a fresh 24-hour join-request link. If the saved expiry is missing or malformed, the action is quarantined as uncertain and no URL is sent.
 - This is covered by mocked tests on the development branch. It does not prove real Telegram revocation behavior or production worker operation.
 
 
