@@ -307,9 +307,10 @@ def submit_payment_txid(telegram_id,payment_request_id,txid):
         if cur.rowcount!=1: raise ValueError("Payment request could not be updated.")
     return True
 def list_payment_requests(admin_telegram_id,status=None,limit=100):
+    """Return full payment evidence only to the owner account."""
     limit=max(1,min(int(limit),500))
     with db_session() as c:
-        require_admin(c,admin_telegram_id)
+        require_admin(c,admin_telegram_id,True)
         sql="SELECT p.*,u.username,u.first_name,u.last_name FROM payment_requests p LEFT JOIN users u ON u.telegram_id=p.telegram_id"
         if status: rows=c.execute(sql+" WHERE p.status=? ORDER BY p.submitted_at DESC LIMIT ?",(status,limit)).fetchall()
         else: rows=c.execute(sql+" ORDER BY p.submitted_at DESC LIMIT ?",(limit,)).fetchall()
