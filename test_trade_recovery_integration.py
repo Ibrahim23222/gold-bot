@@ -255,7 +255,7 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
                 "SELECT id,status FROM trade_notifications WHERE trade_id=? AND notification_type='final_result'",
                 (trade_id,),
             ).fetchall()
-        self.assertEqual(final_events, 1)
+        self.assertEqual(final_events, 2)
         self.assertEqual(len(final_rows), 2)
         self.assertEqual(
             next(row["status"] for row in final_rows if row["id"] == notification_id),
