@@ -35,8 +35,8 @@ class PerformanceReportTests(unittest.TestCase):
         ws,we=performance_reports.period_bounds("weekly",now)
         self.assertEqual((ws.astimezone(ZoneInfo('Asia/Riyadh')).weekday(),we-ws),(6,timedelta(days=7)))
         ms,me=performance_reports.period_bounds("monthly",now)
-        self.assertEqual(ms.day,1)
-        self.assertEqual(me.day,1)
+        self.assertEqual(ms.astimezone(ZoneInfo('Asia/Riyadh')).day,1)
+        self.assertEqual(me.astimezone(ZoneInfo('Asia/Riyadh')).day,1)
 
     def test_tp1_be_counts_as_win_and_channel_scope_is_respected(self):
         self.add_closed("win","TP1_BE",10,"2026-12-14T10:00:00+00:00","vip")
