@@ -207,6 +207,8 @@ def list_backups(backup_dir: str) -> list[dict]:
         try:
             info = _validate_sqlite(str(path))
             items.append({"path": str(path), **info})
-        except (OSError, ValueError, sqlite3.DatabaseError) as exc:
-            items.append({"path": str(path), "valid": False, "error": str(exc)})
+        except (OSError, ValueError, sqlite3.DatabaseError):
+            # Do not expose filesystem paths or raw SQLite/provider diagnostics.
+            items.append({"path": str(path), "valid": False,
+                          "error": "Backup validation failed; inspect protected operator logs"})
     return items
