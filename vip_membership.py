@@ -199,21 +199,27 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                         chat_id=channel,invite_link=stale_link)
                 except Exception:
                     revoke_failed=True
-            _mark_done(action,db_path=db_path)
             with admin_database.connect(db_path) as conn:
+                conn.execute("BEGIN IMMEDIATE")
                 if revoke_failed:
-                    conn.execute("""UPDATE vip_membership_actions
-                        SET last_error='inactive subscription; invite link revocation requires manual review'
-                        WHERE id=?""",(action["id"],))
+                    # Keep the action visible to the owner's uncertain-invite
+                    # queue; marking it done would hide an unreconciled live URL.
+                    conn.execute("""UPDATE vip_membership_actions SET status='uncertain',
+                        completed_at_utc=NULL,claim_token=NULL,lease_until_utc=NULL,
+                        last_error='inactive subscription; invite link revocation requires manual review'
+                        WHERE id=? AND claim_token=?""",
+                        (action["id"],action["claim_token"]))
                     conn.execute("""UPDATE vip_memberships SET status=CASE
                         WHEN status='pending_invite' THEN 'manual_review' ELSE status END,
                         last_error='inactive subscription; invite link revocation requires manual review',
                         updated_at_utc=? WHERE telegram_id=? AND invite_link=?""",
                         (_iso(_now()),action["telegram_id"],stale_link))
                 else:
-                    conn.execute("""UPDATE vip_membership_actions
-                        SET invite_link=NULL,invite_expires_at_utc=NULL
-                        WHERE id=?""",(action["id"],))
+                    conn.execute("""UPDATE vip_membership_actions SET status='done',
+                        completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL,
+                        invite_link=NULL,invite_expires_at_utc=NULL
+                        WHERE id=? AND claim_token=?""",
+                        (_iso(_now()),action["id"],action["claim_token"]))
                     if stale_link:
                         conn.execute("""UPDATE vip_memberships SET invite_link=NULL,
                             invite_expires_at_utc=NULL,updated_at_utc=?
