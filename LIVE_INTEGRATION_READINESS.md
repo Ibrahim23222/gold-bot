@@ -479,3 +479,13 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - admin_database schema includes a generic notifications table with message and error columns. No active writer was found in the reviewed payment, owner-console, VIP, report, background-job, and trade modules. Any future writer must define data minimization, safe error handling, owner visibility, and retention before activation.
 - Updated docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md to include both findings. No schema, payment behavior, retention duration, or deletion behavior was changed.
 - Existing admin_logs immutability remains application-convention only; database-enforced immutability and off-host immutable archiving remain deferred until retention and erasure policy is approved.
+
+
+### 38. Audit hash-chain integrity foundation — 2026-12-14
+
+- Admin database schema is now v11. admin_logs receives previous_hash and audit_hash fields. Existing rows are backfilled in ID order during the transactional v10-to-v11 migration; this creates a baseline only and cannot prove historical pre-migration integrity.
+- New audit writes route through admin_database.append_audit_record, which links each row to the prior digest and hashes canonical record fields with SHA-256. It checks the latest row's own digest before appending.
+- admin_database.audit_log_integrity_check verifies the full chain and reports the first failing record ID. This is application-level tamper evidence, not tamper-proof storage: a privileged database actor could rewrite the whole chain.
+- No SQLite UPDATE/DELETE triggers were added. Deletion remains technically possible pending an approved retention/erasure policy; no external signed checkpoint or off-host immutable anchor exists.
+- Added tests for normal chain verification, changed-record detection, deleted-middle-record detection, and refusing to append after a modified latest record. CI validation is pending on the resulting branch head.
+- No production database was migrated, no FadeHost changes were made, and no audit data was deleted.
