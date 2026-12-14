@@ -230,19 +230,20 @@ def load_historical_candles():
         if bar["isOpen"]:
             continue
 
-        candle_time = datetime.fromisoformat(
-            bar["openTime"].replace("Z", "+00:00")
-        )
-
-        if candle_time.tzinfo is None:
-
-            candle_time = candle_time.replace(
-                tzinfo=timezone.utc
+        try:
+            candle_time = datetime.fromisoformat(
+                bar["openTime"].replace("Z", "+00:00")
             )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise RuntimeError("BiQuote returned an invalid candle timestamp") from exc
 
-        candle_time = candle_time.astimezone(
-            timezone.utc
-        ).replace(second=0, microsecond=0)
+        if candle_time.tzinfo is None or candle_time.utcoffset() is None:
+            raise RuntimeError("BiQuote candle timestamp must include a timezone")
+
+        if candle_time.second or candle_time.microsecond:
+            raise RuntimeError("BiQuote candle timestamp must align to a UTC minute")
+
+        candle_time = candle_time.astimezone(timezone.utc)
 
         values = {
             "open": float(bar["open"]),
