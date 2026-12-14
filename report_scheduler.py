@@ -16,7 +16,7 @@ from config import PUBLIC_CHANNEL, VIP_CHANNEL
 
 UTC=timezone.utc
 SAUDI=ZoneInfo("Asia/Riyadh")
-_SAFE_EXCEPTION_TYPES={"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimedOut","NetworkError","TelegramError"}
+_SAFE_EXCEPTION_TYPES={"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimeoutError","ConnectionError","TimedOut","NetworkError","TelegramError"}
 
 
 def _safe_delivery_error(error: Any) -> str:
