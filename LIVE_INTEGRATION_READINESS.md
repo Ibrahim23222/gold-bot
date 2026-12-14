@@ -91,11 +91,11 @@ The read-only legacy validator now checks:
 
 A separate `state_reconciliation.py` compares a validated legacy preview with caller-supplied ledger snapshots. It detects missing/multiple open trades, static trade mismatches, and runtime-state mismatches. It is read-only and always returns `migration_allowed: false`; even a complete match is preview-only and requires human approval.
 
-Important limitation found in the original live `bot.py`: if `active_trade` is a dictionary but lacks required fields, `load_state()` logs an error and continues without restoring the trade. It may then run as if no trade is active. The importer prevents accepting such a state, but the live loader has not been changed.
+Important limitation found in the original live `bot.py`: if `active_trade` is a dictionary but lacks required fields, `load_state()` logs an error and continues without restoring the trade. It may then run as if no trade is active. The importer prevents accepting such a state, but the live loader has not been changed. A separate startup_guard.py preflight now blocks missing state by default and blocks malformed/incomplete state; it allows a fresh install only through an explicit allow_missing=True operator choice. It is not wired into bot.py.
 
 Required before integration:
 - Obtain a sanitized copy of the actual FadeHost state JSON and run the validator against it; synthetic unit tests do not establish compatibility with the production file.
-- Fix the live startup path to fail closed on malformed, incomplete, or conflicting state; never start signal generation when an active trade may have been lost.
+- Wire the new startup_guard.py preflight into the live startup path only after reviewing the exact production state path and first-run policy. The preflight is tested but not wired into bot.py; no live startup behavior has changed.
 - Reconcile the JSON trade with SQLite trade, protection stage, candle identity, channel message IDs, and last-signal marker.
 - Prove restart recovery and duplicate-signal prevention before switching the source of truth.
 - Keep a tested rollback path to the existing state file.
