@@ -509,8 +509,12 @@ def verify_transfer_safely(**kwargs: Any) -> VerificationResult:
     txid = kwargs.get("txid", "")
     try:
         return verify_transfer(**kwargs)
-    except NotYetSolidifiedError as exc:
-        return VerificationResult(status="needs_review", reason=str(exc), txid=str(txid))
+    except NotYetSolidifiedError:
+        return VerificationResult(
+            status="needs_review",
+            reason="Transaction is not yet solidified; manual review is required",
+            txid=str(txid),
+        )
     except ProviderError:
         # Provider error bodies are untrusted and may contain echoed request
         # data or operational details. Keep the customer/owner-facing result
@@ -520,10 +524,18 @@ def verify_transfer_safely(**kwargs: Any) -> VerificationResult:
             reason="TRON provider could not complete verification; manual review is required",
             txid=str(txid),
         )
-    except RejectedTransferError as exc:
-        return VerificationResult(status="rejected", reason=str(exc), txid=str(txid))
-    except InvalidInputError as exc:
-        return VerificationResult(status="rejected", reason=f"Invalid input: {exc}", txid=str(txid))
+    except RejectedTransferError:
+        return VerificationResult(
+            status="rejected",
+            reason="Transfer did not satisfy the required verification checks",
+            txid=str(txid),
+        )
+    except InvalidInputError:
+        return VerificationResult(
+            status="rejected",
+            reason="Invalid verification input",
+            txid=str(txid),
+        )
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
         return VerificationResult(
             status="provider_error",
