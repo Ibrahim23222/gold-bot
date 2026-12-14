@@ -59,6 +59,9 @@ def validate_legacy_state(state: Any) -> dict:
         missing = set(REQUIRED_TRADE_KEYS) - set(trade)
         if missing:
             raise ValueError(f"Active trade is incomplete: {sorted(missing)}")
+        unknown_trade_keys = set(trade) - set(REQUIRED_TRADE_KEYS)
+        if unknown_trade_keys:
+            raise ValueError(f"Unknown active-trade state keys: {sorted(unknown_trade_keys)}")
         if trade["direction"] not in {"BUY", "SELL"}:
             raise ValueError("Invalid active trade direction")
 
