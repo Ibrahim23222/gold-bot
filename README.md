@@ -7,10 +7,11 @@ Telegram XAUUSD signal bot.
 All new payment, administration, ledger, reporting, and backup modules in this branch remain isolated from the live trading bot. `bot.py` is unchanged.
 
 ### Included
-- Admin database schema v6 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly report support, discount/referral schema foundations, durable notification outbox, and append-only trade events.
-- Admin backend candidate with owner-only blocking, payment rejection, subscription extension and cancellation.
-- Read-only TRON USDT verifier and authenticated adapter. Verification does not activate a subscription; owner confirmation remains mandatory.
+- Admin database schema v8 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly report support, discount/referral schema foundations, durable notification outbox, and append-only trade events.
+- Admin backend candidate with owner-only blocking, payment rejection, subscription extension and cancellation; discounted payments are checked against the official base price and exact net amount.
+- Read-only TRON USDT verifier and authenticated adapter. Discounted payments are verified against their net amount; verification does not activate a subscription, and owner confirmation remains mandatory.
 - Idempotent trade ledger primitives for signal identity, lifecycle events, channel publication records, and one-time final outcomes.
+- One-use custom discounts, one non-stackable referral reward per customer, and 20% rewards for both referrer and new customer after owner-confirmed payment. Rejected/expired payment requests release reserved discounts.
 - Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi `Asia/Riyadh` calendar. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, permissions, and retention controls.
 
@@ -19,7 +20,7 @@ All new payment, administration, ledger, reporting, and backup modules in this b
 Python 3.10+:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py
 python -m unittest discover -v
 ```
 
