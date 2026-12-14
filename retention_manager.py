@@ -142,6 +142,18 @@ def _build_plan(conn, instant: datetime) -> dict:
         if not _is_held(conn, "trade_notification", row["id"], row["trade_id"]):
             message_candidates.append(int(row["id"]))
 
+    metadata_cutoff = _iso(instant - timedelta(days=365))
+    metadata_candidates = []
+    for row in conn.execute(
+        "SELECT id,trade_id,message_text FROM trade_notifications "
+        "WHERE status='sent' AND sent_at_utc IS NOT NULL AND sent_at_utc<=? "
+        "ORDER BY id", (metadata_cutoff,)
+    ).fetchall():
+        notification_id = int(row["id"])
+        if notification_id in message_candidates or not row["message_text"]:
+            if not _is_held(conn, "trade_notification", notification_id, row["trade_id"]):
+                metadata_candidates.append(notification_id)
+
     trade_candidates = []
     trade_blocked_by_outbox = []
     for row in conn.execute(
@@ -153,24 +165,32 @@ def _build_plan(conn, instant: datetime) -> dict:
         trade_id = int(row["id"])
         if _is_held(conn, "trade", trade_id):
             continue
-        child = conn.execute(
-            "SELECT 1 FROM trade_notifications WHERE trade_id=? LIMIT 1", (trade_id,)
-        ).fetchone()
-        if child:
+        children = conn.execute(
+            "SELECT id FROM trade_notifications WHERE trade_id=?", (trade_id,)
+        ).fetchall()
+        blockers = [int(child["id"]) for child in children
+                    if int(child["id"]) not in metadata_candidates]
+        if blockers:
             trade_blocked_by_outbox.append(trade_id)
         else:
             trade_candidates.append(trade_id)
 
     return {
         "read_only": True,
-        "cutoffs_utc": {"outbox_text_45_days": outbox_cutoff, "closed_trade_365_days": trade_cutoff},
+        "cutoffs_utc": {
+            "outbox_text_45_days": outbox_cutoff,
+            "outbox_metadata_365_days": metadata_cutoff,
+            "closed_trade_365_days": trade_cutoff,
+        },
         "erase_outbox_message_text_ids": message_candidates,
+        "delete_outbox_metadata_ids": metadata_candidates,
         "delete_closed_trade_ids": trade_candidates,
         "trades_retained_pending_outbox_metadata": trade_blocked_by_outbox,
         "audit_logs": "retained: hash-chain checkpoint/segmented-chain design is not implemented",
         "payment_requests": "retained: payment evidence and statutory retention mapping require separate verified workflow",
         "customer_profiles": "retained: foreign-key-safe anonymization workflow is not implemented",
-        "other_data_classes": "retained: table/column mapping is not yet approved for automated erasure",
+        "subscriptions_referrals_discounts_vip": "retained: linked records require a separately approved FK-safe lifecycle",
+        "backup_data": "retained: encrypted backup and restore lifecycle is not implemented",
     }
 
 
@@ -182,6 +202,7 @@ def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
         plan = _build_plan(conn, instant)
         summary = {
             "erase_outbox_message_text": len(plan["erase_outbox_message_text_ids"]),
+            "delete_outbox_metadata": len(plan["delete_outbox_metadata_ids"]),
             "delete_closed_trades": len(plan["delete_closed_trade_ids"]),
             "trades_blocked_by_outbox_metadata": len(plan["trades_retained_pending_outbox_metadata"]),
         }
@@ -217,6 +238,7 @@ def apply_test_retention(*, db_path: str, environment: str,
         _ensure_schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         plan = _build_plan(conn, instant)
+        erased_text = 0
         for notification_id in plan["erase_outbox_message_text_ids"]:
             row = conn.execute(
                 "SELECT trade_id FROM trade_notifications WHERE id=? AND status='sent' "
@@ -225,11 +247,31 @@ def apply_test_retention(*, db_path: str, environment: str,
             ).fetchone()
             if row is None or _is_held(conn, "trade_notification", notification_id, row["trade_id"]):
                 continue
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE trade_notifications SET message_text='' "
                 "WHERE id=? AND status='sent' AND sent_at_utc<=? AND message_text!=''",
                 (notification_id, plan["cutoffs_utc"]["outbox_text_45_days"]),
             )
+            erased_text += cur.rowcount
+        deleted_metadata = 0
+        for notification_id in plan["delete_outbox_metadata_ids"]:
+            row = conn.execute(
+                "SELECT trade_id,status,sent_at_utc,message_text FROM trade_notifications WHERE id=?",
+                (notification_id,),
+            ).fetchone()
+            if (row is None or row["status"] != "sent" or not row["sent_at_utc"]
+                    or row["sent_at_utc"] > plan["cutoffs_utc"]["outbox_metadata_365_days"]
+                    or row["message_text"]):
+                continue
+            if _is_held(conn, "trade_notification", notification_id, row["trade_id"]):
+                continue
+            cur = conn.execute(
+                "DELETE FROM trade_notifications WHERE id=? AND status='sent' "
+                "AND sent_at_utc<=? AND message_text=''",
+                (notification_id, plan["cutoffs_utc"]["outbox_metadata_365_days"]),
+            )
+            deleted_metadata += cur.rowcount
+
         deleted_trades = 0
         for trade_id in plan["delete_closed_trade_ids"]:
             # Recheck the state and dependencies under the same write transaction.
@@ -252,7 +294,8 @@ def apply_test_retention(*, db_path: str, environment: str,
             )
             deleted_trades += cur.rowcount
         summary = {
-            "outbox_message_text_erased": len(plan["erase_outbox_message_text_ids"]),
+            "outbox_message_text_erased": erased_text,
+            "outbox_metadata_deleted": deleted_metadata,
             "closed_trades_deleted": deleted_trades,
         }
         conn.execute(
