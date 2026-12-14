@@ -50,6 +50,7 @@ def validate_legacy_state(state: Any) -> dict:
         raise ValueError(f"Unknown top-level state keys: {sorted(unknown)}")
     if "active_trade" not in state or "last_signal_candle" not in state:
         raise ValueError("Required top-level state fields are missing")
+
     trade = state["active_trade"]
     normalized_trade = None
     if trade is not None:
@@ -60,6 +61,7 @@ def validate_legacy_state(state: Any) -> dict:
             raise ValueError(f"Active trade is incomplete: {sorted(missing)}")
         if trade["direction"] not in {"BUY", "SELL"}:
             raise ValueError("Invalid active trade direction")
+
         entry = _price(trade["entry"], "entry")
         stop = _price(trade["stop_loss"], "stop_loss")
         current_stop = _price(trade["current_stop"], "current_stop")
@@ -73,18 +75,27 @@ def validate_legacy_state(state: Any) -> dict:
         if not isinstance(targets, list) or len(targets) != 3:
             raise ValueError("targets must contain exactly three prices")
         target_values = [_price(v, "targets") for v in targets]
+
         if trade["direction"] == "BUY":
             if not stop < entry < target_values[0] < target_values[1] < target_values[2]:
                 raise ValueError("BUY stop/entry/targets ordering is inconsistent")
+            expected_stops = (stop, entry, target_values[0])
         else:
             if not stop > entry > target_values[0] > target_values[1] > target_values[2]:
                 raise ValueError("SELL stop/entry/targets ordering is inconsistent")
+            expected_stops = (stop, entry, target_values[0])
+
         next_target = trade["next_target"]
         protection = trade["protection_stage"]
-        if isinstance(next_target, bool) or not isinstance(next_target, int) or not 0 <= next_target <= 3:
-            raise ValueError("next_target must be an integer from 0 to 3")
-        if isinstance(protection, bool) or not isinstance(protection, int) or protection < 0:
-            raise ValueError("protection_stage must be a non-negative integer")
+        if isinstance(next_target, bool) or not isinstance(next_target, int) or not 0 <= next_target <= 2:
+            raise ValueError("next_target must be an integer from 0 to 2 in persisted active state")
+        if isinstance(protection, bool) or not isinstance(protection, int) or not 0 <= protection <= 2:
+            raise ValueError("protection_stage must be an integer from 0 to 2")
+        if next_target != protection:
+            raise ValueError("next_target and protection_stage are inconsistent")
+        if not math.isclose(current_stop, expected_stops[protection], rel_tol=0.0, abs_tol=1e-8):
+            raise ValueError("current_stop does not match the saved protection stage")
+
         ids = trade["message_ids"]
         if not isinstance(ids, dict):
             raise ValueError("message_ids must be an object")
@@ -95,6 +106,7 @@ def validate_legacy_state(state: Any) -> dict:
             if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
                 raise ValueError("Telegram message IDs must be positive integers")
             normalized_ids[channel] = message_id
+
         normalized_trade = {
             "direction": trade["direction"], "entry": entry,
             "entry_zone": [low, high], "stop_loss": stop,
@@ -102,9 +114,13 @@ def validate_legacy_state(state: Any) -> dict:
             "next_target": next_target, "protection_stage": protection,
             "message_ids": normalized_ids,
         }
+
     last_candle = state["last_signal_candle"]
     if last_candle is not None:
         last_candle = _aware_iso(last_candle, "last_signal_candle")
+    if normalized_trade is not None and last_candle is None:
+        raise ValueError("An active trade requires last_signal_candle for duplicate-signal protection")
+
     count = state.get("public_signals_sent", 0)
     if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 2:
         raise ValueError("public_signals_sent must be an integer from 0 to 2")
@@ -116,6 +132,9 @@ def validate_legacy_state(state: Any) -> dict:
             day = date.fromisoformat(day).isoformat()
         except ValueError as exc:
             raise ValueError("public_signals_date must be an ISO date") from exc
+    if count > 0 and day is None:
+        raise ValueError("public_signals_date is required when public_signals_sent is non-zero")
+
     return {
         "active_trade": normalized_trade,
         "last_signal_candle": last_candle,
