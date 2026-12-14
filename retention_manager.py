@@ -154,6 +154,35 @@ def _build_plan(conn, instant: datetime) -> dict:
             if not _is_held(conn, "trade_notification", notification_id, row["trade_id"]):
                 metadata_candidates.append(notification_id)
 
+    # No-TXID rejected/expired requests may enter an owner-review queue
+    # after six months. This is review-only: no payment row is deleted here.
+    payment_review_cutoff = _iso(instant - timedelta(days=183))
+    payment_review_candidates = []
+    payment_review_blocked_by_references = []
+    payment_rows = conn.execute(
+        "SELECT id,telegram_id FROM payment_requests "
+        "WHERE status IN ('rejected','expired') AND (txid IS NULL OR trim(txid)='') "
+        "AND resolved_at_utc IS NOT NULL AND resolved_at_utc<=? ORDER BY id",
+        (payment_review_cutoff,),
+    ).fetchall()
+    for payment in payment_rows:
+        payment_id = int(payment["id"])
+        user_id = int(payment["telegram_id"])
+        if (_is_held(conn, "payment_request", payment_id)
+                or _is_held(conn, "user", user_id)):
+            continue
+        referenced = conn.execute(
+            "SELECT 1 FROM subscriptions WHERE payment_request_id=? "
+            "UNION ALL SELECT 1 FROM discount_redemptions WHERE payment_request_id=? "
+            "UNION ALL SELECT 1 FROM referral_reward_redemptions WHERE payment_request_id=? "
+            "LIMIT 1",
+            (payment_id, payment_id, payment_id),
+        ).fetchone()
+        if referenced:
+            payment_review_blocked_by_references.append(payment_id)
+        else:
+            payment_review_candidates.append(payment_id)
+
     trade_candidates = []
     trade_blocked_by_outbox = []
     for row in conn.execute(
@@ -181,11 +210,15 @@ def _build_plan(conn, instant: datetime) -> dict:
             "outbox_text_45_days": outbox_cutoff,
             "outbox_metadata_365_days": metadata_cutoff,
             "closed_trade_365_days": trade_cutoff,
+            "no_txid_payment_review_183_days": payment_review_cutoff,
         },
         "erase_outbox_message_text_ids": message_candidates,
         "delete_outbox_metadata_ids": metadata_candidates,
         "delete_closed_trade_ids": trade_candidates,
         "trades_retained_pending_outbox_metadata": trade_blocked_by_outbox,
+        "no_txid_payment_request_review_ids": payment_review_candidates,
+        "payment_requests_retained_pending_references": payment_review_blocked_by_references,
+        "payment_request_review_only": "no payment request is deleted or anonymized by this plan",
         "audit_logs": "retained: hash-chain checkpoint/segmented-chain design is not implemented",
         "payment_requests": "retained: payment evidence and statutory retention mapping require separate verified workflow",
         "customer_profiles": "retained: foreign-key-safe anonymization workflow is not implemented",
@@ -205,6 +238,8 @@ def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
             "delete_outbox_metadata": len(plan["delete_outbox_metadata_ids"]),
             "delete_closed_trades": len(plan["delete_closed_trade_ids"]),
             "trades_blocked_by_outbox_metadata": len(plan["trades_retained_pending_outbox_metadata"]),
+            "no_txid_payment_requests_for_owner_review": len(plan["no_txid_payment_request_review_ids"]),
+            "payment_requests_blocked_by_references": len(plan["payment_requests_retained_pending_references"]),
         }
         conn.execute(
             "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
