@@ -93,7 +93,7 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
 
         final = trade_runtime.finalize_trade(
             trade_id=trade_id, outcome="TP1_BE", points=10, close_price=2001,
-            close_reason="TP1 then protection", message_text="EXACT ORIGINAL FINAL TEMPLATE",
+            close_reason="TP1_BE_PROTECTED", message_text="EXACT ORIGINAL FINAL TEMPLATE",
             db_path=self.db,
         )
         self.assertEqual(final["trade"]["status"], "closed")
@@ -168,7 +168,7 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
         # public, even though public has no entry message to reply to.
         final = trade_runtime.finalize_trade(
             trade_id=trade_id, outcome="TP1_BE", points=10, close_price=2001,
-            close_reason="TP1 then protection", message_text="EXACT FINAL TEMPLATE",
+            close_reason="TP1_BE_PROTECTED", message_text="EXACT FINAL TEMPLATE",
             db_path=self.db,
         )
         self.assertEqual(final["trade"]["status"], "closed")
@@ -247,7 +247,7 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
 
         args = dict(
             trade_id=trade_id, outcome="TP1_BE", points=10, close_price=2001,
-            close_reason="TP1 then protection", message_text="EXACT FINAL TEMPLATE",
+            close_reason="TP1_BE_PROTECTED", message_text="EXACT FINAL TEMPLATE",
             db_path=self.db,
         )
         final = trade_runtime.finalize_trade(**args)
