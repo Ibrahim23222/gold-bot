@@ -167,6 +167,11 @@ class VerifierTests(unittest.TestCase):
             verify(expected_amount_usdt='1e999999')
 
 
+
+    def test_extremely_small_amount_exponent_rejected_without_large_power(self):
+        with self.assertRaises(v.InvalidInputError):
+            verify(expected_amount_usdt="1e-1000000000")
+
     def test_amount_with_trailing_zero_precision_is_accepted(self):
         result = verify(expected_amount_usdt='50.0000000')
         self.assertEqual(result.amount_usdt, '50.000000')
