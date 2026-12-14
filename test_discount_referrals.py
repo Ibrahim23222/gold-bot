@@ -164,5 +164,18 @@ class DiscountReferralTests(unittest.TestCase):
             discount_referrals.register_referral_by_code(1003,code)
 
 
+
+    def test_discount_code_creation_audit_does_not_duplicate_redeemable_code(self):
+        code="PRIVATE20"
+        discount_referrals.create_discount_code(123456789,code,20,max_uses=1)
+        with admin_panel.db_session() as conn:
+            row=conn.execute(
+                "SELECT details FROM admin_logs WHERE action='discount_code_created' "
+                "ORDER BY id DESC LIMIT 1").fetchone()
+        details=__import__("json").loads(row["details"])
+        self.assertTrue(details["code_recorded"])
+        self.assertNotIn(code,row["details"])
+        self.assertEqual(details["discount_percent"],20)
+
 if __name__=="__main__":
     unittest.main()
