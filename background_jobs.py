@@ -11,6 +11,7 @@ from typing import Optional, Any
 
 import admin_panel
 import trade_outbox
+import trade_ledger
 import vip_membership
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 
@@ -45,6 +46,16 @@ async def deliver_trade_notifications(bot: Any, *, limit: int=10,
                 continue
             if trade_outbox.mark_sent(row["id"],row["claim_token"],message_id,db_path=db_path):
                 outcomes["sent"]+=1
+                if row["notification_type"]=="entry" and row["trade_id"] is not None:
+                    try:
+                        trade_ledger.mark_published(
+                            trade_id=int(row["trade_id"]),
+                            channel_type=row["channel_type"],
+                            entry_message_id=message_id,
+                            db_path=db_path,
+                        )
+                    except Exception:
+                        logger.exception("Could not persist Telegram entry publication")
             else:
                 outcomes["uncertain"]+=1
         except Exception as exc:
@@ -84,6 +95,30 @@ async def process_membership_actions(bot: Any, *, limit: int=10,
     return outcomes
 
 
+
+def sync_entry_publications(*, db_path: Optional[str]=None) -> int:
+    """Repair publication links if Telegram send succeeded but DB update failed."""
+    with admin_database.connect(db_path) as conn:
+        rows=conn.execute("""SELECT trade_id,channel_type,telegram_message_id
+            FROM trade_notifications
+            WHERE status='sent' AND notification_type='entry'
+              AND trade_id IS NOT NULL AND telegram_message_id IS NOT NULL
+            ORDER BY id""").fetchall()
+    synced=0
+    for row in rows:
+        try:
+            trade_ledger.mark_published(
+                trade_id=int(row["trade_id"]),
+                channel_type=row["channel_type"],
+                entry_message_id=int(row["telegram_message_id"]),
+                db_path=db_path,
+            )
+            synced+=1
+        except Exception:
+            logger.exception("Could not reconcile trade entry publication")
+    return synced
+
+
 async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
                                 limit: int=10) -> dict:
     """Run one bounded maintenance cycle; safe to invoke repeatedly."""
@@ -91,11 +126,13 @@ async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
     expired_payment_requests=admin_panel.expire_payment_requests(db_path=db_path)
     memberships=await process_membership_actions(bot,limit=limit,db_path=db_path)
     notifications=await deliver_trade_notifications(bot,limit=limit,db_path=db_path)
+    synced_publications=sync_entry_publications(db_path=db_path)
     return {
         "expired_subscriptions":expired_subscriptions,
         "expired_payment_requests":expired_payment_requests,
         "membership_actions":memberships,
         "trade_notifications":notifications,
+        "synced_entry_publications":synced_publications,
     }
 
 
