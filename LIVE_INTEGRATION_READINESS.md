@@ -514,3 +514,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added an off-host signed checkpoint target to DATA_RETENTION_AND_BACKUP_PLAN.md. The checkpoint contains only database/schema identity, highest audit ID/hash, timestamp, and format version; no customer/payment details.
 - Signing key custody is outside the application host; checkpoint storage is a separate security account with independent credentials and immutable/versioned retention. Verification compares the live chain head with the latest signed checkpoint.
 - This is documentation only. No signing key, provider, schedule, bucket, upload job, or external anchor is configured. Provider selection, checkpoint cadence, retention, and legal-hold policy remain owner decisions.
+
+
+### 42. Redeemable discount-code audit minimization — 2026-12-14
+- Found that discount-code creation audit details duplicated the actual redeemable code even though the audit target already identifies the discount-code record.
+- Changed the event to record only that a code was created, together with discount percentage and usage limit. The code remains available in its authoritative discount_codes record and owner-facing creation result; payment and redemption behavior is unchanged.
+- Added a regression test proving the raw code is absent from audit details while the event metadata remains useful.
+- No customer data, payment evidence, discount behavior, production database, Telegram, or FadeHost was changed.
