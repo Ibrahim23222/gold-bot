@@ -42,7 +42,7 @@ class AdapterTests(unittest.TestCase):
                 os.environ["GOLD_AI_TRON_INTEGRATION_SECRET"]="TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
                 admin_panel.initialize_database()
                 admin_panel.initialize_owner(123456789,os.environ["GOLD_AI_OWNER_SETUP_SECRET"])
-                wallet="TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+                wallet=_hex_to_base58check("41" + "22" * 20)
                 admin_panel.set_tron_receiver_address(123456789,wallet)
                 admin_panel.add_or_update_user(555020)
                 discount_referrals.create_discount_code(123456789,"SAVE20",20,max_uses=1)
