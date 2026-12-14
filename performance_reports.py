@@ -1,7 +1,8 @@
 """Saudi-time daily/weekly/monthly performance aggregation.
 
-This module calculates reports from finalized ledger records and channel
-publication rows. It does not send Telegram messages or schedule jobs.
+This module calculates reports from finalized ledger records whose final
+result notification was actually delivered to the channel. It does not send
+Telegram messages or schedule jobs.
 """
 from __future__ import annotations
 
@@ -53,13 +54,16 @@ def aggregate_report(*, channel_type: str, period_type: str,
     with admin_database.connect(db_path) as conn:
         rows = conn.execute("""SELECT t.id,t.final_outcome,t.points
             FROM trades t
-            INNER JOIN trade_publications p ON p.trade_id=t.id
-            WHERE p.channel_type=? AND p.entry_published=1
-              AND t.status='closed'
+            WHERE t.status='closed'
               AND t.final_outcome!='CANCELLED_MAINTENANCE'
               AND t.closed_at_utc>=? AND t.closed_at_utc<?
+              AND EXISTS (
+                  SELECT 1 FROM trade_notifications n
+                  WHERE n.trade_id=t.id AND n.channel_type=?
+                    AND n.notification_type='final_result' AND n.status='sent'
+              )
             ORDER BY t.closed_at_utc,t.id""",
-            (channel_type,start_iso,end_iso)).fetchall()
+            (start_iso,end_iso,channel_type)).fetchall()
     total = wins = losses = breakeven = profit = loss = net = 0.0
     for row in rows:
         outcome = row["final_outcome"]
