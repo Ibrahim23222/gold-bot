@@ -53,3 +53,21 @@ A documentation-only SMC/ICT future-phase brief is stored at `docs/future/SMC_IC
 - Backup files are plaintext SQLite. Production requires encrypted/off-host storage, restricted access, and tested recovery procedures.
 
 **Do not deploy this branch to FadeHost or merge it into `main` yet.** The live `main` branch and production bot remain unchanged.
+
+
+### Isolated Telegram test-channel check
+
+The script `telegram_test_channel_check.py` verifies that the dedicated test bot can access both test channels and is an administrator. It does not send messages, start market data, load trade state, or use the production channel configuration.
+
+Run it from a trusted local environment after installing `requirements.txt`:
+
+```bash
+export GOLD_AI_TEST_BOT_TOKEN="YOUR_TEST_BOT_TOKEN"
+python telegram_test_channel_check.py
+```
+
+The test token must belong to `@GoldAIElite_Test_Bot` and must never be committed, pasted into chat, or stored in a public file. The test channel IDs are isolated in this script:
+- Public test channel: `-1005654636122`
+- VIP test channel: `-1005671788645`
+
+Do not run the production `bot.py` as a test harness: it starts market monitoring and trade-state handling. This check is deliberately read-only and separate from the live bot.
