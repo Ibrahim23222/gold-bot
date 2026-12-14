@@ -65,8 +65,10 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - A known invite URL or expired worker lease is not evidence that the private message was not delivered.
 
 
-## Account blocking caveat
+## Account blocking and VIP suspension
 
-- The current owner-only block flag prevents new payment requests and blocks payment confirmation.
-- It does **not** currently revoke an existing VIP membership or stop an invite action that is already in flight.
-- Do not treat the block flag alone as proof that Telegram VIP access has been removed. The block-to-VIP revocation policy and its race-safe worker integration remain a production gate.
+- The owner-only block flag is an access suspension. It prevents new payment requests/confirmation, cancels queued invite work, and queues removal of any existing VIP membership.
+- The isolated VIP worker rechecks blocked status around invite creation/delivery and declines join requests from blocked accounts. A block racing an approval queues a post-approval removal.
+- The removal worker revokes known invite links, removes blocked members even when their subscription period remains active, and does not automatically re-invite them.
+- Unblocking does not restore VIP access automatically; the owner must make a separate access decision.
+- These controls are implemented and mocked-test-covered on the development branch only. The worker is not registered in the live `bot.py`, and real Telegram/FadeHost behavior remains unverified.
