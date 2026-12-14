@@ -48,7 +48,7 @@ class DiscountReferralTests(unittest.TestCase):
         self.assertEqual(referral["status"],"pending")
         with admin_panel.db_session() as conn:
             conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
-                VALUES(?,?,?,20)""",(referral["id"],1003,"NOT-USED",20))
+                VALUES(?,?,?,20)""",(referral["id"],1003,"NOT-USED"))
         rewards=discount_referrals.list_referral_rewards(1002)
         self.assertEqual(rewards,[])
         with admin_panel.db_session() as conn:
@@ -61,7 +61,7 @@ class DiscountReferralTests(unittest.TestCase):
         referral=discount_referrals.register_referral_by_code(1002,code)
         with admin_panel.db_session() as conn:
             conn.execute("""INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent)
-                VALUES(?,?,?,20)""",(referral["id"],1002,"REF-ABC123",20))
+                VALUES(?,?,?,20)""",(referral["id"],1002,"REF-ABC123"))
         request=discount_referrals.create_payment_request_with_discount(1002,"quarterly",referral_reward_code="REF-ABC123")
         self.assertEqual(request["amount_usdt"],"88")
         with self.assertRaises(ValueError):
