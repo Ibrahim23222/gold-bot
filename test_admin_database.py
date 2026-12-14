@@ -242,7 +242,8 @@ class AdminDatabaseTests(unittest.TestCase):
             self.assertIn("Duplicate normalized TXIDs", message)
             self.assertNotIn(txid, message)
             self.assertNotIn(txid.lower(), message)
-            self.assertNotIn("1", message.replace("payment_requests", ""))
+            self.assertNotIn("1", message)
+            self.assertNotIn("2", message)
 
             with sqlite3.connect(path) as conn:
                 after_rows = conn.execute(
