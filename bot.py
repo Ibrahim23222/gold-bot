@@ -282,11 +282,11 @@ async def test_channels(app):
                 text=message
             )
 
-        except Exception:
+        except Exception as exc:
 
-            logging.exception(
-                "Could not send test message to %s",
-                channel
+            logging.error(
+                "Could not send test message to channel=%s; error_type=%s",
+                channel, type(exc).__name__
             )
 
 
@@ -427,8 +427,9 @@ async def publish_signal(app, result, candle_time, live_price):
 
     except Exception as exc:
 
-        logging.exception(
-            "VIP signal delivery failed; treating outcome as uncertain"
+        logging.error(
+            "VIP signal delivery failed; outcome uncertain; error_type=%s",
+            type(exc).__name__
         )
         halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
@@ -461,8 +462,9 @@ async def publish_signal(app, result, candle_time, live_price):
 
         except Exception as exc:
 
-            logging.exception(
-                "Public signal delivery failed; treating outcome as uncertain"
+            logging.error(
+                "Public signal delivery failed; outcome uncertain; error_type=%s",
+                type(exc).__name__
             )
             halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
@@ -577,9 +579,9 @@ async def send_trade_alert(app, message):
 
         except Exception as exc:
 
-            logging.exception(
-                "Trade result delivery failed to %s; treating outcome as uncertain",
-                channel
+            logging.error(
+                "Trade result delivery failed to channel=%s; outcome uncertain; error_type=%s",
+                channel, type(exc).__name__
             )
             halt_on_ambiguous_telegram_delivery(channel, exc)
 
@@ -940,10 +942,11 @@ async def monitor_market_data(app):
 
                     continue
 
-                except (ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError) as exc:
 
-                    logging.exception(
-                        "Error processing market data"
+                    logging.error(
+                        "Error processing market data; error_type=%s",
+                        type(exc).__name__
                     )
 
                     continue
@@ -966,10 +969,11 @@ async def monitor_market_data(app):
             )
             return
 
-        except Exception:
+        except Exception as exc:
 
-            logging.exception(
-                "Market data error"
+            logging.error(
+                "Market data error; error_type=%s",
+                type(exc).__name__
             )
 
         finally:
