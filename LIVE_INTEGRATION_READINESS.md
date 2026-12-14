@@ -137,3 +137,28 @@ Required before any deployment:
 - Move lifecycle notifications to the durable outbox with owner reconciliation for ambiguous sends before considering production integration.
 
 Until these gates pass, this is development-branch hardening only. Do not merge, deploy to FadeHost, or connect the new ledger/outbox to the running bot.
+
+### 7. Ambiguous Telegram sends now stop the legacy bot path in-process
+
+The development-branch bot.py now treats any exception raised by a Telegram send during entry publication or trade-result delivery as an uncertain outcome. It trips the one-way persistence guard, attempts to write the existing failure marker, raises PersistenceError, and does not continue to the next channel or advance the lifecycle in that process. This is deliberately conservative: a timeout or dropped response can occur after Telegram accepted the request. The Arabic message templates are unchanged.
+
+New mocked regression tests simulate Telegram accepting a request and then the client raising a timeout/connection error. They verify that only one channel send is attempted, trade state is not advanced, the in-process guard trips, and the failure marker is written when storage is available. These tests do not contact Telegram.
+
+Important remaining limitation: this does not provide a durable cross-system transaction and cannot guarantee safety if the marker cannot be written and the host restarts the process automatically. The legacy bot still does not use the SQLite outbox. An exception that is actually a definite Telegram rejection is also conservatively treated as uncertain pending owner inspection.
+
+### 8. Process-kill testing of atomic JSON replacement
+
+New subprocess tests terminate a real child process at two controlled points: after the temporary file has been flushed/fsynced but before os.replace, and after os.replace but before parent-directory fsync. The first case verifies the previous JSON remains intact; the second verifies the replacement is a complete parseable JSON document. These are process-kill tests on the GitHub Actions runner filesystem, not power-loss tests and not validation of FadeHost persistent-volume semantics.
+
+### 9. Required external restart-gate design (not yet implemented)
+
+A host-level gate must live outside the same /data volume used by gold_ai_state.json; otherwise the same storage failure can prevent both state persistence and the marker. The gate must default to HOLD / NO START and require an explicit operator release after reconciliation. Minimum contract:
+
+1. Before starting the trading process, the supervisor checks an independently durable gate record. Missing, unreadable, malformed, or unknown gate state means HOLD.
+2. A persistence/ambiguous-send failure must request HOLD through a mechanism independent of the bot state volume. If the request cannot be acknowledged, the host must remain stopped and alert the owner.
+3. A restart must not clear HOLD. Process restart, container recreation, or host maintenance must preserve it.
+4. Release requires authenticated owner action, a recorded reason, verification of the Telegram channels and trade state, and an audited operator event. No automatic timeout or health-check may release it.
+5. The gate must cover every process start path, including manual restart, crash restart, deploy/redeploy, and scheduled restart. A bypass path invalidates the control.
+6. A drill must prove that the process cannot start while HOLD is set, including when /data is read-only/unavailable and when the bot marker cannot be written.
+
+This is an architecture/acceptance specification only. No FadeHost supervisor API, external control plane, or restart setting has been verified or changed. Do not infer that FadeHost currently supports this gate; verify its actual controls before implementation.
