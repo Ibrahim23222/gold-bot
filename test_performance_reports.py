@@ -29,8 +29,8 @@ class PerformanceReportTests(unittest.TestCase):
     def test_saudi_daily_weekly_monthly_period_boundaries(self):
         now=datetime(2026,12,14,20,30,tzinfo=timezone.utc)
         start,end=performance_reports.period_bounds("daily",now)
-        self.assertEqual(start.isoformat(),"2026-12-14T21:00:00+00:00")
-        self.assertEqual(end.isoformat(),"2026-12-15T21:00:00+00:00")
+        self.assertEqual(start.isoformat(),"2026-12-13T21:00:00+00:00")
+        self.assertEqual(end.isoformat(),"2026-12-14T21:00:00+00:00")
         ws,we=performance_reports.period_bounds("weekly",now)
         self.assertEqual((ws.weekday(),we-ws),(6,timedelta(days=7)))
         ms,me=performance_reports.period_bounds("monthly",now)
