@@ -201,3 +201,20 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Generic transport/client exceptions move the action to `uncertain`; the same invite is retained, but the worker will not automatically resend a message that Telegram may already have accepted.
 - Added a mocked accepted-then-client-error regression test proving only one private send attempt occurs, plus retained rate-limit retry coverage.
 - This is still isolated worker logic. An owner-facing reconciliation UI for uncertain VIP invite deliveries is not implemented, so production activation remains blocked.
+
+
+### 12. Isolated owner Telegram console and VIP reconciliation
+
+- Added `owner_console.py` with a private-chat-only `/goldadmin` interface. It displays dashboard counts, verified payments awaiting owner decision, and VIP private-invite deliveries in `uncertain`.
+- Payment confirmation and rejection are explicit owner button actions; rejection requires a reason. VIP ambiguous delivery offers two explicit owner decisions only when the existing invite link is known, unexpired, and the subscription is currently active: confirm the message was delivered, or authorize one retry after manually confirming it was not delivered.
+- Owner reconciliation is enforced again inside `vip_membership.py` against the active owner row and writes an audit event. Uncertain invite-link creation with no known link remains manual-only; no unsafe retry is offered.
+- The console is not registered by `bot.py`; this is isolated code and does not become active until a separately approved integration.
+
+### 13. Durable scheduled performance-report delivery
+
+- Schema version 10 adds `performance_report_deliveries`, one idempotent delivery record per saved report.
+- `report_scheduler.py` derives the previous completed Saudi daily, Sunday-start weekly, and monthly period for both public and VIP, saves validated aggregates, and queues deliveries idempotently.
+- Delivery leases that expire after a possible Telegram send become `uncertain`, never automatically retryable. Explicit Telegram rate limits use bounded backoff; permanent errors become `dead`; generic transport failures become `uncertain`.
+- Report delivery acknowledgement updates the delivery row and report sent marker in one SQLite transaction. The Arabic report body is separate from the existing signal/result templates.
+- Added tests for idempotent scheduling, successful atomic acknowledgement, ambiguous Telegram acceptance, expired leases, rate-limit retry, and owner-console private-chat authorization.
+- Neither the owner console nor report scheduler is started from `bot.py`. Telegram end-to-end testing, owner reconciliation UX drill, scheduler timing/operations approval, and production database migration remain pending.
