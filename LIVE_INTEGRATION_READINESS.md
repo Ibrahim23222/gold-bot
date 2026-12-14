@@ -192,3 +192,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Payment confirmation now refuses inconsistent pre-existing subscription chronology: an `expired` row with future dates, or an `active` row whose end time has already passed, blocks confirmation for manual reconciliation rather than scheduling a new package against unreliable dates.
 - Added regression coverage for preserving submitted-TXID requests and rejecting expired-status/future-date conflicts.
 - This protects payment review records but does not replace an owner review SLA, payment UI, or end-to-end TRON/Telegram operator testing.
+
+
+### VIP private-message ambiguous delivery handling
+
+- VIP invite private-message delivery now treats only Telegram's explicit `RetryAfter` response as retryable.
+- Explicit permanent Telegram errors (`Forbidden`, `BadRequest`, `ChatMigrated`) move the action to `dead` for operator review.
+- Generic transport/client exceptions move the action to `uncertain`; the same invite is retained, but the worker will not automatically resend a message that Telegram may already have accepted.
+- Added a mocked accepted-then-client-error regression test proving only one private send attempt occurs, plus retained rate-limit retry coverage.
+- This is still isolated worker logic. An owner-facing reconciliation UI for uncertain VIP invite deliveries is not implemented, so production activation remains blocked.
