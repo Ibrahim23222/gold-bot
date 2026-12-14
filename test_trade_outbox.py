@@ -26,6 +26,17 @@ class TradeOutboxTests(unittest.TestCase):
         )
         self.assertEqual(first["id"], second["id"])
 
+    def test_idempotency_key_collision_with_changed_message_is_rejected(self):
+        trade_outbox.enqueue_notification(
+            idempotency_key="immutable-message",channel_type="vip",
+            notification_type="tp1",message_text="TP1 reached",db_path=self.db,
+        )
+        with self.assertRaises(ValueError):
+            trade_outbox.enqueue_notification(
+                idempotency_key="immutable-message",channel_type="vip",
+                notification_type="tp1",message_text="Different TP1 text",db_path=self.db,
+            )
+
     def test_claim_and_acknowledge(self):
         row = trade_outbox.enqueue_notification(
             idempotency_key="trade-2:sl:public", channel_type="public",
