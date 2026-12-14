@@ -135,6 +135,44 @@ class RetentionManagerTests(unittest.TestCase):
             )
             self.assertIsNone(conn.execute("SELECT id FROM trades WHERE id=?", (trade["id"],)).fetchone())
 
+    def test_outbox_metadata_is_kept_until_12_months_then_deleted(self):
+        old = self.make_sent_notification("old-metadata", "2025-12-01T00:00:00+00:00")
+        recent = self.make_sent_notification("recent-metadata", "2026-06-01T00:00:00+00:00")
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertIn(old["id"], plan["delete_outbox_metadata_ids"])
+        self.assertNotIn(recent["id"], plan["delete_outbox_metadata_ids"])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["outbox_metadata_deleted"], 1)
+        with admin_database.connect(self.db) as conn:
+            self.assertIsNone(conn.execute(
+                "SELECT id FROM trade_notifications WHERE id=?", (old["id"],)
+            ).fetchone())
+            self.assertIsNotNone(conn.execute(
+                "SELECT id FROM trade_notifications WHERE id=?", (recent["id"],)
+            ).fetchone())
+
+    def test_notification_hold_blocks_12_month_metadata_deletion(self):
+        old = self.make_sent_notification("held-old-metadata", "2025-12-01T00:00:00+00:00")
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="trade_notification",
+            scope_id=old["id"], reason_code="legal_request",
+            db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(old["id"], plan["delete_outbox_metadata_ids"])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["outbox_metadata_deleted"], 0)
+        with admin_database.connect(self.db) as conn:
+            self.assertIsNotNone(conn.execute(
+                "SELECT id FROM trade_notifications WHERE id=?", (old["id"],)
+            ).fetchone())
+
     def test_production_path_and_missing_confirmation_are_blocked(self):
         with self.assertRaises(PermissionError):
             retention_manager.apply_test_retention(
