@@ -276,6 +276,21 @@ class VerifierTests(unittest.TestCase):
         self.assertEqual(result.status, "needs_review")
         self.assertNotIn("SENSITIVE_PROVIDER_DETAIL", result.reason)
 
+    def test_safe_result_contains_unexpected_client_exception(self):
+        class ErrorClient:
+            def get_solidified_transaction(self, txid):
+                raise RuntimeError("SENSITIVE_UNEXPECTED_CLIENT_DETAIL")
+
+        result = v.verify_transfer_safely(
+            txid=TXID,
+            expected_amount_usdt="50",
+            expected_receiver_address=RECEIVER,
+            client=ErrorClient(),
+        )
+        self.assertEqual(result.status, "provider_error")
+        self.assertIn("manual review", result.reason)
+        self.assertNotIn("SENSITIVE_UNEXPECTED_CLIENT_DETAIL", result.reason)
+
     def test_version_is_1_11_draft(self):
         self.assertEqual(v.VERSION, '1.11-draft')
 
