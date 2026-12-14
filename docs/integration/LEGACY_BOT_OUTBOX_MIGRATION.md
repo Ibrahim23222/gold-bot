@@ -91,3 +91,16 @@ This plan does not change the analysis strategy, SL/TP distances, entry-zone log
 ## Release gate
 
 No production code cutover, merge, or FadeHost deployment until every blocking prerequisite and acceptance test is complete and the owner explicitly approves that separate release action.
+
+
+## Sanitized legacy-state review copy
+
+A review-only utility is available at `sanitize_state_review.py`. It validates the source with the strict legacy importer, never modifies the source, redacts every Telegram chat/channel key and message ID under `active_trade.message_ids`, and writes a new file with mode `0600`. It refuses symlink sources and existing output files.
+
+On the FadeHost app terminal, after confirming that reading the file is safe and without restarting the app, an operator can run:
+
+```bash
+python sanitize_state_review.py /data/gold_ai_state.json --output /data/gold_ai_state.sanitized-review.json
+```
+
+Download and share only the generated `gold_ai_state.sanitized-review.json` for schema/semantic review. **This copy is not suitable for migration or startup** because Telegram message identifiers are placeholders. Keep the original file unchanged and protected. If the utility reports a validation error, do not edit the original to make it pass; preserve it for owner review. No FadeHost file was accessed or created during this code review.
