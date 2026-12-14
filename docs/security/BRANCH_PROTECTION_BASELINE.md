@@ -4,7 +4,7 @@ Status: recommendations only. Repository settings have not been changed by this 
 
 ## Current finding
 
-The development review record reports that branch protection is disabled for both `main` and `codex/gold-ai-elite-integration`. The connected GitHub actions available to this workflow do not expose a branch-protection/ruleset read or write operation, so the setting cannot be enabled or independently re-verified here.
+The current verification is inconclusive. The rulesets listing returned an empty list, but the legacy branch-protection endpoint for `main` returned HTTP 403 due to integration permissions. This does not prove that legacy protection is disabled. The connected GitHub actions available to this workflow do not expose a reliable branch-protection read/write operation, so the owner must verify both branches manually in repository Settings.
 
 ## Recommended rules for `main`
 
