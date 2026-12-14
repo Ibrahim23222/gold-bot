@@ -451,12 +451,21 @@ def confirm_payment(owner_telegram_id,payment_request_id):
         user=c.execute("SELECT is_blocked FROM users WHERE telegram_id=?",(int(req["telegram_id"]),)).fetchone()
         if user is None: raise ValueError("Payment customer does not exist.")
         if int(user["is_blocked"]): raise PermissionError("Blocked users cannot receive a subscription.")
-        existing=c.execute("SELECT starts_at_utc,ends_at_utc FROM subscriptions WHERE telegram_id=? AND status!='cancelled'",(int(req["telegram_id"]),)).fetchall()
+        existing=c.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
+            WHERE telegram_id=? AND status!='cancelled'""",(int(req["telegram_id"]),)).fetchall()
         future_ends=[]
         for row in existing:
             st=normalize_utc_timestamp(row["starts_at_utc"]); en=normalize_utc_timestamp(row["ends_at_utc"])
             if st>=en: raise ValueError("Existing subscription has invalid dates.")
-            if en>now: future_ends.append(en)
+            if row["status"]=="expired":
+                if st>now or en>now:
+                    raise ValueError("Expired subscription has a future date; status/date conflict.")
+                continue
+            if row["status"]!="active":
+                raise ValueError("Existing subscription has an unsupported status.")
+            if en<=now:
+                raise ValueError("Active subscription has already ended; expire it before confirming payment.")
+            future_ends.append(en)
         start=max(future_ends) if future_ends else now; end=start+timedelta(days=PACKAGE_DURATIONS_DAYS[package])
         cur=c.execute("INSERT INTO subscriptions(telegram_id,payment_request_id,package_code,starts_at_utc,ends_at_utc,status,created_at,created_by) VALUES(?,?,?,?,?,'active',?,?)",
           (int(req["telegram_id"]),rid,package,start.isoformat(),end.isoformat(),now.isoformat(),owner))
