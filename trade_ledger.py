@@ -293,15 +293,18 @@ def close_trade(*, trade_id: int, outcome: str, points: float,
         row = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
         if row is None:
             raise ValueError("Trade not found")
-        if row["status"] != "open":
-            if (row["final_outcome"], row["points"], row["close_price"], row["close_reason"]) == (
+        if row["status"] == "open":
+            conn.execute("""UPDATE trades SET status=?,final_outcome=?,points=?,
+                close_price=?,close_reason=?,closed_at_utc=? WHERE id=? AND status='open'""",
+                (status,outcome,points_value,price,reason,closed,trade_id))
+        else:
+            if (row["final_outcome"], row["points"], row["close_price"], row["close_reason"]) != (
                 outcome, points_value, price, reason
             ):
-                return dict(row)
-            raise ValueError("Trade is already finalized; refusing to overwrite its result")
-        conn.execute("""UPDATE trades SET status=?,final_outcome=?,points=?,
-            close_price=?,close_reason=?,closed_at_utc=? WHERE id=? AND status='open'""",
-            (status,outcome,points_value,price,reason,closed,trade_id))
+                raise ValueError("Trade is already finalized; refusing to overwrite its result")
+            # On an idempotent retry, verify the canonical event against the
+            # original close timestamp instead of returning before checking it.
+            closed = row["closed_at_utc"]
         add_key = f"trade:{trade_id}:final:{outcome}"
         final_event_type = (
             "maintenance_cancelled"
