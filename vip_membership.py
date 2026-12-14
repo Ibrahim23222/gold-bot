@@ -105,7 +105,7 @@ def _mark_uncertain(action: dict, error: str, *, db_path: Optional[str]=None) ->
         conn.execute("BEGIN IMMEDIATE")
         cur=conn.execute("""UPDATE vip_membership_actions SET status='uncertain',
             last_error=?,claim_token=NULL,lease_until_utc=NULL
-            WHERE id=? AND status='sending' AND claim_token=?""",
+            WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
             (str(error)[:500],action["id"],action["claim_token"]))
         return cur.rowcount==1
 
@@ -142,6 +142,16 @@ def _defer_action_until(action: dict, starts_at: datetime, *, db_path: Optional[
             last_error='subscription has not started yet'
             WHERE id=? AND status='sending' AND claim_token=?""",
             (_iso(starts_at),action["id"],action["claim_token"]))
+        return cur.rowcount==1
+
+
+def _mark_dead(action: dict, error: str, *, db_path: Optional[str]=None) -> bool:
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='dead',
+            last_error=?,claim_token=NULL,lease_until_utc=NULL
+            WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
+            (str(error)[:500],action["id"],action["claim_token"]))
         return cur.rowcount==1
 
 
@@ -231,8 +241,18 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                   f"{invite_link}"),
         )
     except Exception as exc:
-        _mark_retryable(action,f"invite link created; private message delivery failed: {type(exc).__name__}",db_path=db_path)
-        return "retryable"
+        kind=type(exc).__name__
+        reason=f"private invite delivery failed: {kind}"
+        if kind=="RetryAfter":
+            _mark_retryable(action,reason,db_path=db_path)
+            return "retryable"
+        if kind in {"Forbidden","BadRequest","ChatMigrated"}:
+            _mark_dead(action,reason,db_path=db_path)
+            return "dead"
+        # The message may have reached Telegram even when the client raised.
+        # Preserve the same invite but never resend an ambiguous delivery.
+        _mark_uncertain(action,reason,db_path=db_path)
+        return "uncertain"
     # Re-check after Telegram delivery: a cancellation/expiry that raced
     # the network call must revoke the invite and clear the stale membership.
     stale=False
