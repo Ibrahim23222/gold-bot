@@ -36,3 +36,8 @@ The biquote_history adapter and market_gap_guard provide strict candidate parsin
 - Do not treat unit tests or GitHub Actions as proof of FadeHost/provider end-to-end behavior.
 
 This change is development-branch code only. It does not alter FadeHost, main, Telegram message templates, trading rules, or deployment state.
+
+
+## Repeated unresolved market gaps — follow-up hardening
+
+When the first feed gap has already paused entry analysis, later distinct gaps are now logged as additional diagnostics without attempting to overwrite the original pending interval. This prevents the guard's intentional "different unresolved gap" exception from escaping the tick handler and restarting the market-feed monitor. The original pause remains active; no synthetic candles or new entry signals are allowed. A regression test now exercises two separate gaps in one process and confirms active-trade monitoring continues.
