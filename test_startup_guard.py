@@ -77,3 +77,16 @@ class StartupGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_symlinked_state_file_blocks_even_when_target_is_valid(self):
+        target = Path(self.tmp.name) / "real-state.json"
+        target.write_text(json.dumps(self.valid_state()), encoding="utf-8")
+        self.path.symlink_to(target)
+        with self.assertRaises(StartupStateBlocked):
+            require_valid_startup_state(self.path)
+
+    def test_dangling_state_symlink_is_not_treated_as_fresh_install(self):
+        self.path.symlink_to(Path(self.tmp.name) / "missing-target.json")
+        with self.assertRaises(StartupStateBlocked):
+            require_valid_startup_state(self.path, allow_missing=True)
