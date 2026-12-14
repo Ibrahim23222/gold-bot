@@ -138,15 +138,16 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
     async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
         if not _is_owner(update,owner_telegram_id):
             return
-        target_id=context.user_data.pop("owner_console_reject_payment_id",None)
+        target_id=context.user_data.get("owner_console_reject_payment_id")
         if target_id is None:
             return
         reason=(update.effective_message.text or "").strip()
         try:
             admin_panel.reject_payment(owner_telegram_id,target_id,reason)
+            context.user_data.pop("owner_console_reject_payment_id",None)
             await update.effective_message.reply_text(f"تم رفض طلب الدفع #{target_id} وتحرير الخصم المرتبط به إن وجد.")
         except Exception as exc:
-            await update.effective_message.reply_text(f"تعذر رفض الطلب: {str(exc)[:300]}")
+            await update.effective_message.reply_text(f"تعذر رفض الطلب: {str(exc)[:300]} أرسل سبباً صحيحاً للمحاولة مجدداً.")
 
     application.add_handler(CommandHandler("goldadmin",show_console))
     application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:)"))
