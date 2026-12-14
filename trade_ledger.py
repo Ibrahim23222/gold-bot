@@ -100,11 +100,11 @@ def _validate_event_details(event_type: str, details: Optional[dict]) -> dict:
                 raise ValueError("Invalid trade event symbol")
             clean[key] = value.upper()
         elif key == "direction":
-            if value not in {"BUY", "SELL"}:
+            if not isinstance(value, str) or value not in {"BUY", "SELL"}:
                 raise ValueError("Invalid trade event direction")
             clean[key] = value
         elif key == "channel_type":
-            if value not in {"public", "vip"}:
+            if not isinstance(value, str) or value not in {"public", "vip"}:
                 raise ValueError("Invalid trade event channel")
             clean[key] = value
         elif key == "message_id":
@@ -116,19 +116,19 @@ def _validate_event_details(event_type: str, details: Optional[dict]) -> dict:
                 raise ValueError("Invalid trade event stage")
             clean[key] = value
         elif key == "protection":
-            if value not in {"BREAKEVEN", "TRAILING"}:
+            if not isinstance(value, str) or value not in {"BREAKEVEN", "TRAILING"}:
                 raise ValueError("Invalid trade protection code")
             clean[key] = value
         elif key == "outcome":
-            if value not in OUTCOMES:
+            if not isinstance(value, str) or value not in OUTCOMES:
                 raise ValueError("Invalid trade outcome metadata")
             clean[key] = value
         elif key == "reason_code":
-            if value not in REASON_CODES:
+            if not isinstance(value, str) or value not in REASON_CODES:
                 raise ValueError("Invalid trade reason code")
             clean[key] = value
         elif key == "source":
-            if value not in {"BOT", "WORKER", "OWNER"}:
+            if not isinstance(value, str) or value not in {"BOT", "WORKER", "OWNER"}:
                 raise ValueError("Invalid trade event source")
             clean[key] = value
     encoded = json.dumps(clean, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
