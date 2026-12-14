@@ -84,6 +84,40 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.tmp.cleanup()
         sys.modules.pop("bot", None)
 
+
+    def test_load_state_restores_active_trade_quota_and_duplicate_signal_guard(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2001.0,
+            "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0,
+            "current_stop": 2001.0,
+            "targets": [2011.0, 2016.0, 2021.0],
+            "next_target": 1,
+            "protection_stage": 1,
+            "message_ids": {"-100vip": 101, "-100public": 202},
+        }
+        bot.last_signal_candle = "2026-12-14T10:00:00+00:00"
+        bot.PUBLIC_SIGNALS_SENT = 2
+        bot.PUBLIC_SIGNALS_DATE = date(2026, 12, 14)
+        bot.save_state()
+
+        bot.active_trade = None
+        bot.last_signal_candle = None
+        bot.PUBLIC_SIGNALS_SENT = 0
+        bot.PUBLIC_SIGNALS_DATE = None
+        bot.load_state()
+
+        self.assertEqual(bot.active_trade["direction"], "BUY")
+        self.assertEqual(bot.active_trade["current_stop"], 2001.0)
+        self.assertEqual(bot.active_trade["next_target"], 1)
+        self.assertEqual(bot.active_trade["protection_stage"], 1)
+        self.assertEqual(bot.active_trade["message_ids"], {"-100vip": 101, "-100public": 202})
+        self.assertEqual(bot.last_signal_candle, "2026-12-14T10:00:00+00:00")
+        self.assertEqual(bot.PUBLIC_SIGNALS_SENT, 2)
+        self.assertEqual(bot.PUBLIC_SIGNALS_DATE, date(2026, 12, 14))
+
+
     def test_save_failure_latches_bot_and_writes_startup_block_marker(self):
         with mock.patch.object(
             bot, "atomic_write_json", side_effect=PersistenceError("disk failed")
