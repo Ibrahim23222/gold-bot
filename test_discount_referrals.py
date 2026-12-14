@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import admin_panel
@@ -65,6 +66,24 @@ class DiscountReferralTests(unittest.TestCase):
         self.assertEqual(request["amount_usdt"],"88")
         with self.assertRaises(ValueError):
             discount_referrals.create_payment_request_with_discount(1002,"quarterly",referral_reward_code="REF-ABC123")
+
+
+    def test_rejected_payment_releases_reserved_custom_discount(self):
+        discount_referrals.create_discount_code(123456789,"TRYAGAIN",20,max_uses=1)
+        request=discount_referrals.create_payment_request_with_discount(1001,"monthly",discount_code="TRYAGAIN")
+        admin_panel.reject_payment(123456789,request["payment_request_id"],"test rejection")
+        retry=discount_referrals.create_payment_request_with_discount(1002,"monthly",discount_code="TRYAGAIN")
+        self.assertEqual(retry["amount_usdt"],"40")
+
+    def test_expired_payment_request_releases_discount_reservation(self):
+        discount_referrals.create_discount_code(123456789,"EXPIRE20",20,max_uses=1)
+        request=discount_referrals.create_payment_request_with_discount(1001,"monthly",discount_code="EXPIRE20")
+        with admin_panel.db_session() as conn:
+            conn.execute("UPDATE payment_requests SET submitted_at='2026-12-01T00:00:00+00:00' WHERE id=?",(request["payment_request_id"],))
+        expired=admin_panel.expire_payment_requests(max_age_hours=24,now=datetime(2026,12,14,tzinfo=timezone.utc))
+        self.assertEqual(expired,1)
+        retry=discount_referrals.create_payment_request_with_discount(1002,"monthly",discount_code="EXPIRE20")
+        self.assertEqual(retry["amount_usdt"],"40")
 
     def test_self_referral_and_referral_after_existing_subscription_are_rejected(self):
         code=discount_referrals.get_or_create_referral_code(1001)
