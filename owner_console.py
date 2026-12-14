@@ -203,5 +203,5 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             await update.effective_message.reply_text(f"تعذر رفض الطلب: {str(exc)[:300]} أرسل سبباً صحيحاً للمحاولة مجدداً.")
 
     application.add_handler(CommandHandler("goldadmin",show_console))
-    application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:)"))
+    application.add_handler(CallbackQueryHandler(callbacks,pattern=r"^(owner:|pay:|vip:|report:)"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,rejection_reason))
