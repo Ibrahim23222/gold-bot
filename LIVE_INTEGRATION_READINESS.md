@@ -9,7 +9,7 @@ Review scope: isolated development branch only. This document does not authorize
 - `market_feed_contract.py` validates symbol, finite positive bid/ask/mid, spread ordering, the provider's timezone-aware source timestamp, and a separate process received_at timestamp.
 - `market_candles.py` is still an independent utility and is not wired to the live feed.
 - Existing Arabic signal and result templates must remain byte-for-byte unchanged.
-- SMC/ICT are explicitly postponed to a separate future phase. Their specifications may be prepared independently, but no SMC/ICT strategy, signal condition, runtime module, or activation is part of this implementation until the owner explicitly authorizes that phase.
+- SMC/ICT are explicitly postponed to a separate future phase. A documentation-only preparation brief is isolated at `docs/future/SMC_ICT_PREPARATION.md`; it adds no runtime code, database fields, signal filters, or activation. Implementation remains blocked until the owner explicitly authorizes that phase.
 
 ## Confirmed integration blockers
 
