@@ -4,6 +4,8 @@ import sys
 import tempfile
 import types
 import unittest
+from datetime import date
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
@@ -112,6 +114,143 @@ class BotPersistenceFailureTests(unittest.TestCase):
             with self.assertRaises(PersistenceError):
                 bot.save_state()
         writer.assert_not_called()
+
+    def test_daily_quota_reset_failure_blocks_before_any_signal_send(self):
+        bot.PUBLIC_SIGNALS_DATE = None
+        app = SimpleNamespace(
+            bot=SimpleNamespace(send_message=mock.AsyncMock())
+        )
+        result = {
+            "signal": "BUY",
+            "entry": 2001.0,
+            "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0,
+            "take_profit": [2011.0, 2016.0, 2021.0],
+            "rsi": 55,
+            "atr": 3.2,
+        }
+        with mock.patch.object(
+            bot, "atomic_write_json", side_effect=PersistenceError("quota save failed")
+        ):
+            with self.assertRaises(PersistenceError):
+                asyncio.run(
+                    bot.publish_signal(app, result, "2026-12-14T10:00:00+00:00", 2001.0)
+                )
+        app.bot.send_message.assert_not_awaited()
+        self.assertTrue(bot.PERSISTENCE_GUARD.failed)
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+
+    def test_entry_state_failure_after_channel_delivery_latches_and_marks_uncertain(self):
+        bot.PUBLIC_SIGNALS_DATE = None
+        app = SimpleNamespace(
+            bot=SimpleNamespace(
+                send_message=mock.AsyncMock(
+                    side_effect=[
+                        SimpleNamespace(message_id=111),
+                        SimpleNamespace(message_id=222),
+                    ]
+                )
+            )
+        )
+        result = {
+            "signal": "BUY",
+            "entry": 2001.0,
+            "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0,
+            "take_profit": [2011.0, 2016.0, 2021.0],
+            "rsi": 55,
+            "atr": 3.2,
+        }
+        real_writer = bot.atomic_write_json
+        writes = {"count": 0}
+
+        def fail_third_write(path, state):
+            writes["count"] += 1
+            if writes["count"] == 3:
+                raise PersistenceError("entry state write failed")
+            return real_writer(path, state)
+
+        with mock.patch.object(bot, "atomic_write_json", side_effect=fail_third_write):
+            with self.assertRaises(PersistenceError):
+                asyncio.run(
+                    bot.publish_signal(app, result, "2026-12-14T10:00:00+00:00", 2001.0)
+                )
+
+        self.assertEqual(writes["count"], 3)
+        self.assertEqual(app.bot.send_message.await_count, 2)
+        self.assertIsNotNone(bot.active_trade)
+        self.assertTrue(bot.PERSISTENCE_GUARD.failed)
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+        persisted = __import__("json").loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertIsNone(persisted["active_trade"])
+
+    def test_tp1_protection_state_failure_latches_after_result_alert(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2000.0,
+            "entry_zone": [1999.0, 2001.0],
+            "stop_loss": 1990.0,
+            "current_stop": 1990.0,
+            "targets": [2010.0, 2015.0, 2020.0],
+            "next_target": 0,
+            "protection_stage": 0,
+            "message_ids": {},
+        }
+        with mock.patch.object(bot, "send_trade_alert", new=mock.AsyncMock()) as alert:
+            with mock.patch.object(
+                bot, "atomic_write_json", side_effect=PersistenceError("TP1 state failed")
+            ):
+                with self.assertRaises(PersistenceError):
+                    asyncio.run(bot.check_active_trade(None, 2011.0))
+        self.assertEqual(bot.active_trade["next_target"], 1)
+        self.assertEqual(bot.active_trade["protection_stage"], 1)
+        self.assertEqual(bot.active_trade["current_stop"], 2000.0)
+        self.assertGreaterEqual(alert.await_count, 2)
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+
+    def test_stop_loss_close_state_failure_latches_after_result_alert(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2000.0,
+            "entry_zone": [1999.0, 2001.0],
+            "stop_loss": 1990.0,
+            "current_stop": 1990.0,
+            "targets": [2010.0, 2015.0, 2020.0],
+            "next_target": 0,
+            "protection_stage": 0,
+            "message_ids": {},
+        }
+        with mock.patch.object(bot, "send_trade_alert", new=mock.AsyncMock()) as alert:
+            with mock.patch.object(
+                bot, "atomic_write_json", side_effect=PersistenceError("close state failed")
+            ):
+                with self.assertRaises(PersistenceError):
+                    asyncio.run(bot.check_active_trade(None, 1989.0))
+        self.assertIsNone(bot.active_trade)
+        alert.assert_awaited_once()
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+
+    def test_final_trade_close_state_failure_latches_after_final_alert(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2000.0,
+            "entry_zone": [1999.0, 2001.0],
+            "stop_loss": 1990.0,
+            "current_stop": 1990.0,
+            "targets": [2010.0, 2015.0, 2020.0],
+            "next_target": 3,
+            "protection_stage": 2,
+            "message_ids": {},
+        }
+        with mock.patch.object(bot, "send_trade_alert", new=mock.AsyncMock()) as alert:
+            with mock.patch.object(
+                bot, "atomic_write_json", side_effect=PersistenceError("final state failed")
+            ):
+                with self.assertRaises(PersistenceError):
+                    asyncio.run(bot.check_active_trade(None, 2000.0))
+        self.assertIsNone(bot.active_trade)
+        alert.assert_awaited_once()
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
 
     def test_market_monitor_does_not_start_or_reconnect_after_latch(self):
         bot.PERSISTENCE_GUARD.trip(OSError("previous disk failure"))
