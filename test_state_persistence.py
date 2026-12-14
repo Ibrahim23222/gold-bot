@@ -43,6 +43,20 @@ class AtomicStatePersistenceTests(unittest.TestCase):
             atomic_write_json(str(self.path), {"price": float("nan")})
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
 
+
+    def test_guard_latches_after_first_failure_and_never_resets(self):
+        guard = state_persistence.TradingPersistenceGuard()
+        guard.ensure_ready()
+        original_error = OSError("disk unavailable")
+        guard.trip(original_error)
+        self.assertTrue(guard.failed)
+        with self.assertRaises(PersistenceError) as caught:
+            guard.ensure_ready()
+        self.assertIs(caught.exception.__cause__, original_error)
+        guard.trip(RuntimeError("later error"))
+        with self.assertRaises(PersistenceError):
+            guard.ensure_ready()
+
     def test_write_failure_is_not_silently_swallowed(self):
         with mock.patch.object(
             state_persistence.os, "fsync", side_effect=OSError("fsync failed")
