@@ -298,12 +298,28 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
             if not owned or not authorized:
                 stale=True
                 if owned:
-                    conn.execute("""UPDATE vip_membership_actions SET status='done',
-                        completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
-                        last_error=? WHERE id=? AND status='sending' AND claim_token=?""",
-                        (_iso(_now()),
-                         "account blocked while invite link was being created" if blocked else "subscription changed while invite link was being created",
+                    # Persist the newly-created bearer URL as uncertain before
+                    # attempting revocation. If Telegram revocation fails, the
+                    # owner must still be able to inspect and revoke this link.
+                    conn.execute("""UPDATE vip_membership_actions SET status='uncertain',
+                        completed_at_utc=NULL,claim_token=NULL,lease_until_utc=NULL,
+                        invite_link=?,invite_expires_at_utc=?,last_error=?
+                        WHERE id=? AND status='sending' AND claim_token=?""",
+                        (invite_link,_iso(expires),
+                         "account blocked while invite link was being created; revocation requires review" if blocked
+                         else "subscription changed while invite link was being created; revocation requires review",
                          action["id"],action["claim_token"]))
+                else:
+                    # A concurrent lease transition may already have quarantined
+                    # this action. Preserve the orphaned URL only in that
+                    # uncertain state; never overwrite a newer active claim.
+                    conn.execute("""UPDATE vip_membership_actions SET invite_link=?,
+                        invite_expires_at_utc=?,last_error=?
+                        WHERE id=? AND action_type='create_invite' AND status='uncertain'
+                          AND invite_link IS NULL""",
+                        (invite_link,_iso(expires),
+                         "invite creation completed after claim loss; revocation requires review",
+                         action["id"]))
             else:
                 conn.execute("""UPDATE vip_membership_actions SET status='link_created',
                     invite_link=?,invite_expires_at_utc=?,lease_until_utc=?
