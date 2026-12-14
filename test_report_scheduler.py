@@ -76,8 +76,10 @@ class ReportSchedulerTests(unittest.TestCase):
         result=asyncio.run(report_scheduler.deliver_next_report(bot,now=self.now,db_path=self.db))
         self.assertEqual(result["outcome"],"uncertain")
         with admin_database.connect(self.db) as conn:
-            row=conn.execute("SELECT status FROM performance_report_deliveries ORDER BY id LIMIT 1").fetchone()
+            row=conn.execute("SELECT status,last_error FROM performance_report_deliveries ORDER BY id LIMIT 1").fetchone()
         self.assertEqual(row["status"],"uncertain")
+        self.assertIn("RuntimeError",row["last_error"])
+        self.assertNotIn("response lost after acceptance",row["last_error"])
         self.assertEqual(len(bot.calls),1)
         next_delivery=report_scheduler.claim_next_delivery(now=self.now,db_path=self.db)
         self.assertIsNotNone(next_delivery)
