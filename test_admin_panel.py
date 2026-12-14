@@ -130,6 +130,19 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                         (request["payment_request_id"],)
                     ).fetchone()[0]
                     self.assertEqual(count, 1)
+                    payment_audit = conn.execute(
+                        "SELECT details FROM admin_logs "
+                        "WHERE action='payment_confirmed_and_subscription_created' "
+                        "ORDER BY id DESC LIMIT 1"
+                    ).fetchone()
+                    self.assertIsNotNone(payment_audit)
+                    audit_text = payment_audit[0]
+                    audit_details = json.loads(audit_text)
+                    self.assertNotIn("txid", audit_details)
+                    self.assertNotIn("telegram_id", audit_details)
+                    self.assertNotIn(txid, audit_text)
+                    self.assertNotIn(sender, audit_text)
+                    self.assertNotIn(receiver, audit_text)
             finally:
                 for key, value in (
                     ("GOLD_AI_ADMIN_DB_PATH", old_db),
