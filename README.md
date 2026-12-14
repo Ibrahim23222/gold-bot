@@ -14,7 +14,7 @@ All administration, payments, ledger, reporting, backup, and market-data safety 
 - One-use custom discounts, non-stackable referral rewards, and separate 20% rewards for both referrer and new customer after owner-confirmed first payment. Rejected/expired requests release reserved discounts and referral rewards.
 - VIP membership worker with private join-request invite links, per-user approval checks, link revocation after approval, lease-safe delivery, scheduled-start deferral, renewal-safe removal, cancellation removal, and re-invitation after extending an expired subscription.
 - Analysis engine diagnostics for regular/hidden bullish/bearish RSI divergence using confirmed pivots. Divergence flags are metadata only; existing entry conditions are unchanged pending backtesting.
-- Idempotent trade ledger and runtime adapter for signal identity, lifecycle events, both-channel updates/results, channel publication records, and one-time final outcomes. Existing message text is passed through unchanged.
+- Idempotent trade ledger and runtime adapter for signal identity, lifecycle events, both-channel updates/results, channel publication records, and one-time final outcomes. Trade/event/outbox writes are committed atomically per lifecycle operation; Telegram entry acknowledgement and its publication pointer are also committed together. Existing message text is passed through unchanged.
 - Owner-only audited backend actions for uncertain Telegram notifications. An owner may confirm a message as sent with its Telegram message ID, or manually authorize retry after checking that it was not delivered. These actions do not yet have an admin UI.
 - Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, and retry-safe trade notification delivery.
 - Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi Asia/Riyadh calendar. Reports count a trade only after its final result was delivered to that channel, including public results for VIP trades whose entry signal was not published publicly. TP1 followed by break-even/protection is counted as a win.
@@ -42,7 +42,7 @@ The latest recorded CI run completed successfully on Python 3.10, 3.11, and 3.12
 - The reconciliation preview is read-only; no production state file has been tested and no JSON state has been imported into SQLite.
 - Provider timestamp preservation and market gap pausing are not wired into the live bot. BiQuote's mixed-source historical OHLC data must be explicitly accepted before it is used to repair production gaps.
 - Telegram payment UI, owner uncertain-send UI, report schedule/message format, and end-to-end integration remain pending.
-- Autonomous startup recovery and full crash/restart tests across every individual channel-send boundary remain required.
+- Autonomous startup recovery and process-kill/restart tests around Telegram's network acceptance boundary remain required. Ambiguous sends still require owner reconciliation and are never auto-retried.
 - Smart Early Exit, Friday protection, high-impact news filter, and VIP D1 chart/report remain pending.
 - **SMC/ICT are intentionally postponed to a separate future phase.** Their specifications may be prepared independently, but no SMC/ICT runtime logic or signal conditions may be integrated or activated until explicit owner approval.
 - RSI divergence is diagnostic only and has not been backtested as a signal filter.
