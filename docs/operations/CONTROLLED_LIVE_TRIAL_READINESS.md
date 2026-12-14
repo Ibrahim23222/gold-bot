@@ -6,6 +6,14 @@ Status: preparation checklist only. This document does not authorize merge, depl
 
 The branch has passing automated tests, but it is **not production-ready**. A controlled trial must begin in a private test bot/channel first. Do not route paid/public/VIP signals through this branch until all blocking checks below are evidenced and the owner approves the cutover.
 
+## Trial duration and release rule
+
+- Run the controlled private test for at least **14 consecutive days**; the preferred target is **30 days**.
+- The duration starts only after the private test environment, test credentials, baseline evidence, and hard-stop controls are in place.
+- Passing time alone never authorizes release. All required tests must pass, critical issues must be closed, no unresolved hard-stop condition may remain, and the owner must give separate explicit approval before paid subscriptions or production live trading begin.
+- Any critical failure or unsafe state pauses the trial; resolve the cause and repeat the affected validation before counting the evidence as acceptable.
+
+
 ## Owner actions required
 
 1. **Actual trade state:** Export a review-only sanitized copy of `/data/gold_ai_state.json` from FadeHost using the documented `sanitize_state_review.py` command. Keep the original untouched. Share only the sanitized output; do not share the bot token or raw state.
