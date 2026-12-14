@@ -21,8 +21,8 @@ def _candle_iso(value: str) -> str:
         parsed=datetime.fromisoformat(value.strip().replace("Z","+00:00"))
     except ValueError:
         raise ValueError("candle_time must be ISO-8601")
-    if parsed.tzinfo is None:
-        parsed=parsed.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("candle_time must include a timezone")
     return parsed.astimezone(timezone.utc).isoformat()
 
 
