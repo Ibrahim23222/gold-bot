@@ -16,6 +16,17 @@ from config import PUBLIC_CHANNEL, VIP_CHANNEL
 
 UTC=timezone.utc
 SAUDI=ZoneInfo("Asia/Riyadh")
+_SAFE_EXCEPTION_TYPES={"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimedOut","NetworkError","TelegramError"}
+
+
+def _safe_delivery_error(error: Any) -> str:
+    """Persist only a known exception class or a fixed generic label."""
+    if isinstance(error,str):
+        prefix,separator,suffix=error.partition(": ")
+        if separator and suffix=="Telegram report delivery failed" and prefix in _SAFE_EXCEPTION_TYPES:
+            return f"{prefix}: Telegram report delivery failed"
+    return "Telegram report delivery failed; inspect protected operational logs"
+
 
 
 def _now(value: Optional[datetime]=None) -> datetime:
@@ -147,7 +158,7 @@ def _mark_retryable(row: dict,error: str,*,now: Optional[datetime]=None,
         cur=conn.execute("""UPDATE performance_report_deliveries SET status=?,
             available_at_utc=?,last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status='sending' AND claim_token=?""",
-            (status,available.isoformat(),str(error)[:500],row["id"],row["claim_token"]))
+            (status,available.isoformat(),_safe_delivery_error(error),row["id"],row["claim_token"]))
         return cur.rowcount==1
 
 
@@ -159,7 +170,7 @@ def _mark_terminal(row: dict,status: str,error: str,*,db_path: Optional[str]=Non
         cur=conn.execute("""UPDATE performance_report_deliveries SET status=?,
             last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status='sending' AND claim_token=?""",
-            (status,str(error)[:500],row["id"],row["claim_token"]))
+            (status,_safe_delivery_error(error),row["id"],row["claim_token"]))
         return cur.rowcount==1
 
 
