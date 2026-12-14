@@ -129,6 +129,24 @@ class TradeLedgerTests(unittest.TestCase):
                 db_path=self.db,
             )
 
+    def test_specialized_protection_events_accept_matching_outcomes(self):
+        trade = self.make_trade()
+        cases = (
+            ("early_exit", "EARLY_EXIT", "EARLY_EXIT"),
+            ("friday_protection", "FRIDAY_PROTECTION", "FRIDAY_PROTECTION"),
+            ("news_protection", "NEWS_PROTECTION", "NEWS_PROTECTION"),
+            ("maintenance_cancelled", "CANCELLED_MAINTENANCE", "MAINTENANCE_CANCELLED"),
+        )
+        for index, (event_type, outcome, reason) in enumerate(cases):
+            with self.subTest(event_type=event_type):
+                event = trade_ledger.add_trade_event(
+                    trade_id=trade["id"], event_key=f"matching:{index}",
+                    event_type=event_type,
+                    details={"outcome": outcome, "reason_code": reason},
+                    db_path=self.db,
+                )
+                self.assertEqual(event["event_type"], event_type)
+
     def test_specialized_event_outcome_must_match_event_type(self):
         trade = self.make_trade()
         with self.assertRaisesRegex(ValueError, "does not match"):
