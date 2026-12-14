@@ -160,8 +160,17 @@ def _mark_dead(action: dict, error: str, *, db_path: Optional[str]=None) -> bool
 async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
     channel=_channel_id()
     with admin_database.connect(db_path) as conn:
-        sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
-            WHERE id=? AND telegram_id=?""",(action["subscription_id"],action["telegram_id"])).fetchone()
+        sub=conn.execute("""SELECT s.status,s.starts_at_utc,s.ends_at_utc,u.is_blocked
+            FROM subscriptions s JOIN users u ON u.telegram_id=s.telegram_id
+            WHERE s.id=? AND s.telegram_id=?""",(action["subscription_id"],action["telegram_id"])).fetchone()
+        if sub is not None and bool(sub["is_blocked"]):
+            _mark_done(action,db_path=db_path)
+            if action.get("invite_link"):
+                try:
+                    await bot.revoke_chat_invite_link(chat_id=channel,invite_link=action["invite_link"])
+                except Exception:
+                    pass
+            return "skipped_blocked_account"
         if sub is None or sub["status"]!="active" or _parse_utc(sub["ends_at_utc"])<=_now():
             _mark_done(action,db_path=db_path)
             return "skipped_inactive_subscription"
@@ -198,10 +207,12 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
             owned=conn.execute("""SELECT 1 FROM vip_membership_actions
                 WHERE id=? AND status='sending' AND claim_token=?""",
                 (action["id"],action["claim_token"])).fetchone()
-            current=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
-                WHERE id=? AND telegram_id=?""",
+            current=conn.execute("""SELECT s.status,s.starts_at_utc,s.ends_at_utc,u.is_blocked
+                FROM subscriptions s JOIN users u ON u.telegram_id=s.telegram_id
+                WHERE s.id=? AND s.telegram_id=?""",
                 (action["subscription_id"],action["telegram_id"])).fetchone()
-            authorized=bool(current and current["status"]=="active"
+            blocked=bool(current and current["is_blocked"])
+            authorized=bool(current and not blocked and current["status"]=="active"
                 and _parse_utc(current["starts_at_utc"])<=_now()
                 and _parse_utc(current["ends_at_utc"])>_now())
             if not owned or not authorized:
@@ -209,9 +220,10 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                 if owned:
                     conn.execute("""UPDATE vip_membership_actions SET status='done',
                         completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
-                        last_error='subscription changed while invite link was being created'
-                        WHERE id=? AND status='sending' AND claim_token=?""",
-                        (_iso(_now()),action["id"],action["claim_token"]))
+                        last_error=? WHERE id=? AND status='sending' AND claim_token=?""",
+                        (_iso(_now()),
+                         "account blocked while invite link was being created" if blocked else "subscription changed while invite link was being created",
+                         action["id"],action["claim_token"]))
             else:
                 conn.execute("""UPDATE vip_membership_actions SET status='link_created',
                     invite_link=?,invite_expires_at_utc=?,lease_until_utc=?
@@ -232,7 +244,7 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                 await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
             except Exception:
                 pass
-            return "skipped_inactive_subscription"
+            return "skipped_blocked_account" if blocked else "skipped_inactive_subscription"
         action["invite_link"]=invite_link
     try:
         await bot.send_message(
@@ -260,19 +272,22 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
     stale=False
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        current=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
-            WHERE id=? AND telegram_id=?""",
+        current=conn.execute("""SELECT s.status,s.starts_at_utc,s.ends_at_utc,u.is_blocked
+            FROM subscriptions s JOIN users u ON u.telegram_id=s.telegram_id
+            WHERE s.id=? AND s.telegram_id=?""",
             (action["subscription_id"],action["telegram_id"])).fetchone()
-        authorized=bool(current and current["status"]=="active"
+        blocked=bool(current and current["is_blocked"])
+        authorized=bool(current and not blocked and current["status"]=="active"
             and _parse_utc(current["starts_at_utc"])<=_now()
             and _parse_utc(current["ends_at_utc"])>_now())
         if not authorized:
             stale=True
             conn.execute("""UPDATE vip_membership_actions SET status='done',
                 completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
-                last_error='subscription became inactive during invite delivery'
-                WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
-                (_iso(_now()),action["id"],action["claim_token"]))
+                last_error=? WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
+                (_iso(_now()),
+                 "account blocked during invite delivery" if blocked else "subscription became inactive during invite delivery",
+                 action["id"],action["claim_token"]))
             conn.execute("""UPDATE vip_memberships SET status='removed',invite_link=NULL,
                 invite_expires_at_utc=NULL,updated_at_utc=?
                 WHERE telegram_id=? AND subscription_id=? AND invite_link=?""",
@@ -287,7 +302,7 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
             await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
         except Exception:
             pass
-        return "skipped_inactive_subscription"
+        return "skipped_blocked_account" if blocked else "skipped_inactive_subscription"
     return "invite_sent" if cur.rowcount==1 else "claim_lost"
 
 
