@@ -9,6 +9,7 @@ import asyncio
 import logging
 from typing import Optional, Any
 
+import admin_database
 import admin_panel
 import trade_outbox
 import trade_ledger
