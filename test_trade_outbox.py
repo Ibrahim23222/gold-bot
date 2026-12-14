@@ -4,6 +4,7 @@ from pathlib import Path
 
 import admin_database
 import trade_outbox
+import trade_ledger
 
 
 class TradeOutboxTests(unittest.TestCase):
@@ -137,6 +138,64 @@ class TradeOutboxTests(unittest.TestCase):
             trade_outbox.authorize_uncertain_retry(
                 111, row["id"], "I_CONFIRMED_NOT_SENT", "not sent", db_path=self.db
             )
+
+
+    def make_trade(self):
+        return trade_ledger.create_trade(
+            signal_key="atomic-publication-signal", direction="BUY",
+            entry_low=2000, entry_high=2002, reference_entry=2001,
+            stop_loss=1991, tp1=2011, tp2=2016, tp3=2021,
+            opened_at_utc="2026-12-14T10:00:00Z", db_path=self.db,
+        )
+
+    def test_entry_ack_and_publication_pointer_commit_together(self):
+        trade = self.make_trade()
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="atomic-entry-vip", trade_id=trade["id"],
+            channel_type="vip", notification_type="entry",
+            message_text="exact entry", db_path=self.db,
+        )
+        claimed = trade_outbox.claim_notifications(db_path=self.db)[0]
+        self.assertTrue(trade_outbox.mark_sent(
+            row["id"], claimed["claim_token"], 4321, db_path=self.db
+        ))
+        with admin_database.connect(self.db) as conn:
+            notification = conn.execute(
+                "SELECT status,telegram_message_id FROM trade_notifications WHERE id=?",
+                (row["id"],),
+            ).fetchone()
+            publication = conn.execute(
+                "SELECT entry_published,entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type='vip'",
+                (trade["id"],),
+            ).fetchone()
+        self.assertEqual((notification["status"], notification["telegram_message_id"]), ("sent", 4321))
+        self.assertEqual((publication["entry_published"], publication["entry_message_id"]), (1, 4321))
+
+    def test_publication_conflict_rolls_back_sent_acknowledgement(self):
+        trade = self.make_trade()
+        trade_ledger.mark_published(
+            trade_id=trade["id"], channel_type="vip", entry_message_id=111,
+            db_path=self.db,
+        )
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="conflicting-entry-vip", trade_id=trade["id"],
+            channel_type="vip", notification_type="entry",
+            message_text="exact entry", db_path=self.db,
+        )
+        claimed = trade_outbox.claim_notifications(db_path=self.db)[0]
+        with self.assertRaises(ValueError):
+            trade_outbox.mark_sent(row["id"], claimed["claim_token"], 222, db_path=self.db)
+        with admin_database.connect(self.db) as conn:
+            notification = conn.execute(
+                "SELECT status,telegram_message_id FROM trade_notifications WHERE id=?",
+                (row["id"],),
+            ).fetchone()
+            publication = conn.execute(
+                "SELECT entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type='vip'",
+                (trade["id"],),
+            ).fetchone()
+        self.assertEqual((notification["status"], notification["telegram_message_id"]), ("sending", None))
+        self.assertEqual(publication["entry_message_id"], 111)
 
 
 if __name__ == "__main__":
