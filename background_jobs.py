@@ -112,6 +112,96 @@ def sync_entry_publications(*, db_path: Optional[str]=None) -> int:
     return synced
 
 
+def inspect_trade_delivery_integrity(*, db_path: Optional[str]=None) -> dict:
+    """Read-only reconciliation report; never recreates or resends notifications."""
+    anomalies = []
+    counts = {
+        "trades": 0, "open_trades": 0, "closed_trades": 0,
+        "uncertain_notifications": 0, "expired_or_active_sends": 0,
+    }
+    with admin_database.connect(db_path) as conn:
+        trades = conn.execute(
+            "SELECT id,signal_key,status,final_outcome FROM trades ORDER BY id"
+        ).fetchall()
+        counts["trades"] = len(trades)
+        for trade in trades:
+            trade_id = int(trade["id"])
+            if trade["status"] == "open":
+                counts["open_trades"] += 1
+            else:
+                counts["closed_trades"] += 1
+            created = conn.execute(
+                "SELECT 1 FROM trade_events WHERE event_key=?",
+                (f"{trade['signal_key']}:created",),
+            ).fetchone()
+            if created is None:
+                anomalies.append({
+                    "trade_id": trade_id, "type": "missing_signal_created_event",
+                    "automatic_repair": False,
+                })
+            if trade["status"] != "open":
+                outcome = trade["final_outcome"]
+                if not outcome:
+                    anomalies.append({
+                        "trade_id": trade_id, "type": "closed_trade_missing_outcome",
+                        "automatic_repair": False,
+                    })
+                for channel in ("vip", "public"):
+                    row = conn.execute("""SELECT id,status FROM trade_notifications
+                        WHERE trade_id=? AND channel_type=? AND notification_type='final_result'
+                        ORDER BY id DESC LIMIT 1""", (trade_id, channel)).fetchone()
+                    if row is None:
+                        anomalies.append({
+                            "trade_id": trade_id, "channel": channel,
+                            "type": "missing_final_result_notification",
+                            "automatic_repair": False,
+                            "reason": "Original result template must be recovered; never invent message text.",
+                        })
+        uncertain = conn.execute(
+            "SELECT id,trade_id,channel_type,notification_type FROM trade_notifications WHERE status='uncertain' ORDER BY id"
+        ).fetchall()
+        counts["uncertain_notifications"] = len(uncertain)
+        for row in uncertain:
+            anomalies.append({
+                "notification_id": row["id"], "trade_id": row["trade_id"],
+                "channel": row["channel_type"], "type": "uncertain_telegram_delivery",
+                "automatic_repair": False,
+                "reason": "Requires owner channel inspection; automatic resend is prohibited.",
+            })
+        sending = conn.execute(
+            "SELECT id,trade_id,channel_type FROM trade_notifications WHERE status='sending' ORDER BY id"
+        ).fetchall()
+        counts["expired_or_active_sends"] = len(sending)
+        for row in sending:
+            anomalies.append({
+                "notification_id": row["id"], "trade_id": row["trade_id"],
+                "channel": row["channel_type"], "type": "notification_still_in_flight",
+                "automatic_repair": False,
+                "reason": "Worker lease handling must determine whether this is active or expired.",
+            })
+        sent_entries = conn.execute("""SELECT n.id,n.trade_id,n.channel_type,n.telegram_message_id,
+            p.entry_message_id AS published_message_id
+            FROM trade_notifications n LEFT JOIN trade_publications p
+              ON p.trade_id=n.trade_id AND p.channel_type=n.channel_type
+            WHERE n.status='sent' AND n.notification_type='entry' AND n.trade_id IS NOT NULL""").fetchall()
+        for row in sent_entries:
+            if row["telegram_message_id"] is None or row["published_message_id"] != row["telegram_message_id"]:
+                anomalies.append({
+                    "notification_id": row["id"], "trade_id": row["trade_id"],
+                    "channel": row["channel_type"], "type": "entry_publication_pointer_mismatch",
+                    "automatic_repair": False,
+                    "reason": "Requires explicit reconciliation; conflicting message IDs must not be overwritten.",
+                })
+    return {
+        "read_only": True,
+        "automatic_resend_performed": False,
+        "automatic_repair_performed": False,
+        "counts": counts,
+        "anomalies": anomalies,
+        "healthy": not anomalies,
+    }
+
+
 async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
                                 limit: int=10) -> dict:
     """Run one bounded maintenance cycle; safe to invoke repeatedly."""
@@ -120,12 +210,14 @@ async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
     memberships=await process_membership_actions(bot,limit=limit,db_path=db_path)
     notifications=await deliver_trade_notifications(bot,limit=limit,db_path=db_path)
     synced_publications=sync_entry_publications(db_path=db_path)
+    delivery_integrity=inspect_trade_delivery_integrity(db_path=db_path)
     return {
         "expired_subscriptions":expired_subscriptions,
         "expired_payment_requests":expired_payment_requests,
         "membership_actions":memberships,
         "trade_notifications":notifications,
         "synced_entry_publications":synced_publications,
+        "trade_delivery_integrity":delivery_integrity,
     }
 
 
