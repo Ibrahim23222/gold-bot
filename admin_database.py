@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Iterator
@@ -131,9 +132,21 @@ def connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise ValueError("Admin database path must not be a symbolic link")
+    # Inspect an existing directory entry before SQLite opens it. Checking
+    # only after connect could already follow a symlink and touch its target.
+    try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and (
+        stat.S_ISLNK(existing.st_mode) or not stat.S_ISREG(existing.st_mode)
+    ):
+        raise ValueError("Admin database must be a regular, non-symlink file")
+
     conn = sqlite3.connect(str(path), timeout=30)
     try:
-        if path.is_symlink() or not path.is_file():
+        opened = path.lstat()
+        if stat.S_ISLNK(opened.st_mode) or not stat.S_ISREG(opened.st_mode):
             raise ValueError("Admin database must be a regular, non-symlink file")
         os.chmod(path, 0o600)
         conn.row_factory = sqlite3.Row
