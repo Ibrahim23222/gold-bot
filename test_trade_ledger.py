@@ -81,6 +81,29 @@ class TradeLedgerTests(unittest.TestCase):
                     trade_id=trade["id"],event_key="unsafe-"+str(len(payload))+str(list(payload)),
                     event_type="tp1_reached",details=payload,db_path=self.db)
 
+    def test_conflicting_final_event_key_rolls_back_close(self):
+        trade = self.make_trade()
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO trade_events(trade_id,event_key,event_type,price,points,details_json,occurred_at_utc) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (trade["id"], f"trade:{trade['id']}:final:TP1_BE", "trade_closed",
+                 2002, 10, '{"outcome":"TP2","reason_code":"TP2_REACHED"}',
+                 "2026-12-14T10:10:00+00:00"),
+            )
+        with self.assertRaisesRegex(ValueError, "Final trade event key"):
+            trade_ledger.close_trade(
+                trade_id=trade["id"], outcome="TP1_BE", points=10,
+                close_price=2001, close_reason="TP1_BE_PROTECTED",
+                db_path=self.db,
+            )
+        with admin_database.connect(self.db) as conn:
+            row = conn.execute(
+                "SELECT status,final_outcome FROM trades WHERE id=?", (trade["id"],)
+            ).fetchone()
+            self.assertEqual(row["status"], "open")
+            self.assertIsNone(row["final_outcome"])
+
     def test_close_reason_must_match_outcome(self):
         trade = self.make_trade()
         with self.assertRaisesRegex(ValueError, "does not match"):
