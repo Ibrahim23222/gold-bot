@@ -141,18 +141,13 @@ class TronGridClient:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
                 status = getattr(response, "status", 200)
         except urllib.error.HTTPError as exc:
-            # Error bodies are untrusted and may themselves be truncated or
-            # malformed. Never let a secondary read failure escape the
-            # provider-error boundary or expose an uncontrolled exception.
-            try:
-                detail = exc.read(512).decode("utf-8", errors="replace")
-            except (http.client.HTTPException, OSError, TimeoutError):
-                detail = "(error response body unavailable)"
-            raise ProviderError(f"TRON provider HTTP {exc.code}: {detail}") from exc
+            # Never read or reflect provider error bodies: they may echo request
+            # data, wallet identifiers, or operational details.
+            raise ProviderError(f"TRON provider HTTP {exc.code}") from exc
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
-            # HTTPException includes IncompleteRead and malformed-response cases
-            # that can occur after a connection has already been established.
-            raise ProviderError(f"TRON provider connection or response failed: {exc}") from exc
+            # HTTPException includes IncompleteRead and malformed-response cases.
+            # Exception text can contain request/transport details; keep it private.
+            raise ProviderError("TRON provider connection or response failed") from exc
         if status < 200 or status >= 300:
             raise ProviderError(f"TRON provider returned HTTP {status}")
         if len(raw) > MAX_RESPONSE_BYTES:
@@ -164,7 +159,9 @@ class TronGridClient:
         if not isinstance(data, dict):
             raise ProviderError("TRON provider response must be a JSON object")
         if data.get("Error"):
-            raise ProviderError(f"TRON provider error: {data['Error']}")
+            # Provider-controlled error text is untrusted and must not flow into
+            # logs, audit fields, or owner/customer-facing diagnostics.
+            raise ProviderError("TRON provider reported an error")
         return data
 
     def get_solidified_transaction(self, txid: str) -> dict[str, Any]:
