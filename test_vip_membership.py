@@ -172,5 +172,63 @@ class VipMembershipTests(unittest.TestCase):
         self.assertEqual(status,"removed")
 
 
+    def test_subscription_cancelled_during_invite_creation_revokes_link(self):
+        class CancellingBot(FakeBot):
+            def __init__(self, db_path):
+                super().__init__()
+                self.db_path=db_path
+            async def create_chat_invite_link(self, **kwargs):
+                result=await super().create_chat_invite_link(**kwargs)
+                with admin_database.connect(self.db_path) as conn:
+                    conn.execute("UPDATE subscriptions SET status='cancelled' WHERE id=?",
+                        (self.subscription_id,))
+                return result
+
+        bot=CancellingBot(self.db)
+        bot.subscription_id=self.subscription_id
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"skipped_inactive_subscription")
+        self.assertEqual([name for name,_ in bot.calls],["create","revoke"])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status FROM vip_membership_actions").fetchone()
+            member=conn.execute("SELECT 1 FROM vip_memberships WHERE telegram_id=7001").fetchone()
+        self.assertEqual(action["status"],"done")
+        self.assertIsNone(member)
+
+    def test_renewal_during_removal_queues_reinvite(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,status) VALUES(7001,?,'joined')",
+                (self.subscription_id,))
+            conn.execute("UPDATE subscriptions SET ends_at_utc=? WHERE id=?",
+                ((datetime.now(timezone.utc)-timedelta(days=1)).isoformat(),self.subscription_id))
+        self.assertEqual(admin_panel.expire_subscriptions(db_path=self.db),1)
+
+        class RenewingBot(FakeBot):
+            def __init__(self, db_path):
+                super().__init__()
+                self.db_path=db_path
+                self.renewed=False
+            async def ban_chat_member(self, **kwargs):
+                await super().ban_chat_member(**kwargs)
+                if not self.renewed:
+                    self.renewed=True
+                    with admin_database.connect(self.db_path) as conn:
+                        now=datetime.now(timezone.utc)
+                        conn.execute("""INSERT INTO subscriptions(
+                            telegram_id,package_code,starts_at_utc,ends_at_utc,status
+                        ) VALUES(7001,'monthly',?,?,'active')""",
+                            (now.isoformat(),(now+timedelta(days=30)).isoformat()))
+
+        bot=RenewingBot(self.db)
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"reinvite_queued_after_race")
+        with admin_database.connect(self.db) as conn:
+            queued=conn.execute("""SELECT status FROM vip_membership_actions
+                WHERE action_type='create_invite' ORDER BY id DESC LIMIT 1""").fetchone()
+            member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=7001").fetchone()
+        self.assertEqual(queued["status"],"pending")
+        self.assertEqual(member["status"],"removed")
+
+
 if __name__=="__main__":
     unittest.main()
