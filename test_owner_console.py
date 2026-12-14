@@ -22,5 +22,47 @@ class OwnerConsoleTests(unittest.TestCase):
             owner_console.register_owner_console(object(),0)
 
 
+    def test_console_lists_uncertain_trade_notifications_with_owner_actions(self):
+        import sys
+        import types
+        from unittest import mock
+
+        class Button:
+            def __init__(self, text, callback_data=None):
+                self.text = text
+                self.callback_data = callback_data
+
+        class Markup:
+            def __init__(self, inline_keyboard):
+                self.inline_keyboard = inline_keyboard
+
+        telegram_stub = types.ModuleType("telegram")
+        telegram_stub.InlineKeyboardButton = Button
+        telegram_stub.InlineKeyboardMarkup = Markup
+        uncertain = [{
+            "id": 77, "trade_id": 12, "channel_type": "vip",
+            "notification_type": "entry", "message_text": "BUY XAUUSD",
+            "attempts": 1, "last_error": "response lost",
+        }]
+        with mock.patch.dict(sys.modules, {"telegram": telegram_stub}), \
+             mock.patch.object(owner_console, "_dashboard_text", return_value="dashboard"), \
+             mock.patch.object(owner_console.admin_panel, "list_payment_requests", return_value=[]), \
+             mock.patch.object(owner_console.vip_membership, "list_uncertain_invite_actions", return_value=[]), \
+             mock.patch.object(owner_console.report_scheduler, "list_uncertain_deliveries", return_value=[]), \
+             mock.patch.object(owner_console.trade_outbox, "list_uncertain_notifications", return_value=uncertain):
+            text, markup = owner_console._console_view(9001)
+
+        self.assertIn("إشعارات الصفقات غير المؤكدة", text)
+        self.assertIn("BUY XAUUSD", text)
+        callbacks = {
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+            if button.callback_data
+        }
+        self.assertIn("trade:sent:77", callbacks)
+        self.assertIn("trade:retry:77", callbacks)
+
+
 if __name__=="__main__":
     unittest.main(verbosity=2)
