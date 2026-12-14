@@ -609,3 +609,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression tests for redaction, schema preservation, source immutability, permissions, symlink rejection, and overwrite refusal.
 - The review copy is deliberately **not migratable/startable** because Telegram message IDs are placeholders. The actual FadeHost `/data/gold_ai_state.json` remains unavailable; the utility makes safe owner-side preparation possible but does not prove the live state is valid.
 - Exact operator command is documented in `docs/integration/LEGACY_BOT_OUTBOX_MIGRATION.md`. No FadeHost terminal or file was accessed.
+
+
+### 55. FadeHost off-node backup option — owner activation pending
+
+- FadeHost's published App Hosting documentation describes daily backups of `/data`, stored off-node for seven days, at an additional stated price of $2/month per app, subject to a paid plan.
+- This is a potential short-window off-node copy, but the documentation reviewed does not establish customer-controlled encryption, independent key custody, immutable retention, or long-term retention.
+- Restore stops the app and starts it again if it was running; do not use restore against the live bot during an open trade or without a verified HOLD/NO-START and rollback procedure.
+- The feature has not been enabled or tested. Owner must decide whether to purchase/enable it as an interim secondary copy. It does not replace encrypted backup with independent key custody.
