@@ -47,7 +47,7 @@ Required before live integration:
 The current bot stores its active trade and channel message IDs in its existing JSON state file. The new SQLite ledger is separate. A migration must reconcile the active trade, target/protection stage, candle identity, channel message IDs, and last-signal marker before enabling either system.
 
 Required before live integration:
-- Build a read-only state importer and compare its output against the existing JSON state.
+- The read-only validator and malformed-state unit tests are in place. Next, run it against an actual copied state file from FadeHost (without exposing secrets) and compare its preview with the live trade before any migration.
 - Fail closed on malformed, incomplete, or conflicting state; do not silently start with no active trade.
 - Prove restart recovery and duplicate-signal prevention before switching the source of truth.
 - Keep a tested rollback path to the existing state file.
