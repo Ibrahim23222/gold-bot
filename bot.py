@@ -18,6 +18,7 @@ from telegram.ext import (
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from analysis_engine import analyze_gold
 from startup_guard import StartupStateBlocked, require_valid_startup_state
+from state_persistence import PersistenceError, TradingPersistenceGuard, atomic_write_json
 
 
 # ==========================================
@@ -47,6 +48,7 @@ SAUDI_TZ = timezone(timedelta(hours=3))
 
 # FadeHost persistent storage
 STATE_FILE = "/data/gold_ai_state.json"
+PERSISTENCE_GUARD = TradingPersistenceGuard()
 
 HISTORY_URL = (
     "https://biquote.io/api/XAUUSD/ohlc"
@@ -60,6 +62,8 @@ HISTORY_URL = (
 
 def save_state():
 
+    PERSISTENCE_GUARD.ensure_ready()
+
     state = {
         "active_trade": active_trade,
         "last_signal_candle": last_signal_candle,
@@ -70,44 +74,18 @@ def save_state():
         )
     }
 
-    temporary_file = STATE_FILE + ".tmp"
-
     try:
-
-        with open(
-            temporary_file,
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                state,
-                file,
-                ensure_ascii=False,
-                indent=2
-            )
-
-        os.replace(
-            temporary_file,
-            STATE_FILE
+        atomic_write_json(STATE_FILE, state)
+    except PersistenceError as exc:
+        PERSISTENCE_GUARD.trip(exc)
+        logging.critical(
+            "PERSISTENCE FAILURE: trading is latched off until process restart "
+            "and successful state validation.",
+            exc_info=True
         )
+        raise
 
-        logging.info(
-            "Persistent state saved successfully."
-        )
-
-    except Exception:
-
-        logging.exception(
-            "Could not save persistent bot state"
-        )
-
-        try:
-            if os.path.exists(temporary_file):
-                os.remove(temporary_file)
-        except OSError:
-            pass
-
+    logging.info("Persistent state saved successfully.")
 
 def load_state():
 
@@ -353,6 +331,8 @@ def validate_entry_zone(result, live_price):
 
 async def publish_signal(app, result, candle_time, live_price):
 
+    PERSISTENCE_GUARD.ensure_ready()
+
     global active_trade
     global last_signal_candle
     global PUBLIC_SIGNALS_SENT
@@ -564,6 +544,8 @@ async def send_trade_alert(app, message):
 
 async def check_active_trade(app, price):
 
+    PERSISTENCE_GUARD.ensure_ready()
+
     global active_trade
 
     if active_trade is None:
@@ -717,6 +699,8 @@ async def check_active_trade(app, price):
 
 async def process_price(data, app):
 
+    PERSISTENCE_GUARD.ensure_ready()
+
     global current_candle
 
     price = float(data["mid"])
@@ -831,6 +815,7 @@ async def monitor_market_data(app):
 
     while True:
 
+        PERSISTENCE_GUARD.ensure_ready()
         process = None
 
         try:
@@ -928,6 +913,13 @@ async def monitor_market_data(app):
 
             raise
 
+        except PersistenceError:
+
+            logging.critical(
+                "Market monitor stopped permanently after a persistence failure."
+            )
+            return
+
         except Exception:
 
             logging.exception(
@@ -973,7 +965,17 @@ async def post_shutdown(app):
             return_exceptions=True
         )
 
-    save_state()
+    if not PERSISTENCE_GUARD.failed:
+        try:
+            save_state()
+        except PersistenceError:
+            logging.critical(
+                "Final shutdown save failed; trading state requires owner review."
+            )
+    else:
+        logging.critical(
+            "Shutdown save skipped because persistence failure is already latched."
+        )
 
 
 # ==========================================
