@@ -252,7 +252,7 @@ def resolve_uncertain_as_sent(owner_telegram_id: int, notification_id: int,
         conn.execute("BEGIN IMMEDIATE")
         _require_owner_and_audit(
             conn, owner_telegram_id, "uncertain_notification_confirmed_sent",
-            notification_id, {"telegram_message_id": telegram_message_id},
+            notification_id, {"telegram_message_id_recorded": True},
         )
         row = conn.execute(
             """SELECT status,telegram_message_id,trade_id,channel_type,notification_type
@@ -314,7 +314,7 @@ def authorize_uncertain_retry(owner_telegram_id: int, notification_id: int,
         conn.execute("BEGIN IMMEDIATE")
         _require_owner_and_audit(
             conn, owner_telegram_id, "uncertain_notification_retry_authorized",
-            notification_id, {"reason": explanation, "manual_not_sent_confirmation": True},
+            notification_id, {"reason_recorded": True, "manual_not_sent_confirmation": True},
         )
         row = conn.execute(
             "SELECT status FROM trade_notifications WHERE id=?", (notification_id,)
@@ -327,7 +327,7 @@ def authorize_uncertain_retry(owner_telegram_id: int, notification_id: int,
             """UPDATE trade_notifications SET status='retryable',available_at_utc=?,
                 claim_token=NULL,lease_until_utc=NULL,last_error=?
                 WHERE id=? AND status='uncertain'""",
-            (_iso(_now()), f"Owner-authorized retry: {explanation}", notification_id),
+            (_iso(_now()), "Owner authorized retry after manual inspection", notification_id),
         )
         updated = conn.execute(
             "SELECT * FROM trade_notifications WHERE id=?", (notification_id,)
