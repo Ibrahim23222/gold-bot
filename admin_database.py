@@ -33,13 +33,18 @@ def get_db_path() -> str:
 @contextmanager
 def connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
     """Open a database connection with safe SQLite defaults."""
-    path = db_path or get_db_path()
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 30000")
+    path = Path(db_path or get_db_path())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError("Admin database path must not be a symbolic link")
+    conn = sqlite3.connect(str(path), timeout=30)
     try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Admin database must be a regular, non-symlink file")
+        os.chmod(path, 0o600)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 30000")
         yield conn
         conn.commit()
     except Exception:
