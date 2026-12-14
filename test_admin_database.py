@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import admin_database
@@ -204,6 +205,19 @@ class AdminDatabaseTests(unittest.TestCase):
                 value = conn.execute("SELECT value FROM sentinel").fetchone()[0]
             self.assertEqual(value, "preserve")
 
+
+    def test_database_rejects_symlink_before_opening_sqlite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target.sqlite3"
+            link = Path(tmp) / "linked.sqlite3"
+            target.write_bytes(b"preserve")
+            link.symlink_to(target)
+            with patch("admin_database.sqlite3.connect") as sqlite_connect:
+                with self.assertRaises(ValueError):
+                    with admin_database.connect(str(link)):
+                        pass
+                sqlite_connect.assert_not_called()
+            self.assertEqual(target.read_bytes(), b"preserve")
 
     def test_duplicate_normalized_txid_migration_error_redacts_payment_identifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
