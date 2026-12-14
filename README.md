@@ -4,22 +4,22 @@ Telegram XAUUSD signal bot.
 
 ## Isolated development foundation
 
-All administration, payments, ledger, reporting, backup, and market-data safety modules in this branch remain isolated from the live trading bot. `bot.py` is unchanged.
+The administration, payment, ledger, reporting, backup, and market-data modules remain isolated from the trading lifecycle. This development branch does include fail-closed persistence/startup changes in `bot.py`; the live FadeHost copy remains unchanged.
 
 ### Included
 
-- Admin database schema v9 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly reporting, discount/referral tables, durable notification outbox, append-only trade events, and VIP membership actions.
+- Admin database schema v11 with guarded version checks, normalized TXID uniqueness, immutable payment receiver snapshots, monthly reporting, discount/referral tables, durable notification outbox, append-only trade events, and VIP membership actions.
 - Admin backend with owner-only sensitive controls; discounted payments are checked against the official package base price and exact net amount.
 - Read-only TRON USDT verifier and authenticated adapter. Verification does not activate a subscription; owner confirmation remains mandatory.
 - One-use custom discounts, non-stackable referral rewards, and separate 20% rewards for both referrer and new customer after owner-confirmed first payment. Rejected/expired requests release reserved discounts and referral rewards.
 - VIP membership worker with private join-request invite links, per-user approval checks, link revocation after approval, lease-safe delivery, scheduled-start deferral, renewal-safe removal, cancellation removal, and re-invitation after extending an expired subscription.
 - Analysis engine diagnostics for regular/hidden bullish/bearish RSI divergence using confirmed pivots. Divergence flags are metadata only; existing entry conditions are unchanged pending backtesting.
 - Idempotent trade ledger and runtime adapter for signal identity, lifecycle events, both-channel updates/results, channel publication records, and one-time final outcomes. Trade/event/outbox writes are committed atomically per lifecycle operation; Telegram entry acknowledgement and its publication pointer are also committed together. Existing message text is passed through unchanged.
-- Owner-only audited backend actions for uncertain Telegram notifications. An owner may confirm a message as sent with its Telegram message ID, or manually authorize retry after checking that it was not delivered. These actions do not yet have an admin UI.
+- Owner-only audited backend actions and an isolated private owner console for reconciling uncertain Telegram notifications. The console is not registered or started by `bot.py`.
 - Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, retry-safe trade notification delivery, and a read-only integrity report that flags missing lifecycle notifications, uncertain/in-flight sends, and entry-publication mismatches without inventing message text or resending uncertain messages.
 - Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi Asia/Riyadh calendar. Reports count a trade only after its final result was delivered to that channel, including public results for VIP trades whose entry signal was not published publicly. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, restrictive local file permissions, and retention controls. Backups are plaintext and are not production-ready.
-- Read-only legacy JSON-state validator, ledger reconciliation preview, and fail-closed startup preflight. The preflight blocks missing state by default and blocks malformed/incomplete state; a fresh install requires explicit operator opt-in. None of these tools migrate or rewrite state, and the preflight is not wired into bot.py.
+- Read-only legacy JSON-state validator, ledger reconciliation preview, and fail-closed startup preflight. The preflight blocks missing state by default and blocks malformed/incomplete state; a fresh install requires explicit operator opt-in. None of these tools migrate or rewrite state. The fail-closed preflight is called by this development branch's `bot.py`; the live FadeHost bot has not been updated.
 - UTC minute-candle builder and market gap guard. They reject out-of-order data, report exact missing-minute intervals, and structurally validate candidate backfill without synthetic candles.
 - BiQuote feed contract preserves provider UTC quote timestamp separately from local process receive time. The BiQuote OHLC backfill adapter requests exact 1m ranges and rejects incomplete, duplicate, open, or malformed bars. The documented M1 history is a rolling window of up to 300 bars and may combine upstream sources; no per-bar source provenance is exposed.
 - GitHub Actions compile and unit-test matrix for Python 3.10, 3.11, and 3.12.
