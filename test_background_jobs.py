@@ -106,7 +106,10 @@ class BackgroundJobTests(unittest.TestCase):
         bot=FakeBot(TimeoutError)
         result=asyncio.run(background_jobs.deliver_trade_notifications(bot,db_path=self.db))
         self.assertEqual(result["uncertain"],1)
-        self.assertEqual(trade_outbox.get_notification(row["id"],db_path=self.db)["status"],"uncertain")
+        saved=trade_outbox.get_notification(row["id"],db_path=self.db)
+        self.assertEqual(saved["status"],"uncertain")
+        self.assertIn("TimeoutError",saved["last_error"])
+        self.assertNotIn("test delivery failure",saved["last_error"])
         self.assertEqual(trade_outbox.claim_notifications(db_path=self.db),[])
 
 
