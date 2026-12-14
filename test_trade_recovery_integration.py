@@ -164,6 +164,23 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
         self.assertEqual(vip["reply_to_message_id"], actual_message_id)
         self.assertIsNone(public["reply_to_message_id"])
 
+        # VIP-only entry signals must still publish their final result to
+        # public, even though public has no entry message to reply to.
+        final = trade_runtime.finalize_trade(
+            trade_id=trade_id, outcome="TP1_BE", points=10, close_price=2001,
+            close_reason="TP1 then protection", message_text="EXACT FINAL TEMPLATE",
+            db_path=self.db,
+        )
+        self.assertEqual(final["trade"]["status"], "closed")
+        with admin_database.connect(self.db) as conn:
+            final_rows = conn.execute(
+                "SELECT channel_type,reply_to_message_id FROM trade_notifications "
+                "WHERE trade_id=? AND notification_type='final_result'",
+                (trade_id,),
+            ).fetchall()
+        final_replies = {row["channel_type"]: row["reply_to_message_id"] for row in final_rows}
+        self.assertEqual(final_replies, {"vip": actual_message_id, "public": None})
+
 
     def test_tp1_update_survives_restart_after_telegram_acceptance_without_duplicate(self):
         created = trade_runtime.create_signal_record(
