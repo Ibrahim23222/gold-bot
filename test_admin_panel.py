@@ -172,6 +172,8 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 panel.set_user_blocked(123456789, 555001, False)
                 request = panel.create_payment_request(555001, "monthly")
                 with self.assertRaises(PermissionError):
+                    panel.reject_payment(222222, request["payment_request_id"], "admin must not reject")
+                with self.assertRaises(PermissionError):
                     panel.confirm_payment(222222, request["payment_request_id"])
                 with self.assertRaises(PermissionError):
                     panel.confirm_payment(333333, request["payment_request_id"])
@@ -276,6 +278,11 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 self.assertEqual(len(successful), 1)
                 self.assertEqual(len(rejected), 1)
                 sub = successful[0]
+                panel.add_admin(123456789, 222222, "admin")
+                with self.assertRaises(PermissionError):
+                    panel.extend_subscription(222222, sub["subscription_id"], 10, "admin attempt")
+                with self.assertRaises(PermissionError):
+                    panel.cancel_subscription(222222, sub["subscription_id"], "admin attempt")
                 extended = panel.extend_subscription(123456789, sub["subscription_id"], 10, "test extension")
                 self.assertTrue(extended["success"])
                 self.assertEqual(extended["extra_days"], 10)
