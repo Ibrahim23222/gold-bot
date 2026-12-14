@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import admin_database
 import trade_ledger
 import performance_reports
+import trade_outbox
 
 
 class PerformanceReportTests(unittest.TestCase):
@@ -26,6 +27,14 @@ class PerformanceReportTests(unittest.TestCase):
         trade_ledger.mark_published(trade_id=trade["id"],channel_type=channel,entry_message_id=trade["id"]+100,db_path=self.db)
         trade_ledger.close_trade(trade_id=trade["id"],outcome=outcome,points=points,
             close_price=2001,close_reason="test",closed_at_utc=close_time,db_path=self.db)
+        note=trade_outbox.enqueue_notification(
+            idempotency_key=f"final:{key}:{channel}",trade_id=trade["id"],
+            channel_type=channel,notification_type="final_result",
+            message_text="test final result",db_path=self.db)
+        claimed=trade_outbox.claim_notifications(db_path=self.db)
+        delivery=next(row for row in claimed if row["id"]==note["id"])
+        self.assertTrue(trade_outbox.mark_sent(note["id"],delivery["claim_token"],
+            trade["id"]+500,db_path=self.db))
 
     def test_saudi_daily_weekly_monthly_period_boundaries(self):
         now=datetime(2026,12,14,20,30,tzinfo=timezone.utc)
@@ -49,6 +58,30 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(vip["net_points"],0)
         self.assertEqual(public["total_trades"],1)
         self.assertEqual(public["net_points"],15)
+
+
+    def test_public_report_counts_result_without_public_entry_publication(self):
+        trade=trade_ledger.create_trade(
+            signal_key="vip-only-entry-public-result",direction="BUY",
+            entry_low=2000,entry_high=2002,reference_entry=2001,
+            stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
+            opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
+        trade_ledger.close_trade(trade_id=trade["id"],outcome="TP2",points=15,
+            close_price=2016,close_reason="TP2",closed_at_utc="2026-12-14T12:00:00+00:00",
+            db_path=self.db)
+        note=trade_outbox.enqueue_notification(
+            idempotency_key="public-result-without-entry",trade_id=trade["id"],
+            channel_type="public",notification_type="final_result",
+            message_text="standalone result",db_path=self.db)
+        claimed=trade_outbox.claim_notifications(db_path=self.db)
+        delivery=next(row for row in claimed if row["id"]==note["id"])
+        self.assertTrue(trade_outbox.mark_sent(note["id"],delivery["claim_token"],888,db_path=self.db))
+        report=performance_reports.aggregate_report(
+            channel_type="public",period_type="daily",
+            now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
+        self.assertEqual(report["total_trades"],1)
+        self.assertEqual(report["winning_trades"],1)
+        self.assertEqual(report["net_points"],15)
 
     def test_report_save_and_sent_marker_are_idempotent(self):
         self.add_closed("report-win","TP1_BE",10,"2026-12-14T10:00:00+00:00")
