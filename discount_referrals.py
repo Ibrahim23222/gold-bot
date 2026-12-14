@@ -54,7 +54,7 @@ def create_discount_code(owner_telegram_id: int, code: str, discount_percent: in
         ) VALUES(?,?,?,1,?,?,1,?)""",
         (normalized,discount_percent,max_uses,start,end,owner))
         panel.log_action(conn,owner,"discount_code_created","discount_code",cur.lastrowid,
-            {"code":normalized,"discount_percent":discount_percent,"max_uses":max_uses})
+            {"code_recorded":True,"discount_percent":discount_percent,"max_uses":max_uses})
         row=conn.execute("SELECT * FROM discount_codes WHERE id=?",(cur.lastrowid,)).fetchone()
         return dict(row)
 
