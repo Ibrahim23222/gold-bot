@@ -109,3 +109,16 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - A regression test covers a dangling symlink inside the backup directory.
 - This is local filesystem hardening only. It does not provide encryption, off-host copies, protection against a compromised host administrator, or proof of FadeHost filesystem semantics.
 - Invalid backup-list entries expose only the backup basename and a fixed validation message, not the absolute filesystem path or raw SQLite error. Valid backup paths remain available to the trusted local operator function for restore selection.
+
+
+## 11. FadeHost-managed off-node backup option — assessment only
+
+FadeHost's current App Hosting documentation describes an optional daily backup of the app's `/data` directory for an additional monthly fee, stored off-node and retained for seven days. The documentation says restore stops the app, restores the data, and starts it again if it was running.
+
+- This may provide a short-window off-node recovery copy if the account plan supports it and the owner explicitly enables it.
+- The published documentation reviewed here does not establish customer-controlled encryption keys, independent key custody, immutable retention, longer retention, or a separate customer security account. Do not treat the feature as satisfying those requirements without written provider confirmation.
+- A seven-day window is not a complete long-term retention policy.
+- Restore is a process-affecting operation. Do not use it against the live GOLD AI ELITE app while a trade is open or without a verified HOLD/NO-START procedure and a reviewed recovery plan.
+- No FadeHost backup setting was enabled, no backup was requested, and no restore was performed as part of this review.
+
+Reference: https://fadehost.com/docs/app-hosting/
