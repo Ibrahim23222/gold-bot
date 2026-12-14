@@ -53,14 +53,36 @@ class TradeRuntimeTests(unittest.TestCase):
         trade_ledger.mark_published(trade_id=trade_id,channel_type="vip",entry_message_id=100,db_path=self.db)
         trade_ledger.mark_published(trade_id=trade_id,channel_type="public",entry_message_id=200,db_path=self.db)
         first=trade_runtime.finalize_trade(trade_id=trade_id,outcome="TP1_BE",points=0,
-            close_price=2001,close_reason="TP1 then BE",message_text="existing final template",db_path=self.db)
+            close_price=2001,close_reason="TP1_BE_PROTECTED",message_text="existing final template",db_path=self.db)
         second=trade_runtime.finalize_trade(trade_id=trade_id,outcome="TP1_BE",points=0,
-            close_price=2001,close_reason="TP1 then BE",message_text="existing final template",db_path=self.db)
+            close_price=2001,close_reason="TP1_BE_PROTECTED",message_text="existing final template",db_path=self.db)
         self.assertEqual(first["queued_channels"],["vip","public"])
         self.assertEqual(len(second["queued_channels"]),2)
         with admin_database.connect(self.db) as conn:
             rows=conn.execute("SELECT COUNT(*) FROM trade_notifications WHERE notification_type='final_result'").fetchone()[0]
         self.assertEqual(rows,2)
+
+
+
+    def test_trade_event_metadata_rejects_arbitrary_free_text(self):
+        record=trade_runtime.create_signal_record(
+            self.result(),"2026-12-14T10:00:00Z","entry",
+            public_allowed=True,db_path=self.db)
+        with self.assertRaises(ValueError):
+            trade_runtime.enqueue_trade_update(
+                trade_id=record["trade"]["id"],event_key="unsafe:tp1",
+                event_type="tp1_reached",message_text="exact",
+                details={"stage":1,"customer_note":"sensitive text"},db_path=self.db)
+
+    def test_finalize_requires_controlled_close_reason_code(self):
+        record=trade_runtime.create_signal_record(
+            self.result(),"2026-12-14T10:00:00Z","entry",
+            public_allowed=True,db_path=self.db)
+        with self.assertRaises(ValueError):
+            trade_runtime.finalize_trade(
+                trade_id=record["trade"]["id"],outcome="TP1_BE",points=10,
+                close_price=2001,close_reason="free form operator note",
+                message_text="exact result",db_path=self.db)
 
 
     def test_naive_candle_timestamp_is_rejected(self):
@@ -81,7 +103,7 @@ class TradeRuntimeTests(unittest.TestCase):
     def test_retry_repairs_final_outbox_after_trade_close(self):
         record=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","entry",public_allowed=True,db_path=self.db)
         trade_id=record["trade"]["id"]
-        args=dict(trade_id=trade_id,outcome="TP1_BE",points=10,close_price=2001,close_reason="TP1 then protection",message_text="exact final template",db_path=self.db)
+        args=dict(trade_id=trade_id,outcome="TP1_BE",points=10,close_price=2001,close_reason="TP1_BE_PROTECTED",message_text="exact final template",db_path=self.db)
         with patch.object(trade_runtime, "_enqueue", side_effect=RuntimeError("simulated failure")):
             with self.assertRaises(RuntimeError):
                 trade_runtime.finalize_trade(**args)
@@ -161,7 +183,7 @@ class TradeRuntimeTests(unittest.TestCase):
             return original(*args, **kwargs)
         args = dict(
             trade_id=record["trade"]["id"], outcome="TP1_BE", points=10,
-            close_price=2001, close_reason="TP1 then protection",
+            close_price=2001, close_reason="TP1_BE_PROTECTED",
             message_text="exact final", db_path=self.db,
         )
         with patch.object(trade_runtime, "_enqueue", side_effect=fail_second):
