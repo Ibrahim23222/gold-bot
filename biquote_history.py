@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from typing import Any
@@ -90,7 +90,7 @@ def parse_biquote_ohlc_backfill(payload: Any, *, gap_from_utc: str,
         }
 
     expected_times = [
-        start + __import__("datetime").timedelta(minutes=index)
+        start + timedelta(minutes=index)
         for index in range(expected_count)
     ]
     missing = [stamp.isoformat() for stamp in expected_times if stamp not in by_minute]
