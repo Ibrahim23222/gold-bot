@@ -233,6 +233,49 @@ class VerifierTests(unittest.TestCase):
             client.post_json('/walletsolidity/getnowblock', {})
         self.assertIn('HTTP 503', str(caught.exception))
 
+    def test_safe_rejected_result_does_not_expose_exception_text(self):
+        class ErrorClient:
+            def get_solidified_transaction(self, txid):
+                raise v.RejectedTransferError("SENSITIVE_REJECTION_DETAIL")
+
+        result = v.verify_transfer_safely(
+            txid=TXID,
+            expected_amount_usdt="50",
+            expected_receiver_address=RECEIVER,
+            client=ErrorClient(),
+        )
+        self.assertEqual(result.status, "rejected")
+        self.assertNotIn("SENSITIVE_REJECTION_DETAIL", result.reason)
+
+    def test_safe_invalid_input_result_does_not_echo_input(self):
+        class ErrorClient:
+            def get_solidified_transaction(self, txid):
+                raise v.InvalidInputError("SENSITIVE_INPUT_VALUE")
+
+        result = v.verify_transfer_safely(
+            txid=TXID,
+            expected_amount_usdt="50",
+            expected_receiver_address=RECEIVER,
+            client=ErrorClient(),
+        )
+        self.assertEqual(result.status, "rejected")
+        self.assertEqual(result.reason, "Invalid verification input")
+        self.assertNotIn("SENSITIVE_INPUT_VALUE", result.reason)
+
+    def test_safe_not_solidified_result_uses_stable_message(self):
+        class ErrorClient:
+            def get_solidified_transaction(self, txid):
+                raise v.NotYetSolidifiedError("SENSITIVE_PROVIDER_DETAIL")
+
+        result = v.verify_transfer_safely(
+            txid=TXID,
+            expected_amount_usdt="50",
+            expected_receiver_address=RECEIVER,
+            client=ErrorClient(),
+        )
+        self.assertEqual(result.status, "needs_review")
+        self.assertNotIn("SENSITIVE_PROVIDER_DETAIL", result.reason)
+
     def test_version_is_1_11_draft(self):
         self.assertEqual(v.VERSION, '1.11-draft')
 
