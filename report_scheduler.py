@@ -6,7 +6,7 @@ sends are quarantined and never automatically retried.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Optional, Any
 from zoneinfo import ZoneInfo
 
@@ -33,14 +33,19 @@ def schedule_completed_reports(*, now: Optional[datetime]=None,
                                db_path: Optional[str]=None) -> int:
     """Create the previous completed daily, weekly, and monthly reports."""
     instant=_now(now)
-    periods={
-        "daily":performance_reports.period_bounds("daily",instant-timedelta(days=1)),
-        "weekly":performance_reports.period_bounds("weekly",instant-timedelta(days=7)),
-    }
     local=instant.astimezone(SAUDI)
-    first_this_month=datetime(local.year,local.month,1,tzinfo=SAUDI)
-    previous_month_instant=(first_this_month-timedelta(days=1)).astimezone(UTC)
-    periods["monthly"]=performance_reports.period_bounds("monthly",previous_month_instant)
+    local_time=local.timetz().replace(tzinfo=None)
+    periods={}
+    # Fixed Saudi-time schedule; repeated maintenance cycles are safe because
+    # report and delivery rows are unique by channel/period.
+    if local_time>=time(0,10):
+        periods["daily"]=performance_reports.period_bounds("daily",instant-timedelta(days=1))
+    if local.weekday()==6 and local_time>=time(0,15):
+        periods["weekly"]=performance_reports.period_bounds("weekly",instant-timedelta(days=7))
+    if local.day==1 and local_time>=time(0,20):
+        first_this_month=datetime(local.year,local.month,1,tzinfo=SAUDI)
+        previous_month_instant=(first_this_month-timedelta(days=1)).astimezone(UTC)
+        periods["monthly"]=performance_reports.period_bounds("monthly",previous_month_instant)
     created=0
     for period_type,(start,end) in periods.items():
         for channel_type in ("public","vip"):
