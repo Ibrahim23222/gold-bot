@@ -208,6 +208,38 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertGreaterEqual(alert.await_count, 2)
         self.assertTrue(failure_marker_path(str(self.state_path)).exists())
 
+    def test_tp2_protection_state_failure_latches_after_protection_alert(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2000.0,
+            "entry_zone": [1999.0, 2001.0],
+            "stop_loss": 1990.0,
+            "current_stop": 2000.0,
+            "targets": [2010.0, 2015.0, 2020.0],
+            "next_target": 1,
+            "protection_stage": 1,
+            "message_ids": {},
+        }
+        with mock.patch.object(bot, "send_trade_alert", new=mock.AsyncMock()) as alert:
+            with mock.patch.object(
+                bot, "atomic_write_json", side_effect=PersistenceError("TP2 state failed")
+            ):
+                with self.assertRaises(PersistenceError):
+                    asyncio.run(bot.check_active_trade(None, 2016.0))
+        self.assertEqual(bot.active_trade["next_target"], 2)
+        self.assertEqual(bot.active_trade["protection_stage"], 2)
+        self.assertEqual(bot.active_trade["current_stop"], 2010.0)
+        self.assertGreaterEqual(alert.await_count, 2)
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+
+    def test_shutdown_save_failure_is_caught_and_marked(self):
+        with mock.patch.object(
+            bot, "atomic_write_json", side_effect=PersistenceError("shutdown write failed")
+        ):
+            asyncio.run(bot.post_shutdown(types.SimpleNamespace(bot_data={})))
+        self.assertTrue(bot.PERSISTENCE_GUARD.failed)
+        self.assertTrue(failure_marker_path(str(self.state_path)).exists())
+
     def test_stop_loss_close_state_failure_latches_after_result_alert(self):
         bot.active_trade = {
             "direction": "BUY",
