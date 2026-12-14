@@ -187,7 +187,7 @@ def create_payment_request_with_discount(telegram_id: int, package_code: str,
             ) VALUES(?,?,?)""",(reward_id,uid,rid))
             conn.execute("UPDATE referral_rewards SET redeemed_at_utc=? WHERE id=? AND redeemed_at_utc IS NULL",(now_text,reward_id))
         panel.log_action(conn,0,"discounted_payment_request_created","payment_request",rid,
-            {"telegram_id":uid,"package_code":package,"base_amount_usdt":panel.amount_string(base),
+            {"package_code":package,"base_amount_usdt":panel.amount_string(base),
              "discount_percent":percent,"expected_amount_usdt":panel.amount_string(net),
              "discount_type":"custom" if discount_id else "referral"})
         return {"payment_request_id":rid,"package_code":package,
