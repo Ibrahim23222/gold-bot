@@ -542,6 +542,14 @@ def verify_transfer_safely(**kwargs: Any) -> VerificationResult:
             reason=f"TRON provider returned malformed data ({type(exc).__name__})",
             txid=str(txid),
         )
+    except Exception:
+        # Keep unexpected client/transport exceptions inside the safe result
+        # boundary; exception text may contain request or provider details.
+        return VerificationResult(
+            status="provider_error",
+            reason="TRON verification failed unexpectedly; manual review is required",
+            txid=str(txid),
+        )
 
 
 __all__ = [
