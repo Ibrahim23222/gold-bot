@@ -432,6 +432,19 @@ class BotPersistenceFailureTests(unittest.TestCase):
             timedelta(minutes=199),
         )
 
+    def test_historical_loader_rejects_naive_or_unaligned_timestamps(self):
+        bars = self._valid_history_bars()
+        bars[10]["openTime"] = "2026-12-14T10:10:00"
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "must include a timezone"):
+                bot.load_historical_candles()
+
+        bars = self._valid_history_bars()
+        bars[10]["openTime"] = "2026-12-14T10:10:15Z"
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "align to a UTC minute"):
+                bot.load_historical_candles()
+
     def test_historical_loader_rejects_missing_minute(self):
         bars = self._valid_history_bars()
         bars.pop(100)
