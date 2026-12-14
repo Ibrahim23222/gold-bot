@@ -23,6 +23,20 @@ Required before integration:
 - Detect reconnect gaps and pause new signal generation until genuine historical candles fill the gap.
 - Do not create synthetic candles and do not infer that BiQuote offers adequate historical backfill without a verified API contract and tests.
 
+
+### 2. Market reconnect gaps and historical backfill remain an integration blocker
+
+A new `market_gap_guard.py` records a pending missing-minute interval, keeps its guard paused, and structurally checks that a proposed backfill has exactly one contiguous OHLC candle for each missing UTC minute. It rejects gaps, duplicates, malformed timestamps, invalid prices, and inconsistent OHLC values. It does not create synthetic candles.
+
+Important limitation: this module validates structure only. It cannot prove where a candle came from or that a provider's history is authentic. The operator/integration must verify the source contract independently, insert the genuine historical candles into the live analysis history, and only then acknowledge insertion. No network backfill provider is implemented or verified.
+
+Required before integration:
+- Verify BiQuote's historical endpoint contract, timezone semantics, completeness, and rate/retention limits from authoritative provider evidence.
+- Implement a bounded historical fetcher with response validation and explicit source metadata.
+- Merge only provider-returned real candles; reject duplicate, missing, out-of-order, or overlapping candles.
+- Keep signal generation paused until the full gap is filled and the repaired candle sequence is contiguous.
+- Test reconnect, repeated disconnect, stale history, partial response, malformed response, and process restart while paused.
+
 ### 2. Trade runtime operations span multiple database transactions
 
 `trade_runtime.create_signal_record` creates the trade, appends the creation event, and enqueues channel notifications through separate calls. `finalize_trade` closes the trade, records an event, then enqueues final notifications. These operations are idempotent in important places, but they are not one atomic transaction.
