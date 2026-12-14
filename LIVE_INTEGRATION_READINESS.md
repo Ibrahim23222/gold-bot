@@ -4,39 +4,41 @@ Review scope: isolated development branch only. This document does not authorize
 
 ## Current boundary
 
-- The branch's `bot.py` now runs the fail-closed `startup_guard.py` before signal processing. It still does not start the admin database, trade ledger, outbox worker, VIP worker, report scheduler, backup jobs, or market-candle builder. The live FadeHost copy has not been changed.
-- `market_data.py` emits a validated UTC `received_at` value. This is process receive time, not a verified provider/exchange timestamp.
-- `market_feed_contract.py` validates symbol, finite positive bid/ask/mid, spread ordering, the provider's timezone-aware source timestamp, and a separate process received_at timestamp.
-- `market_candles.py` is still an independent utility and is not wired to the live feed.
+- The development-branch `bot.py` runs the fail-closed startup preflight and uses `MinuteCandleBuilder` plus `MarketGapGuard` in its live tick path. It does not start the admin database/payment system, trade ledger/outbox sender, VIP worker, report scheduler, backup jobs, or automatic backfill. The live FadeHost copy has not been changed.
+- `market_data.py` preserves BiQuote's provider UTC source timestamp separately from local `received_at`; the provider timestamp, not process receive time, defines live candle boundaries.
+- `market_feed_contract.py` validates symbol, finite positive bid/ask/mid, spread ordering, provider timestamp, and separate process receive time.
+- `market_candles.py` is connected to the development bot's live tick path. `MarketGapGuard` pauses new-entry analysis on unresolved startup/reconnect gaps; active-trade monitoring continues on valid ticks.
 - Existing Arabic signal and result templates must remain byte-for-byte unchanged.
 - SMC/ICT are explicitly postponed to a separate future phase. A documentation-only preparation brief is isolated at `docs/future/SMC_ICT_PREPARATION.md`; it adds no runtime code, database fields, signal filters, or activation. Implementation remains blocked until the owner explicitly authorizes that phase.
 
 ## Confirmed integration blockers
 
-### 1. Market feed contract does not yet support safe candle-builder integration
+### 1. Live provider-timestamp candle integration — development branch complete; external validation pending
 
-The official BiQuote documentation specifies a source timestamp in UTC (whole seconds) on ReceiveTick; it also states there are no sequence numbers and older updates can be dropped under load. The feed adapter now preserves that source timestamp separately from local received_at. The current live bot.py still assigns its local process clock when aggregating ticks, and the adapter change is not yet wired into the live bot.
+The development-branch `bot.py` now consumes the provider UTC timestamp from normalized BiQuote ticks and delegates M1 construction to `MinuteCandleBuilder`. Local `received_at` remains diagnostic only and is never used as a substitute for a missing provider timestamp. Missing/empty provider timestamps are rejected.
 
-Required before integration:
-- Preserve BiQuote's documented source timestamp for candle boundaries and continuity checks; retain received_at only for diagnostics/latency, never as a silent substitute for missing source time.
-- Reconnect-gap detection, trusted historical backfill, and pausing signal generation remain unimplemented.
-- Detect reconnect gaps and pause new signal generation until genuine historical candles fill the gap.
-- Do not create synthetic candles and do not infer that BiQuote offers adequate historical backfill without a verified API contract and tests.
+Stale/out-of-order ticks are ignored before they can affect candle construction or trade monitoring. A startup history/live-feed gap or a later reconnect gap trips `MarketGapGuard`; new-entry analysis and signal publication remain paused, no synthetic candles are created, and valid ticks continue to reach the active-trade monitor.
 
+The guard is intentionally not auto-cleared. Recovery requires a controlled restart after any active trade is resolved, loading 200 contiguous closed historical M1 candles, and verifying that the first live provider minute immediately follows the final historical minute.
 
-### 2. Market reconnect gaps and historical backfill remain an integration blocker
+Remaining external validation:
+- Confirm actual BiQuote ReceiveTick payload timestamp semantics and session/market-closure behavior using real provider observations.
+- Verify FadeHost reconnect, persistent storage, and controlled restart behavior without touching the live bot.
+- Keep automatic backfill disabled until the historical/live source provenance and API response semantics are independently verified.
+- Test the full feed lifecycle on a private test service; mocked parser tests are not provider/FadeHost end-to-end evidence.
 
-A new `market_gap_guard.py` records a pending missing-minute interval, keeps its guard paused, and structurally checks that a proposed backfill has exactly one contiguous OHLC candle for each missing UTC minute. It rejects gaps, duplicates, malformed timestamps, invalid prices, and inconsistent OHLC values. It does not create synthetic candles.
+### 2. Historical backfill and unresolved-gap recovery remain intentionally manual
 
-Important limitation: this module validates structure only. It cannot prove where a candle came from or that a provider's history is authentic. The operator/integration must verify the source contract independently, insert the genuine historical candles into the live analysis history, and only then acknowledge insertion. No network backfill provider is implemented or verified.
+`market_gap_guard.py` records a pending missing-minute interval and keeps its guard paused. The development bot does not auto-clear a gap and does not generate synthetic candles. The BiQuote history adapter can structurally validate candidate 1-minute bars, but it is not connected to an automatic live repair path.
 
-Required before integration:
-- Verify BiQuote's historical endpoint contract, timezone semantics, completeness, and rate/retention limits from authoritative provider evidence.
-- Implement a bounded historical fetcher with response validation and explicit source metadata.
-- Merge only provider-returned real candles; reject duplicate, missing, out-of-order, or overlapping candles.
-- Keep signal generation paused until the full gap is filled and the repaired candle sequence is contiguous.
-- Test reconnect, repeated disconnect, stale history, partial response, malformed response, and process restart while paused.
+Important limitation: structural validation cannot prove where a candle came from or that historical OHLC uses the same upstream source as the live tick stream. BiQuote's documented history may combine upstream sources and does not expose per-bar provenance. Therefore automatic backfill and automatic gap clearing remain disabled.
 
+Before enabling any backfill:
+- Verify the authoritative BiQuote historical endpoint contract, timezone semantics, completeness, rate limits, retention limits, and source provenance.
+- Prove historical bars and live ticks represent the same instrument/feed and session boundaries.
+- Merge only provider-returned genuine candles; reject duplicate, missing, out-of-order, overlapping, open, or malformed bars.
+- Keep signal generation paused until the full gap is independently proven contiguous.
+- Test reconnect, repeated disconnect, stale history, partial response, malformed response, overnight/session closures, and process restart while paused.
 
 ### 3. BiQuote historical backfill adapter is prepared but not live-integrated
 
