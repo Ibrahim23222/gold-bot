@@ -511,8 +511,15 @@ def verify_transfer_safely(**kwargs: Any) -> VerificationResult:
         return verify_transfer(**kwargs)
     except NotYetSolidifiedError as exc:
         return VerificationResult(status="needs_review", reason=str(exc), txid=str(txid))
-    except ProviderError as exc:
-        return VerificationResult(status="provider_error", reason=str(exc), txid=str(txid))
+    except ProviderError:
+        # Provider error bodies are untrusted and may contain echoed request
+        # data or operational details. Keep the customer/owner-facing result
+        # stable; diagnostics belong in a separately redacted secure log.
+        return VerificationResult(
+            status="provider_error",
+            reason="TRON provider could not complete verification; manual review is required",
+            txid=str(txid),
+        )
     except RejectedTransferError as exc:
         return VerificationResult(status="rejected", reason=str(exc), txid=str(txid))
     except InvalidInputError as exc:
