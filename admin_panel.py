@@ -542,6 +542,39 @@ def expire_subscriptions(db_path: Optional[str]=None):
             )
             expired_count += 1
         return expired_count
+
+def expire_payment_requests(max_age_hours=24, now=None, db_path: Optional[str]=None):
+    """Expire abandoned payment requests and release reserved discounts/rewards."""
+    if type(max_age_hours) is not int or not 1 <= max_age_hours <= 720:
+        raise ValueError("max_age_hours must be between 1 and 720")
+    instant=now or utc_now()
+    if not isinstance(instant,datetime) or instant.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime")
+    cutoff=(instant.astimezone(timezone.utc)-timedelta(hours=max_age_hours)).isoformat()
+    with db_session(db_path) as c:
+        begin_write_transaction(c)
+        due=c.execute("""SELECT id,discount_code_id,referral_reward_id FROM payment_requests
+            WHERE status IN ('pending','needs_review','verified_waiting_owner')
+              AND submitted_at<=? ORDER BY id""",(cutoff,)).fetchall()
+        expired=0
+        for req in due:
+            cur=c.execute("""UPDATE payment_requests SET status='expired'
+                WHERE id=? AND status IN ('pending','needs_review','verified_waiting_owner')""",(req["id"],))
+            if cur.rowcount!=1:
+                continue
+            if req["discount_code_id"]:
+                released=c.execute("DELETE FROM discount_redemptions WHERE payment_request_id=? AND discount_code_id=?",
+                    (req["id"],req["discount_code_id"]))
+                if released.rowcount:
+                    c.execute("UPDATE discount_codes SET uses_count=MAX(uses_count-1,0) WHERE id=?",(req["discount_code_id"],))
+            if req["referral_reward_id"]:
+                c.execute("DELETE FROM referral_reward_redemptions WHERE payment_request_id=? AND referral_reward_id=?",
+                    (req["id"],req["referral_reward_id"]))
+            log_action(c,SYSTEM_AUDIT_ACTOR_ID,"payment_request_expired","payment_request",req["id"],
+                {"actor_type":"system","reason":"request_ttl_elapsed","max_age_hours":max_age_hours})
+            expired+=1
+        return expired
+
 def list_subscriptions(admin_telegram_id,status=None,limit=100):
     limit=max(1,min(int(limit),500))
     with db_session() as c:
