@@ -184,3 +184,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Performance aggregation now rejects known result/points contradictions (e.g. negative TP2/TP3 points, positive SL points, and non-profitable Friday/news protection outcomes) rather than silently publishing misleading statistics.
 - Report persistence now validates non-negative profit/loss totals, net = profit - loss, Saudi period boundaries, outcome-count reconciliation, and win-rate reconciliation.
 - These changes remain isolated modules; VIP workers and report scheduling are not started by the live bot. Telegram/network/database crash recovery and end-to-end operator tests remain prerequisites. A best-effort invite revoke cannot prove Telegram-side revocation if Telegram is unavailable.
+
+
+### Payment request expiry and subscription chronology hardening
+
+- Automatic payment-request expiry now applies only to abandoned `pending` requests with no submitted TXID. Requests with a submitted transaction (`needs_review` or `verified_waiting_owner`) are preserved for chain verification and owner review instead of silently expiring after the request TTL.
+- Payment confirmation now refuses inconsistent pre-existing subscription chronology: an `expired` row with future dates, or an `active` row whose end time has already passed, blocks confirmation for manual reconciliation rather than scheduling a new package against unreliable dates.
+- Added regression coverage for preserving submitted-TXID requests and rejecting expired-status/future-date conflicts.
+- This protects payment review records but does not replace an owner review SLA, payment UI, or end-to-end TRON/Telegram operator testing.
