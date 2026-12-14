@@ -116,6 +116,40 @@ class AdminDatabaseTests(unittest.TestCase):
             self.assertFalse(result["healthy"])
             self.assertEqual(result["failed_record_id"], 3)
 
+    def test_v10_migration_backfills_existing_audit_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "legacy-v10.sqlite3")
+            with sqlite3.connect(path) as conn:
+                conn.execute("CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                conn.execute("INSERT INTO schema_meta VALUES('schema_version','10')")
+                conn.execute("PRAGMA user_version=10")
+                conn.execute("""CREATE TABLE admin_logs(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    admin_telegram_id INTEGER NOT NULL,
+                    action TEXT NOT NULL,
+                    target_type TEXT,
+                    target_id TEXT,
+                    details TEXT,
+                    created_at TEXT NOT NULL
+                )""")
+                conn.execute(
+                    "INSERT INTO admin_logs(admin_telegram_id,action,target_type,target_id,details,created_at) "
+                    "VALUES(123,'legacy_action','payment_request','9','{}','2026-12-13T00:00:00Z')"
+                )
+                conn.commit()
+            admin_database.init_db(path)
+            result = admin_database.audit_log_integrity_check(path)
+            self.assertTrue(result["healthy"])
+            self.assertEqual(result["checked"], 1)
+            with sqlite3.connect(path) as conn:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                hashes = conn.execute(
+                    "SELECT previous_hash,audit_hash FROM admin_logs WHERE id=1"
+                ).fetchone()
+            self.assertEqual(version, 11)
+            self.assertEqual(hashes[0], admin_database.AUDIT_GENESIS_HASH)
+            self.assertEqual(len(hashes[1]), 64)
+
     def test_new_schema_contains_discount_and_referral_foundations(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "fresh.sqlite3")
