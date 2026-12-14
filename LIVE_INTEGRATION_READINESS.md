@@ -290,3 +290,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added a late-response test for the manual-retry boundary: after an uncertain first attempt is owner-authorized for retry and a second worker claims it with a new token, the old worker's delayed Telegram acknowledgement is rejected. Only the new token can mark the row sent and persist its message ID.
 - GitHub Actions push run **49213277687** and pull-request run **49213283444** passed compile and the complete unit-test matrix on Python 3.10, 3.11, and 3.12.
 - These tests validate SQLite claim/token coordination and do not demonstrate multi-process behavior on FadeHost's actual volume or Telegram's real API. The production outbox remains disconnected from `bot.py`.
+
+
+### Full maintenance-cycle trade delivery regression
+- Added a test that exercises the actual isolated `background_jobs.run_maintenance_cycle` orchestration against a temporary SQLite DB and fake Telegram transport.
+- It enqueues one public-eligible entry, verifies the worker sends exactly one entry to each channel, persists both Telegram message IDs/publication pointers, and reports the open trade as healthy.
+- It runs the maintenance cycle a second time and verifies neither entry is sent again.
+- The first CI attempt exposed a fixture-time overlap with the independent scheduled-report worker (the selected timestamp correctly triggered two report sends). The test clock was moved to 00:05 Asia/Riyadh, before the daily report window; no production code change was needed.
+- GitHub Actions push run **49213489695** and pull-request run **49213495865** passed compile and unit tests on Python 3.10, 3.11, and 3.12.
+- This remains an isolated fake-transport test. It does not start the worker from `bot.py`, use real Telegram credentials, or prove FadeHost deployment readiness.
