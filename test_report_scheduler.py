@@ -130,6 +130,13 @@ class ReportSchedulerTests(unittest.TestCase):
         self.assertEqual(delivery["telegram_message_id"],777)
         self.assertEqual(report["telegram_message_id"],777)
         self.assertIsNotNone(report["sent_at_utc"])
+        with admin_database.connect(self.db) as conn:
+            audit=conn.execute("SELECT details FROM admin_logs WHERE target_type='performance_report_delivery'").fetchone()
+        details=__import__("json").loads(audit["details"])
+        self.assertNotIn("reason",details)
+        self.assertNotIn("telegram_message_id",details)
+        self.assertTrue(details["telegram_message_id_recorded"])
+        self.assertTrue(details["reason_recorded"])
 
     def test_owner_authorizes_retry_after_manual_non_delivery_check(self):
         report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
