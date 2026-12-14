@@ -73,7 +73,7 @@ No automated erasure endpoint or retention scheduler may be enabled until policy
 
 ## 6. Audit hash-chain limitations
 
-- Schema v11 adds a SHA-256 hash chain over the ordered audit record fields and provides an integrity-check function. New audit writes append through the chain helper and refuse to append if the latest record's own hash is invalid.
+- Schema v11 adds a SHA-256 hash chain over the ordered audit record fields and provides an integrity-check function. New audit writes verify the entire existing hash chain before appending and refuse to append if any earlier link or record hash is invalid.
 - The integrity checker validates the complete chain and reports the first broken record. This detects ordinary row edits, deletions, insertions, and reordering that do not also rebuild the chain.
 - This is application-level tamper evidence, not tamper-proof storage. A privileged actor with direct database access can rewrite the entire chain. No external signed checkpoint or off-host immutable anchor exists yet.
 - SQLite requires hash metadata on new audit inserts and prevents rewriting the two hash-link columns. Updates to the underlying event fields and DELETE remain possible so an approved erasure/retention workflow is not blocked. A hard append-only rule could conflict with approved erasure, retention expiry, correction, or legal-hold workflows. Do not add those triggers until the approved class-level policy is mapped to tables/columns and the owner approves the resulting erasure/retention implementation.
