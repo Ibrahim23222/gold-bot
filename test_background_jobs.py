@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import admin_database
 import trade_outbox
+import trade_ledger
 import background_jobs
 
 
@@ -45,6 +46,21 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(result["sent"],1)
         self.assertEqual(bot.calls[0]["reply_parameters"],{"message_id":123})
         self.assertEqual(trade_outbox.get_notification(row["id"],db_path=self.db)["status"],"sent")
+
+
+    def test_successful_entry_delivery_persists_message_id_for_replies(self):
+        trade=trade_ledger.create_trade(signal_key="entry-pub",direction="BUY",
+            entry_low=2000,entry_high=2002,reference_entry=2001,
+            stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
+            opened_at_utc="2026-12-14T10:00:00+00:00",db_path=self.db)
+        trade_outbox.enqueue_notification(idempotency_key="entry-pub:vip",trade_id=trade["id"],
+            channel_type="vip",notification_type="entry",message_text="signal",db_path=self.db)
+        result=asyncio.run(background_jobs.deliver_trade_notifications(FakeBot(),db_path=self.db))
+        self.assertEqual(result["sent"],1)
+        with admin_database.connect(self.db) as conn:
+            row=conn.execute("SELECT entry_published,entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type='vip'",(trade["id"],)).fetchone()
+        self.assertEqual(row["entry_published"],1)
+        self.assertEqual(row["entry_message_id"],9876)
 
     def test_permanent_telegram_error_is_dead(self):
         row=self.enqueue()
