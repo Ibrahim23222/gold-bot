@@ -70,5 +70,5 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - The owner-only block flag is an access suspension. It prevents new payment requests/confirmation, cancels queued invite work, and queues removal of any existing VIP membership.
 - The isolated VIP worker rechecks blocked status around invite creation/delivery and declines join requests from blocked accounts. A block racing an approval queues a post-approval removal.
 - The removal worker revokes known invite links, removes blocked members even when their subscription period remains active, and does not automatically re-invite them.
-- Unblocking does not restore VIP access automatically; the owner must make a separate access decision.
+- Unblocking does not restore VIP access automatically. A block-generated removal remains authoritative even if the flag is cleared before the worker runs; the owner must make a separate access decision.
 - These controls are implemented and mocked-test-covered on the development branch only. The worker is not registered in the live `bot.py`, and real Telegram/FadeHost behavior remains unverified.
