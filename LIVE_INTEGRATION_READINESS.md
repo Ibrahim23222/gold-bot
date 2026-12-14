@@ -462,3 +462,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Regression coverage added for terminal trade error redaction, backup-list diagnostic redaction, and failure-marker reason redaction.
 - Branch-protection verification remains inconclusive: the GitHub rulesets listing returned an empty list, while the branch-protection endpoint for `main` returned HTTP 403 `Resource not accessible by integration`. This connection cannot independently read the legacy branch-protection endpoint, so no claim is made that protection is enabled or disabled. Owner must verify it in repository Settings.
 - Validation for this newest code set is pending; do not treat these changes as tested until both push and pull-request Actions complete successfully on the latest head.
+
+
+### 36. Follow-up diagnostic privacy review — 2026-12-14
+
+- A second call-site pass found remaining traceback exposure in the development bot's persistence-marker failure and startup-state failure logs. These paths now record the exception class without traceback text, avoiding accidental disclosure of filesystem paths or nested exception details.
+- tron_verifier.verify_transfer_safely previously returned raw exception messages for not-yet-solidified, rejected-transfer, and invalid-input outcomes. These results now use stable generic reasons; provider response and caller-supplied exception text are not reflected in owner-facing results.
+- Added regression tests for all three TRON exception categories. The changes are isolated to the development branch and do not alter payment acceptance rules: only the same verified transfer criteria can produce verified.
+- Validation for this follow-up is pending GitHub Actions on the resulting branch head. No live provider, real payment, Telegram, production database, FadeHost, merge, or deployment was used.
