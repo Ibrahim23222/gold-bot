@@ -313,11 +313,10 @@ def reconcile_uncertain_delivery(owner_telegram_id: int,delivery_id: int,
         if cur.rowcount!=1:
             raise ValueError("Report reconciliation lost a concurrent update")
         import json
-        conn.execute("""INSERT INTO admin_logs(
-            admin_telegram_id,action,target_type,target_id,details,created_at
-        ) VALUES(?,?,?,?,?,?)""",
-            (owner_telegram_id,"performance_report_delivery_reconciled",
-             "performance_report_delivery",str(delivery_id),
-             json.dumps({"decision":decision,"reason_recorded":bool(reason.strip()),"telegram_message_id_recorded":telegram_message_id is not None},ensure_ascii=False),
-             instant.isoformat()))
+        admin_database.append_audit_record(
+            conn, owner_telegram_id, "performance_report_delivery_reconciled",
+            "performance_report_delivery", str(delivery_id),
+            json.dumps({"decision":decision,"reason_recorded":bool(reason.strip()),"telegram_message_id_recorded":telegram_message_id is not None},ensure_ascii=False,sort_keys=True),
+            instant.isoformat(),
+        )
         return {"delivery_id":delivery_id,"status":status,"decision":decision}
