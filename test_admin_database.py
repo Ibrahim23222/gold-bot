@@ -52,7 +52,7 @@ class AdminDatabaseTests(unittest.TestCase):
                 self.assertIn("referral_reward_id", columns)
                 self.assertIn("monthly", report_sql)
                 self.assertEqual(old_report[0], 7)
-                self.assertEqual(version, 9)
+                self.assertEqual(version, 10)
                 conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
                 conn.commit()
 
@@ -69,7 +69,7 @@ class AdminDatabaseTests(unittest.TestCase):
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(version, 9)
+            self.assertEqual(version, 10)
             self.assertIn("trade_events", names)
 
     def test_new_schema_contains_discount_and_referral_foundations(self):
