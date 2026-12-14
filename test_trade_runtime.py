@@ -40,9 +40,11 @@ class TradeRuntimeTests(unittest.TestCase):
         queued=trade_runtime.enqueue_trade_update(
             trade_id=trade_id,event_key="signal:tp1",event_type="tp1_reached",
             message_text="🎯 TP1 original result template",price=2011,points=10,db_path=self.db)
-        self.assertEqual(len(queued),1)
-        self.assertEqual(queued[0]["channel_type"],"vip")
-        self.assertEqual(queued[0]["reply_to_message_id"],1234)
+        self.assertEqual(len(queued),2)
+        vip=next(row for row in queued if row["channel_type"]=="vip")
+        public=next(row for row in queued if row["channel_type"]=="public")
+        self.assertEqual(vip["reply_to_message_id"],1234)
+        self.assertIsNone(public["reply_to_message_id"])
 
     def test_final_result_is_idempotent_and_queued_to_published_channels(self):
         record=trade_runtime.create_signal_record(self.result(),"2026-12-14T10:00:00Z","original",public_allowed=True,db_path=self.db)
