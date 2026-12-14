@@ -1,0 +1,134 @@
+"""Read-only, fail-closed validator for legacy GOLD AI ELITE JSON state.
+
+This module never writes the source file or imports data into SQLite. It
+produces a normalized preview for human review before any migration.
+"""
+from __future__ import annotations
+
+import json
+import math
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+REQUIRED_TRADE_KEYS = (
+    "direction", "entry", "entry_zone", "stop_loss", "current_stop",
+    "targets", "next_target", "protection_stage", "message_ids",
+)
+
+
+def _price(value: Any, field: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a finite positive number")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a finite positive number") from exc
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError(f"{field} must be a finite positive number")
+    return result
+
+
+def _aware_iso(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be timezone-aware ISO-8601 text")
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be valid ISO-8601") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must include a timezone")
+    return parsed.isoformat()
+
+
+def validate_legacy_state(state: Any) -> dict:
+    if not isinstance(state, dict):
+        raise ValueError("State root must be an object")
+    allowed = {"active_trade", "last_signal_candle", "public_signals_sent", "public_signals_date"}
+    unknown = set(state) - allowed
+    if unknown:
+        raise ValueError(f"Unknown top-level state keys: {sorted(unknown)}")
+    if "active_trade" not in state or "last_signal_candle" not in state:
+        raise ValueError("Required top-level state fields are missing")
+    trade = state["active_trade"]
+    normalized_trade = None
+    if trade is not None:
+        if not isinstance(trade, dict):
+            raise ValueError("active_trade must be an object or null")
+        missing = set(REQUIRED_TRADE_KEYS) - set(trade)
+        if missing:
+            raise ValueError(f"Active trade is incomplete: {sorted(missing)}")
+        if trade["direction"] not in {"BUY", "SELL"}:
+            raise ValueError("Invalid active trade direction")
+        entry = _price(trade["entry"], "entry")
+        stop = _price(trade["stop_loss"], "stop_loss")
+        current_stop = _price(trade["current_stop"], "current_stop")
+        zone = trade["entry_zone"]
+        targets = trade["targets"]
+        if not isinstance(zone, list) or len(zone) != 2:
+            raise ValueError("entry_zone must contain exactly two prices")
+        low, high = (_price(v, "entry_zone") for v in zone)
+        if low >= high or not low <= entry <= high:
+            raise ValueError("Entry price must be inside a valid entry zone")
+        if not isinstance(targets, list) or len(targets) != 3:
+            raise ValueError("targets must contain exactly three prices")
+        target_values = [_price(v, "targets") for v in targets]
+        if trade["direction"] == "BUY":
+            if not stop < entry < target_values[0] < target_values[1] < target_values[2]:
+                raise ValueError("BUY stop/entry/targets ordering is inconsistent")
+        else:
+            if not stop > entry > target_values[0] > target_values[1] > target_values[2]:
+                raise ValueError("SELL stop/entry/targets ordering is inconsistent")
+        next_target = trade["next_target"]
+        protection = trade["protection_stage"]
+        if isinstance(next_target, bool) or not isinstance(next_target, int) or not 0 <= next_target <= 3:
+            raise ValueError("next_target must be an integer from 0 to 3")
+        if isinstance(protection, bool) or not isinstance(protection, int) or protection < 0:
+            raise ValueError("protection_stage must be a non-negative integer")
+        ids = trade["message_ids"]
+        if not isinstance(ids, dict):
+            raise ValueError("message_ids must be an object")
+        normalized_ids = {}
+        for channel, message_id in ids.items():
+            if not isinstance(channel, str) or not channel.strip():
+                raise ValueError("message_ids channel keys must be non-empty strings")
+            if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
+                raise ValueError("Telegram message IDs must be positive integers")
+            normalized_ids[channel] = message_id
+        normalized_trade = {
+            "direction": trade["direction"], "entry": entry,
+            "entry_zone": [low, high], "stop_loss": stop,
+            "current_stop": current_stop, "targets": target_values,
+            "next_target": next_target, "protection_stage": protection,
+            "message_ids": normalized_ids,
+        }
+    last_candle = state["last_signal_candle"]
+    if last_candle is not None:
+        last_candle = _aware_iso(last_candle, "last_signal_candle")
+    count = state.get("public_signals_sent", 0)
+    if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 2:
+        raise ValueError("public_signals_sent must be an integer from 0 to 2")
+    day = state.get("public_signals_date")
+    if day is not None:
+        if not isinstance(day, str):
+            raise ValueError("public_signals_date must be an ISO date")
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError as exc:
+            raise ValueError("public_signals_date must be an ISO date") from exc
+    return {
+        "active_trade": normalized_trade,
+        "last_signal_candle": last_candle,
+        "public_signals_sent": count,
+        "public_signals_date": day,
+        "migration_mode": "READ_ONLY_PREVIEW",
+    }
+
+
+def inspect_state_file(path: str | Path) -> dict:
+    source = Path(path)
+    with source.open("r", encoding="utf-8") as handle:
+        raw = json.load(handle)
+    result = validate_legacy_state(raw)
+    result["source_path"] = str(source)
+    return result
