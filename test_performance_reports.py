@@ -130,5 +130,26 @@ class PerformanceReportTests(unittest.TestCase):
                 now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
 
 
+    def test_report_metrics_freeze_after_delivery_becomes_uncertain(self):
+        self.add_closed("frozen-first","TP2",15,"2026-12-14T10:00:00+00:00")
+        now=datetime(2026,12,14,15,0,tzinfo=timezone.utc)
+        report=performance_reports.aggregate_report(
+            channel_type="vip",period_type="daily",now=now,db_path=self.db)
+        saved=performance_reports.save_report(report,db_path=self.db)
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""INSERT INTO performance_report_deliveries(
+                report_id,status,available_at_utc
+            ) VALUES(?,'uncertain',?)""",
+                (saved["id"],now.isoformat()))
+        self.add_closed("frozen-second","TP2",20,"2026-12-14T11:00:00+00:00")
+        refreshed=performance_reports.aggregate_report(
+            channel_type="vip",period_type="daily",now=now,db_path=self.db)
+        self.assertEqual(refreshed["total_trades"],2)
+        frozen=performance_reports.save_report(refreshed,db_path=self.db)
+        self.assertEqual(frozen["total_trades"],1)
+        self.assertEqual(frozen["net_points"],15)
+
+
+
 if __name__=="__main__":
     unittest.main()
