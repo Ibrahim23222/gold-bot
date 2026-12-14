@@ -566,7 +566,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 ### 49. VIP stale-link revocation on inactive retries — 2026-12-14
 
 - Review found that an owner-authorized retry could reach the invite worker after cancellation/expiry; the inactive-subscription branch previously completed the action without attempting to revoke the already-saved invite URL.
-- The development branch now attempts revocation before completion. Successful revocation clears the URL and expiry from the action and matching membership row. Failed revocation is surfaced as a fixed manual-review warning and marks a pending membership `manual_review`; the saved URL is retained for operator follow-up.
+- The development branch now attempts revocation before completion. Successful revocation clears the URL and expiry from the action and matching membership row. Failed revocation keeps the action `uncertain` so it remains visible in the owner's review queue, records a fixed manual-review warning, and marks a pending membership `manual_review`; the saved URL is retained for operator follow-up and no retry is offered while the subscription is inactive.
 - Added mocked regression tests for both successful and failed revocation. CI passed on Python 3.10, 3.11, and 3.12.
 - Real Telegram revocation behavior, worker activation, and FadeHost operation remain untested. No production integration or deployment occurred.
 
