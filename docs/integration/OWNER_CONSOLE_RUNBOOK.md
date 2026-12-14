@@ -94,3 +94,21 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - On successful revocation, the saved URL and expiry are cleared from both the action and matching membership record.
 - If Telegram rejects/fails the revocation, the action records a fixed manual-review warning and a pending membership is moved to `manual_review`. The link remains stored for controlled operator follow-up; it is not sent again automatically.
 - This is covered by mocked tests on the development branch. It does not prove real Telegram revocation behavior or production worker operation.
+
+
+## End-to-end acceptance matrix — not yet executed
+
+The following is the required private-test environment acceptance matrix. Unit tests and mocked transports do not count as completion of these checks.
+
+| Area | Required test | Required evidence / stop condition |
+|---|---|---|
+| Payment | Customer request → TXID submission → read-only verification → owner confirmation → subscription/action creation | Use a test-only payment flow with no real funds. Confirm exact Telegram account and package before owner approval. |
+| Ambiguous Telegram sends | Accepted-then-response-lost, timeout, worker kill during send, expired lease | Verify one send only; state remains uncertain until owner inspection. No automatic duplicate retry. |
+| Owner reconciliation | Confirm delivered using the actual Telegram message ID; authorize retry only after inspecting the exact destination | Record exact channel/chat and message ID. A mismatch or conflicting ID must remain quarantined. |
+| VIP lifecycle | Join request accepted for intended user only; wrong user declined; expiry, revoke, cancellation, renewal, extension, retry and blocked-user cases | Verify link revocation and member state against Telegram plus the isolated DB. Any failed revocation requires manual review. |
+| Reports | Daily/weekly/monthly generation, delivery, definite rejection, rate limit, ambiguous send, owner reconciliation, idempotent rerun | Confirm Saudi timezone, destination, frozen metrics after ambiguous send, and no blind resend. |
+| Backup/restore | Backup and restore against an isolated disposable test DB; verify integrity and permissions | Record source/restore hashes and PRAGMA integrity_check; never restore over production during the drill. |
+| Worker/process recovery | Worker crash before/during/after Telegram calls; restart with pending/sending/uncertain actions | Verify lease handling, no duplicate send, and correct owner recovery state. |
+| Host restart gate | Exercise every FadeHost restart/start path while HOLD is active, then owner release | Must prove external HOLD/NO-START is independent of the bot and /data. This control is not implemented or verified yet. |
+
+All E2E checks require a separate test bot, private test group/channel, isolated database, and owner-approved test identities. No real payment/funds, production public channel, production VIP group, production database, or FadeHost process may be used for these tests. The test bot/channel credentials and sanitized production state are not currently available in this review, so these checks remain pending.
