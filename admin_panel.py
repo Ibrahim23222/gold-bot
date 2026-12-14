@@ -233,17 +233,26 @@ def add_or_update_user(telegram_id,username=None,first_name=None,last_name=None)
         (positive_int(telegram_id, "Telegram ID"),username,first_name,last_name,now,now))
     return True
 def list_users(admin_telegram_id,limit=100,offset=0):
+    """List the bounded user profile projection for owner/admin roles only."""
     limit=max(1,min(int(limit),500)); offset=max(0,int(offset))
     with db_session() as c:
-        require_admin(c,admin_telegram_id)
-        return [dict(r) for r in c.execute("SELECT * FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()]
+        require_manager(c,admin_telegram_id)
+        rows=c.execute("""SELECT telegram_id,username,first_name,last_name,
+            created_at,updated_at,is_blocked FROM users
+            ORDER BY created_at DESC LIMIT ? OFFSET ?""",(limit,offset)).fetchall()
+        return [dict(r) for r in rows]
 def search_users(admin_telegram_id,search_text,limit=100):
+    """Search the bounded user profile projection; support has no directory access."""
     s=str(search_text).strip()
     if not s: return []
     p=f"%{s}%"; limit=max(1,min(int(limit),500))
     with db_session() as c:
-        require_admin(c,admin_telegram_id)
-        rows=c.execute("""SELECT * FROM users WHERE CAST(telegram_id AS TEXT) LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ? ORDER BY created_at DESC LIMIT ?""",(p,p,p,p,limit)).fetchall()
+        require_manager(c,admin_telegram_id)
+        rows=c.execute("""SELECT telegram_id,username,first_name,last_name,
+            created_at,updated_at,is_blocked FROM users
+            WHERE CAST(telegram_id AS TEXT) LIKE ? OR username LIKE ?
+               OR first_name LIKE ? OR last_name LIKE ?
+            ORDER BY created_at DESC LIMIT ?""",(p,p,p,p,limit)).fetchall()
         return [dict(r) for r in rows]
 def set_user_blocked(admin_telegram_id,telegram_id,blocked):
     if type(blocked) is not bool:
@@ -648,10 +657,14 @@ def expire_payment_requests(max_age_hours=24, now=None, db_path: Optional[str]=N
         return expired
 
 def list_subscriptions(admin_telegram_id,status=None,limit=100):
+    """List subscription records for owner/admin roles, not support."""
     limit=max(1,min(int(limit),500))
     with db_session() as c:
-        require_admin(c,admin_telegram_id)
-        sql="SELECT s.*,u.username,u.first_name,u.last_name FROM subscriptions s LEFT JOIN users u ON u.telegram_id=s.telegram_id"
+        require_manager(c,admin_telegram_id)
+        sql="""SELECT s.id,s.telegram_id,s.payment_request_id,s.package_code,
+            s.starts_at_utc,s.ends_at_utc,s.status,s.created_at,s.created_by,
+            u.username,u.first_name,u.last_name
+            FROM subscriptions s LEFT JOIN users u ON u.telegram_id=s.telegram_id"""
         rows=c.execute(sql+(" WHERE s.status=?" if status else "")+" ORDER BY s.ends_at_utc DESC LIMIT ?",((status,limit) if status else (limit,))).fetchall()
         return [dict(r) for r in rows]
 def get_user_active_subscription(telegram_id):
