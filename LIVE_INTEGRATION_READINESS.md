@@ -309,3 +309,6 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Restore refuses a symlink target even when overwrite is explicitly allowed.
 - Added regression coverage for symlink source/directory/target, symlink entries in backup listings, restrictive directory/file permissions, round-trip integrity, and existing retention/overwrite behavior.
 - These controls improve local filesystem handling; they do not encrypt database contents, create an off-host copy, protect against a compromised host/root account, or prove FadeHost storage durability. Production backup encryption, off-host retention, access control, and a real restore drill remain mandatory.
+
+- The isolated admin SQLite connector now refuses a symlink database path and applies mode `0600` to the database file on each connection; regression tests verify both new-file and existing-file permission handling.
+- These application-level file modes do not replace host account isolation, filesystem encryption, or access controls on the host's `/data` volume. The admin database remains isolated and is not connected to the live bot.
