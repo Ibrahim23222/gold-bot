@@ -13,6 +13,7 @@ All new payment, administration, ledger, reporting, and backup modules in this b
 - Idempotent trade ledger primitives for signal identity, lifecycle events, channel publication records, and one-time final outcomes.
 - One-use custom discounts, one non-stackable referral reward per customer, and 20% rewards for both referrer and new customer after owner-confirmed payment. Rejected/expired payment requests release reserved discounts.
 - VIP membership action queue with private join-request invite links, per-user approval checks, link revocation after approval, and subscription-expiry removal actions.
+- Bounded background maintenance orchestrator for payment/subscription expiry, VIP membership processing, and retry-safe trade notification delivery.
 - Daily, Sunday-start weekly, and monthly performance aggregation using the Saudi `Asia/Riyadh` calendar. TP1 followed by break-even/protection is counted as a win.
 - SQLite backup/restore helpers with integrity checks, atomic file replacement, permissions, and retention controls.
 
@@ -21,14 +22,14 @@ All new payment, administration, ledger, reporting, and backup modules in this b
 Python 3.10+:
 
 ```bash
-python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py
+python -m py_compile admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py discount_referrals.py vip_membership.py background_jobs.py
 python -m unittest discover -v
 ```
 
 GitHub Actions runs the compile and unit-test suite on Python 3.10, 3.11 and 3.12.
 
 ### Not yet production-integrated
-- The admin/payment system, trade ledger, outbox, reports, backup helpers and VIP membership worker are not started by `bot.py` yet.
+- The admin/payment system, trade ledger, outbox, reports, backup helpers VIP membership worker and maintenance orchestrator are not started by `bot.py` yet.
 - Telegram payment UI, starting the VIP membership worker in bot.py, expiry scheduling, outbox delivery worker and report scheduler remain pending.
 - Discount/referral business rules are implemented in the isolated backend; payment and referral UI in Telegram is still pending.
 - Live trade monitoring still needs a carefully tested adapter that persists state before/after notifications without changing the existing Arabic message templates.
