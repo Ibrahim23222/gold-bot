@@ -1,132 +1,266 @@
-"""Adapter between the current signal/result message templates and durable ledgers.
+"""Atomic trade lifecycle + notification outbox transaction boundary.
 
-Callers supply the exact existing Arabic message text. This module never
-reformats or simplifies the bot's published templates and is not yet wired
-into bot.py.
+This module is deliberately not wired into bot.py. Each lifecycle mutation,
+its append-only event(s), and all channel outbox rows commit or roll back as
+one SQLite transaction. Telegram network calls must happen after commit.
 """
 from __future__ import annotations
 
+import json
+import math
 from datetime import datetime, timezone
 from typing import Optional
 
 import admin_database
-import trade_ledger
-import trade_outbox
+
+OUTCOMES = {
+    "TP1_BE", "TP2", "TP3", "SL", "EARLY_EXIT",
+    "FRIDAY_PROTECTION", "NEWS_PROTECTION", "CANCELLED_MAINTENANCE",
+}
+EVENT_TYPES = {
+    "signal_created", "signal_published", "tp1_reached", "tp2_reached",
+    "tp3_reached", "stop_loss_reached", "protection_activated",
+    "early_exit", "friday_protection", "news_protection",
+    "maintenance_cancelled", "trade_closed", "recovery_note",
+}
 
 
-def _candle_iso(value: str) -> str:
-    if not isinstance(value,str) or not value.strip():
-        raise ValueError("candle_time must be ISO-8601 text")
+def _utc_iso(value: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("timestamp must be ISO-8601 text")
     try:
-        parsed=datetime.fromisoformat(value.strip().replace("Z","+00:00"))
-    except ValueError:
-        raise ValueError("candle_time must be ISO-8601")
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("timestamp must be ISO-8601") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError("candle_time must include a timezone")
+        raise ValueError("timestamp must include a timezone")
     return parsed.astimezone(timezone.utc).isoformat()
+
+
+def _positive(value, field: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be positive and finite")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be positive and finite") from exc
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{field} must be positive and finite")
+    return number
+
+
+def _finite_points(value) -> float:
+    if isinstance(value, bool):
+        raise ValueError("points must be finite")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("points must be finite") from exc
+    if not math.isfinite(number):
+        raise ValueError("points must be finite")
+    return number
+
+
+def _message(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 4096:
+        raise ValueError("Invalid message length")
+    return value  # Preserve exact Arabic template bytes/text; never trim.
+
+
+def _event(conn, *, trade_id: int, event_key: str, event_type: str,
+           price=None, points=None, details=None, occurred_at_utc=None) -> dict:
+    if type(trade_id) is not int or trade_id <= 0:
+        raise ValueError("trade_id must be a positive integer")
+    if event_type not in EVENT_TYPES:
+        raise ValueError("Unsupported trade event type")
+    if conn.execute("SELECT 1 FROM trades WHERE id=?", (trade_id,)).fetchone() is None:
+        raise ValueError("Trade not found")
+    event_price = None if price is None else _positive(price, "price")
+    point_value = None if points is None else _finite_points(points)
+    if details is not None and not isinstance(details, dict):
+        raise ValueError("details must be a dictionary")
+    details_json = json.dumps(details or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    occurred = _utc_iso(occurred_at_utc) if occurred_at_utc is not None else datetime.now(timezone.utc).isoformat()
+    conn.execute("""INSERT OR IGNORE INTO trade_events(
+        trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
+    ) VALUES(?,?,?,?,?,?,?)""",
+    (trade_id, event_key, event_type, event_price, point_value, details_json, occurred))
+    row = conn.execute("SELECT * FROM trade_events WHERE event_key=?", (event_key,)).fetchone()
+    expected_time = row["occurred_at_utc"] if occurred_at_utc is None else occurred
+    expected = (trade_id, event_type, event_price, point_value, details_json, expected_time)
+    actual = (row["trade_id"], row["event_type"], row["price"], row["points"],
+              row["details_json"], row["occurred_at_utc"])
+    if actual != expected:
+        raise ValueError("event_key already exists with different event data")
+    return dict(row)
+
+
+def _enqueue(conn, *, idempotency_key: str, trade_id: Optional[int],
+             channel_type: str, notification_type: str, message_text: str,
+             reply_to_message_id: Optional[int] = None) -> dict:
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key.strip()) > 200:
+        raise ValueError("Invalid idempotency key")
+    if channel_type not in {"vip", "public"}:
+        raise ValueError("Unsupported channel type")
+    if not isinstance(notification_type, str) or not notification_type.strip() or len(notification_type.strip()) > 80:
+        raise ValueError("Invalid notification type")
+    message = _message(message_text)
+    if trade_id is not None and (type(trade_id) is not int or trade_id <= 0):
+        raise ValueError("trade_id must be a positive integer")
+    if reply_to_message_id is not None and (type(reply_to_message_id) is not int or reply_to_message_id <= 0):
+        raise ValueError("reply_to_message_id must be a positive integer")
+    conn.execute("""INSERT OR IGNORE INTO trade_notifications(
+        idempotency_key,trade_id,channel_type,notification_type,message_text,
+        reply_to_message_id,status,attempts,available_at_utc
+    ) VALUES(?,?,?,?,?,?,'pending',0,?)""",
+    (idempotency_key.strip(), trade_id, channel_type, notification_type.strip(),
+     message, reply_to_message_id, datetime.now(timezone.utc).isoformat()))
+    row = conn.execute("SELECT * FROM trade_notifications WHERE idempotency_key=?",
+                       (idempotency_key.strip(),)).fetchone()
+    expected = (trade_id, channel_type, notification_type.strip(), message, reply_to_message_id)
+    actual = (row["trade_id"], row["channel_type"], row["notification_type"],
+              row["message_text"], row["reply_to_message_id"])
+    if actual != expected:
+        raise ValueError("idempotency_key already exists with different notification data")
+    return dict(row)
+
+
+def _publication_map(conn, trade_id: int, *, published_only: bool = False) -> dict:
+    sql = "SELECT channel_type,entry_message_id FROM trade_publications WHERE trade_id=?"
+    if published_only:
+        sql += " AND entry_published=1"
+    return {row["channel_type"]: row["entry_message_id"]
+            for row in conn.execute(sql, (trade_id,)).fetchall()}
 
 
 def create_signal_record(result: dict, candle_time: str, message_text: str,
                          *, public_allowed: bool,
-                         db_path: Optional[str]=None) -> dict:
-    if not isinstance(result,dict):
+                         db_path: Optional[str] = None) -> dict:
+    if not isinstance(result, dict):
         raise ValueError("result must be a dictionary")
-    direction=result.get("signal")
-    if direction not in {"BUY","SELL"}:
+    direction = result.get("signal")
+    if direction not in {"BUY", "SELL"}:
         raise ValueError("Only BUY/SELL results can be recorded")
-    zone=result.get("entry_zone")
-    targets=result.get("take_profit")
-    if not isinstance(zone,(list,tuple)) or len(zone)!=2:
+    zone = result.get("entry_zone")
+    targets = result.get("take_profit")
+    if not isinstance(zone, (list, tuple)) or len(zone) != 2:
         raise ValueError("Signal entry_zone must contain two prices")
-    if not isinstance(targets,(list,tuple)) or len(targets)!=3:
+    if not isinstance(targets, (list, tuple)) or len(targets) != 3:
         raise ValueError("Signal must contain exactly three take-profit levels")
     if type(public_allowed) is not bool:
         raise ValueError("public_allowed must be boolean")
-    candle=_candle_iso(candle_time)
-    signal_key=f"XAUUSD:{candle}"
-    trade=trade_ledger.create_trade(
-        signal_key=signal_key,direction=direction,
-        entry_low=zone[0],entry_high=zone[1],
-        reference_entry=result["entry"],stop_loss=result["stop_loss"],
-        tp1=targets[0],tp2=targets[1],tp3=targets[2],
-        opened_at_utc=candle,db_path=db_path,
-    )
-    trade_ledger.add_trade_event(
-        trade_id=trade["id"],event_key=f"{signal_key}:created",
-        event_type="signal_created",price=result["entry"],
-        details={"symbol":"XAUUSD","direction":direction},occurred_at_utc=candle,
-        db_path=db_path,
-    )
-    channels=["vip"]+(["public"] if public_allowed else [])
-    for channel in channels:
-        trade_outbox.enqueue_notification(
-            idempotency_key=f"trade:{trade['id']}:entry:{channel}",
-            trade_id=trade["id"],channel_type=channel,
-            notification_type="entry",message_text=message_text,db_path=db_path,
-        )
-    return {"trade":trade,"queued_channels":channels,"signal_key":signal_key}
+    message = _message(message_text)
+    candle = _utc_iso(candle_time)
+    low, high = _positive(zone[0], "entry_low"), _positive(zone[1], "entry_high")
+    reference = _positive(result.get("entry"), "reference_entry")
+    stop = _positive(result.get("stop_loss"), "stop_loss")
+    one, two, three = (_positive(targets[i], f"tp{i+1}") for i in range(3))
+    if low > high or not low <= reference <= high:
+        raise ValueError("Entry range/reference are inconsistent")
+    if direction == "BUY" and not stop < reference < one < two < three:
+        raise ValueError("BUY risk levels must be strictly ordered")
+    if direction == "SELL" and not stop > reference > one > two > three:
+        raise ValueError("SELL risk levels must be strictly ordered")
+
+    signal_key = f"XAUUSD:{candle}"
+    channels = ["vip"] + (["public"] if public_allowed else [])
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""INSERT OR IGNORE INTO trades(
+            signal_key,symbol,direction,entry_low,entry_high,reference_entry,
+            stop_loss,tp1,tp2,tp3,opened_at_utc,status
+        ) VALUES(?,'XAUUSD',?,?,?,?,?,?,?, ?,?,'open')""",
+        (signal_key, direction, low, high, reference, stop, one, two, three, candle))
+        row = conn.execute("SELECT * FROM trades WHERE signal_key=?", (signal_key,)).fetchone()
+        expected = ("XAUUSD", direction, low, high, reference, stop, one, two, three, candle)
+        actual = tuple(row[name] for name in (
+            "symbol", "direction", "entry_low", "entry_high", "reference_entry",
+            "stop_loss", "tp1", "tp2", "tp3", "opened_at_utc"))
+        if actual != expected:
+            raise ValueError("signal_key already exists with different trade data")
+        trade = dict(row)
+        _event(conn, trade_id=trade["id"], event_key=f"{signal_key}:created",
+               event_type="signal_created", price=reference,
+               details={"symbol": "XAUUSD", "direction": direction},
+               occurred_at_utc=candle)
+        for channel in channels:
+            _enqueue(conn, idempotency_key=f"trade:{trade['id']}:entry:{channel}",
+                     trade_id=trade["id"], channel_type=channel,
+                     notification_type="entry", message_text=message)
+        return {"trade": trade, "queued_channels": channels, "signal_key": signal_key}
 
 
 def enqueue_trade_update(*, trade_id: int, event_key: str, event_type: str,
-                         message_text: str, price: Optional[float]=None,
-                         points: Optional[float]=None,
-                         details: Optional[dict]=None,
-                         db_path: Optional[str]=None) -> list[dict]:
-    event=trade_ledger.add_trade_event(
-        trade_id=trade_id,event_key=event_key,event_type=event_type,
-        price=price,points=points,details=details,db_path=db_path,
-    )
+                         message_text: str, price: Optional[float] = None,
+                         points: Optional[float] = None,
+                         details: Optional[dict] = None,
+                         db_path: Optional[str] = None) -> list[dict]:
+    message = _message(message_text)
     with admin_database.connect(db_path) as conn:
-        publications=conn.execute("""SELECT channel_type,entry_message_id
-            FROM trade_publications WHERE trade_id=? AND entry_published=1""",
-            (trade_id,)).fetchall()
-    publication_map={row["channel_type"]:row["entry_message_id"] for row in publications}
-    queued=[]
-    for channel in ("vip","public"):
-        queued.append(trade_outbox.enqueue_notification(
-            idempotency_key=f"{event_key}:{channel}",trade_id=trade_id,
-            channel_type=channel,notification_type=event_type,
-            message_text=message_text,
-            reply_to_message_id=publication_map.get(channel),
-            db_path=db_path,
-        ))
-    return queued
+        conn.execute("BEGIN IMMEDIATE")
+        _event(conn, trade_id=trade_id, event_key=event_key, event_type=event_type,
+               price=price, points=points, details=details)
+        publications = _publication_map(conn, trade_id, published_only=True)
+        return [
+            _enqueue(conn, idempotency_key=f"{event_key}:{channel}",
+                     trade_id=trade_id, channel_type=channel,
+                     notification_type=event_type, message_text=message,
+                     reply_to_message_id=publications.get(channel))
+            for channel in ("vip", "public")
+        ]
 
 
 def finalize_trade(*, trade_id: int, outcome: str, points: float,
                    close_price: float, close_reason: str,
                    message_text: str,
-                   db_path: Optional[str]=None) -> dict:
-    if outcome=="EARLY_EXIT":
-        event_type="early_exit"
-    elif outcome=="FRIDAY_PROTECTION":
-        event_type="friday_protection"
-    elif outcome=="NEWS_PROTECTION":
-        event_type="news_protection"
-    elif outcome=="CANCELLED_MAINTENANCE":
-        event_type="maintenance_cancelled"
-    else:
-        event_type="trade_closed"
-    trade=trade_ledger.close_trade(
-        trade_id=trade_id,outcome=outcome,points=points,
-        close_price=close_price,close_reason=close_reason,db_path=db_path,
-    )
-    trade_ledger.add_trade_event(
-        trade_id=trade_id,event_key=f"trade:{trade_id}:outcome:{outcome}",
-        event_type=event_type,price=close_price,points=points,
-        details={"outcome":outcome,"reason":close_reason},db_path=db_path,
-    )
-    queued=[]
+                   db_path: Optional[str] = None) -> dict:
+    if type(trade_id) is not int or trade_id <= 0:
+        raise ValueError("trade_id must be positive")
+    if outcome not in OUTCOMES:
+        raise ValueError("Unsupported final outcome")
+    point_value = _finite_points(points)
+    price = _positive(close_price, "close_price")
+    if not isinstance(close_reason, str) or not close_reason.strip() or len(close_reason.strip()) > 500:
+        raise ValueError("Invalid close_reason")
+    reason = close_reason.strip()
+    message = _message(message_text)
+    status = "cancelled_maintenance" if outcome == "CANCELLED_MAINTENANCE" else "closed"
+    event_type = {
+        "EARLY_EXIT": "early_exit",
+        "FRIDAY_PROTECTION": "friday_protection",
+        "NEWS_PROTECTION": "news_protection",
+        "CANCELLED_MAINTENANCE": "maintenance_cancelled",
+    }.get(outcome, "trade_closed")
     with admin_database.connect(db_path) as conn:
-        publications=conn.execute("""SELECT channel_type,entry_message_id
-            FROM trade_publications WHERE trade_id=?""",(trade_id,)).fetchall()
-    publication_map={row["channel_type"]:row["entry_message_id"] for row in publications}
-    for channel in ("vip","public"):
-        queued.append(trade_outbox.enqueue_notification(
-            idempotency_key=f"trade:{trade_id}:final:{outcome}:{channel}",
-            trade_id=trade_id,channel_type=channel,
-            notification_type="final_result",message_text=message_text,
-            reply_to_message_id=publication_map.get(channel),
-            db_path=db_path,
-        ))
-    return {"trade":trade,"queued_channels":[row["channel_type"] for row in queued]}
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+        if row is None:
+            raise ValueError("Trade not found")
+        if row["status"] == "open":
+            closed = datetime.now(timezone.utc).isoformat()
+            conn.execute("""UPDATE trades SET status=?,final_outcome=?,points=?,
+                close_price=?,close_reason=?,closed_at_utc=? WHERE id=? AND status='open'""",
+                (status, outcome, point_value, price, reason, closed, trade_id))
+            canonical_type = "maintenance_cancelled" if outcome == "CANCELLED_MAINTENANCE" else "trade_closed"
+            canonical_key = f"trade:{trade_id}:final:{outcome}"
+            canonical_details = json.dumps({"outcome": outcome, "reason": reason}, sort_keys=True)
+            conn.execute("""INSERT OR IGNORE INTO trade_events(
+                trade_id,event_key,event_type,price,points,details_json,occurred_at_utc
+            ) VALUES(?,?,?,?,?,?,?)""",
+            (trade_id, canonical_key, canonical_type, price, point_value, canonical_details, closed))
+        elif (row["final_outcome"], row["points"], row["close_price"], row["close_reason"]) != (
+            outcome, point_value, price, reason
+        ):
+            raise ValueError("Trade is already finalized; refusing to overwrite its result")
+        _event(conn, trade_id=trade_id,
+               event_key=f"trade:{trade_id}:outcome:{outcome}",
+               event_type=event_type, price=price, points=point_value,
+               details={"outcome": outcome, "reason": reason})
+        publications = _publication_map(conn, trade_id)
+        for channel in ("vip", "public"):
+            _enqueue(conn, idempotency_key=f"trade:{trade_id}:final:{outcome}:{channel}",
+                     trade_id=trade_id, channel_type=channel,
+                     notification_type="final_result", message_text=message,
+                     reply_to_message_id=publications.get(channel))
+        final_row = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+        return {"trade": dict(final_row), "queued_channels": ["vip", "public"]}
