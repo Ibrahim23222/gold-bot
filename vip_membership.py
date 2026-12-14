@@ -480,7 +480,5 @@ def reconcile_uncertain_invite(owner_telegram_id: int, action_id: int,
             admin_telegram_id,action,target_type,target_id,details,created_at
         ) VALUES(?,?,?,?,?,?)""",
             (owner_telegram_id,"vip_invite_delivery_reconciled","vip_membership_action",
-             str(action_id),json.dumps({"decision":decision,"reason":reason.strip(),
-                 "telegram_id":action["telegram_id"],"subscription_id":action["subscription_id"]},
-                 ensure_ascii=False),_iso(now)))
+             str(action_id),json.dumps({"decision":decision,"reason_recorded":bool(reason.strip())},ensure_ascii=False),_iso(now)))
         return {"action_id":action_id,"status":status,"decision":decision}
