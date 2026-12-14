@@ -4,6 +4,7 @@ import sys
 import json
 import asyncio
 import logging
+import math
 import urllib.request
 import threading
 
@@ -229,17 +230,22 @@ def load_historical_candles():
             timezone.utc
         ).replace(second=0, microsecond=0)
 
-        historical.append({
-
-            "time": candle_time.isoformat(),
-
+        values = {
             "open": float(bar["open"]),
-
             "high": float(bar["high"]),
-
             "low": float(bar["low"]),
+            "close": float(bar["close"]),
+        }
+        if any(not math.isfinite(value) or value <= 0 for value in values.values()):
+            raise RuntimeError("BiQuote returned a non-finite or non-positive OHLC value")
+        if values["high"] < max(values["open"], values["close"], values["low"]):
+            raise RuntimeError("BiQuote returned inconsistent candle high")
+        if values["low"] > min(values["open"], values["close"], values["high"]):
+            raise RuntimeError("BiQuote returned inconsistent candle low")
 
-            "close": float(bar["close"])
+        historical.append({
+            "time": candle_time.isoformat(),
+            **values,
         })
 
     historical.sort(
@@ -249,10 +255,20 @@ def load_historical_candles():
     historical = historical[-200:]
 
     if len(historical) != 200:
-
         raise RuntimeError(
             f"Expected 200 closed candles, got {len(historical)}"
         )
+
+    # Never calculate signals from duplicate or discontinuous historical minutes.
+    parsed_times = [
+        datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
+        for candle in historical
+    ]
+    for previous, current in zip(parsed_times, parsed_times[1:]):
+        if current - previous != timedelta(minutes=1):
+            raise RuntimeError(
+                "BiQuote historical candles are not unique and contiguous at one-minute intervals"
+            )
 
     return historical
 
