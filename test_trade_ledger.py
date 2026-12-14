@@ -67,6 +67,22 @@ class TradeLedgerTests(unittest.TestCase):
                 close_reason="conflicting close",db_path=self.db,
             )
 
+    def test_event_key_collision_with_changed_payload_is_rejected(self):
+        trade=self.make_trade()
+        trade_ledger.add_trade_event(
+            trade_id=trade["id"],event_key="immutable-event",
+            event_type="tp1_reached",price=2011,points=10,
+            details={"stage":1},occurred_at_utc="2026-12-14T10:10:00+00:00",
+            db_path=self.db,
+        )
+        with self.assertRaises(ValueError):
+            trade_ledger.add_trade_event(
+                trade_id=trade["id"],event_key="immutable-event",
+                event_type="tp1_reached",price=2012,points=11,
+                details={"stage":1},occurred_at_utc="2026-12-14T10:10:00+00:00",
+                db_path=self.db,
+            )
+
     def test_rejects_invalid_price_levels_and_event_key_collision(self):
         with self.assertRaises(ValueError):
             trade_ledger.create_trade(
