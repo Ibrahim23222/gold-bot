@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 AUDIT_GENESIS_HASH = "0" * 64
 
 
@@ -209,6 +209,7 @@ CREATE TABLE IF NOT EXISTS payment_requests (
     submitted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     verified_at TEXT,
     confirmed_at TEXT,
+    resolved_at_utc TEXT,
     confirmed_by INTEGER REFERENCES admins(telegram_id),
     rejection_reason TEXT,
     notes TEXT
@@ -533,6 +534,7 @@ def init_db(db_path: str | None = None) -> str:
             "discount_percent": "ALTER TABLE payment_requests ADD COLUMN discount_percent INTEGER NOT NULL DEFAULT 0 CHECK (discount_percent BETWEEN 0 AND 100)",
             "discount_code_id": "ALTER TABLE payment_requests ADD COLUMN discount_code_id INTEGER REFERENCES discount_codes(id)",
             "referral_reward_id": "ALTER TABLE payment_requests ADD COLUMN referral_reward_id INTEGER REFERENCES referral_rewards(id)",
+            "resolved_at_utc": "ALTER TABLE payment_requests ADD COLUMN resolved_at_utc TEXT",
         }
         for column, statement in migrations.items():
             if column not in existing:
