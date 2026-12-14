@@ -112,6 +112,37 @@ class TradeOutboxTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(audit["action"], "uncertain_notification_confirmed_sent")
 
+
+    def test_owner_reconciliation_of_entry_restores_publication_pointer(self):
+        trade = trade_ledger.create_trade(
+            signal_key="reconcile-entry-pointer", direction="BUY",
+            entry_low=2000, entry_high=2002, reference_entry=2001,
+            stop_loss=1991, tp1=2011, tp2=2016, tp3=2021,
+            db_path=self.db,
+        )
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="reconcile-entry-pointer:vip", trade_id=trade["id"],
+            channel_type="vip", notification_type="entry",
+            message_text="entry message", db_path=self.db,
+        )
+        claimed = trade_outbox.claim_notifications(db_path=self.db)[0]
+        self.assertTrue(trade_outbox.mark_uncertain(
+            row["id"], claimed["claim_token"], "response lost", db_path=self.db
+        ))
+        self.add_admin(111)
+        resolved = trade_outbox.resolve_uncertain_as_sent(
+            111, row["id"], 9876, db_path=self.db
+        )
+        self.assertEqual(resolved["status"], "sent")
+        self.assertEqual(resolved["telegram_message_id"], 9876)
+        with admin_database.connect(self.db) as conn:
+            publication = conn.execute(
+                """SELECT entry_message_id,entry_published FROM trade_publications
+                   WHERE trade_id=? AND channel_type='vip'""",
+                (trade["id"],),
+            ).fetchone()
+        self.assertEqual((publication["entry_message_id"], publication["entry_published"]), (9876, 1))
+
     def test_owner_must_explicitly_confirm_not_sent_before_retry(self):
         row = self.make_uncertain("uncertain-retry")
         self.add_admin(111)
