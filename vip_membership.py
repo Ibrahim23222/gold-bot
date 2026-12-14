@@ -61,10 +61,17 @@ def claim_next_action(*, db_path: Optional[str]=None, lease_seconds: int=90) -> 
             conn.execute("""UPDATE vip_membership_actions SET status=?,claim_token=NULL,
                 lease_until_utc=NULL,last_error=? WHERE id=? AND status='sending'""",
                 (status,error,row["id"]))
-        row=conn.execute("""SELECT * FROM vip_membership_actions
+        candidates=conn.execute("""SELECT * FROM vip_membership_actions
             WHERE status IN ('pending','retryable','link_created')
-              AND available_at_utc<=?
-            ORDER BY id LIMIT 1""",(now_text,)).fetchone()
+            ORDER BY id""").fetchall()
+        row=None
+        for candidate in candidates:
+            try:
+                if _parse_utc(candidate["available_at_utc"])<=now:
+                    row=candidate
+                    break
+            except (TypeError,ValueError):
+                continue
         if row is None:
             return None
         token=uuid.uuid4().hex
