@@ -10,6 +10,8 @@ Override with GOLD_AI_ADMIN_DB_PATH for local testing.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -17,7 +19,93 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+AUDIT_GENESIS_HASH = "0" * 64
+
+
+def _audit_record_hash(
+    row_id: int,
+    actor_id: int,
+    action: str,
+    target_type: str | None,
+    target_id: str | None,
+    details: str | None,
+    created_at: str,
+    previous_hash: str,
+) -> str:
+    payload = {
+        "id": int(row_id),
+        "admin_telegram_id": int(actor_id),
+        "action": action,
+        "target_type": target_type,
+        "target_id": target_id,
+        "details": details,
+        "created_at": created_at,
+        "previous_hash": previous_hash,
+    }
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def audit_log_integrity_check(db_path: str | None = None) -> dict:
+    """Verify the application-level hash chain; this is detection, not immutability."""
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id,admin_telegram_id,action,target_type,target_id,details,"
+            "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id"
+        ).fetchall()
+    previous = AUDIT_GENESIS_HASH
+    checked = 0
+    for row in rows:
+        if row["previous_hash"] != previous:
+            return {"healthy": False, "checked": checked, "failed_record_id": row["id"]}
+        expected = _audit_record_hash(
+            row["id"], row["admin_telegram_id"], row["action"],
+            row["target_type"], row["target_id"], row["details"],
+            row["created_at"], row["previous_hash"],
+        )
+        if row["audit_hash"] != expected:
+            return {"healthy": False, "checked": checked, "failed_record_id": row["id"]}
+        previous = row["audit_hash"]
+        checked += 1
+    return {"healthy": True, "checked": checked, "head_hash": previous}
+
+
+def append_audit_record(
+    conn: sqlite3.Connection,
+    actor_id: int,
+    action: str,
+    target_type: str | None,
+    target_id: str | None,
+    details: str,
+    created_at: str,
+) -> int:
+    latest = conn.execute(
+        "SELECT id,admin_telegram_id,action,target_type,target_id,details,"
+        "created_at,previous_hash,audit_hash FROM admin_logs ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    previous = AUDIT_GENESIS_HASH if latest is None else latest["audit_hash"]
+    if latest is not None:
+        expected_latest = _audit_record_hash(
+            latest["id"], latest["admin_telegram_id"], latest["action"],
+            latest["target_type"], latest["target_id"], latest["details"],
+            latest["created_at"], latest["previous_hash"],
+        )
+        if not previous or latest["audit_hash"] != expected_latest:
+            raise RuntimeError("Audit log integrity check failed; refusing to append.")
+    cursor = conn.execute(
+        "INSERT INTO admin_logs(admin_telegram_id,action,target_type,target_id,"
+        "details,created_at,previous_hash,audit_hash) VALUES(?,?,?,?,?,?,?,NULL)",
+        (actor_id, action, target_type, target_id, details, created_at, previous),
+    )
+    record_id = int(cursor.lastrowid)
+    digest = _audit_record_hash(
+        record_id, actor_id, action, target_type, target_id, details, created_at, previous
+    )
+    conn.execute("UPDATE admin_logs SET audit_hash=? WHERE id=?", (digest, record_id))
+    return record_id
 
 
 def get_db_path() -> str:
@@ -492,6 +580,40 @@ def init_db(db_path: str | None = None) -> str:
             ON payment_requests(lower(trim(txid)))
             WHERE txid IS NOT NULL AND trim(txid) != ''
         """)
+
+        # v11: backfill an application-level audit hash chain. This detects
+        # later row edits/deletions but does not prevent them or defeat a
+        # privileged actor who can rewrite the entire database and chain.
+        audit_columns = {row[1] for row in conn.execute("PRAGMA table_info(admin_logs)")}
+        if "previous_hash" not in audit_columns:
+            conn.execute("ALTER TABLE admin_logs ADD COLUMN previous_hash TEXT")
+        if "audit_hash" not in audit_columns:
+            conn.execute("ALTER TABLE admin_logs ADD COLUMN audit_hash TEXT")
+        if current_version < 11:
+            preexisting_chain = conn.execute(
+                "SELECT COUNT(*) FROM admin_logs "
+                "WHERE previous_hash IS NOT NULL OR audit_hash IS NOT NULL"
+            ).fetchone()[0]
+            if preexisting_chain:
+                raise RuntimeError(
+                    "Partial audit hash chain found during migration; refusing to overwrite it."
+                )
+            previous = AUDIT_GENESIS_HASH
+            rows = conn.execute(
+                "SELECT id,admin_telegram_id,action,target_type,target_id,details,created_at "
+                "FROM admin_logs ORDER BY id"
+            ).fetchall()
+            for row in rows:
+                digest = _audit_record_hash(
+                    row["id"], row["admin_telegram_id"], row["action"],
+                    row["target_type"], row["target_id"], row["details"],
+                    row["created_at"], previous,
+                )
+                conn.execute(
+                    "UPDATE admin_logs SET previous_hash=?,audit_hash=? WHERE id=?",
+                    (previous, digest, row["id"]),
+                )
+                previous = digest
 
         # Database-level enforcement: there can be only one owner, and an
         # existing owner cannot be demoted, deactivated, or deleted.
