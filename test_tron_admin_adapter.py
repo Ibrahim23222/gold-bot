@@ -10,8 +10,9 @@ from tron_verifier import TRC20_TRANSFER_TOPIC, normalize_tron_address, USDT_MAI
 
 
 class FakeSolidifiedClient:
-    def __init__(self, txid):
+    def __init__(self, txid, amount_usdt=50):
         self.txid = txid
+        self.amount_usdt = amount_usdt
 
     def get_solidified_transaction(self, txid):
         return {"txID": self.txid, "ret": [{"contractRet": "SUCCESS"}],
@@ -27,10 +28,38 @@ class FakeSolidifiedClient:
                 "blockTimeStamp": int(time.time() * 1000),
                 "log": [{"address": normalize_tron_address(USDT_MAINNET_CONTRACT),
                 "topics": [TRC20_TRANSFER_TOPIC, topic(sender), topic(receiver)],
-                "data": format(50_000_000, "064x")}]}
+                "data": format(int(self.amount_usdt * 1_000_000), "064x")}]}
 
 
 class AdapterTests(unittest.TestCase):
+
+    def test_discounted_payment_verifies_and_confirms_at_net_amount(self):
+        old={key:os.environ.get(key) for key in ("GOLD_AI_ADMIN_DB_PATH","GOLD_AI_OWNER_SETUP_SECRET","GOLD_AI_TRON_INTEGRATION_SECRET")}
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.environ["GOLD_AI_ADMIN_DB_PATH"]=str(Path(tmp)/"discounted.sqlite3")
+                os.environ["GOLD_AI_OWNER_SETUP_SECRET"]="TEST_ONLY_OWNER_SETUP_SECRET_123456789"
+                os.environ["GOLD_AI_TRON_INTEGRATION_SECRET"]="TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
+                admin_panel.initialize_database()
+                admin_panel.initialize_owner(123456789,os.environ["GOLD_AI_OWNER_SETUP_SECRET"])
+                wallet="TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY"
+                admin_panel.set_tron_receiver_address(123456789,wallet)
+                admin_panel.add_or_update_user(555020)
+                discount_referrals.create_discount_code(123456789,"SAVE20",20,max_uses=1)
+                request=discount_referrals.create_payment_request_with_discount(555020,"monthly",discount_code="SAVE20")
+                self.assertEqual(request["amount_usdt"],"40")
+                txid="b"*64
+                admin_panel.submit_payment_txid(555020,request["payment_request_id"],txid)
+                verified=verify_payment_request(request["payment_request_id"],client=FakeSolidifiedClient(txid,40))
+                self.assertTrue(verified["recorded"]["success"])
+                confirmed=admin_panel.confirm_payment(123456789,request["payment_request_id"])
+                self.assertTrue(confirmed["success"])
+                self.assertEqual(confirmed["telegram_id"],555020)
+            finally:
+                for key,value in old.items():
+                    if value is None: os.environ.pop(key,None)
+                    else: os.environ[key]=value
+
     def test_hex_address_conversion_and_owner_confirmation_gate(self):
         wallet = _hex_to_base58check("41" + "22" * 20)
         self.assertEqual(normalize_tron_address(wallet), "41" + "22" * 20)
