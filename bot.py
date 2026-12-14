@@ -118,7 +118,7 @@ def halt_on_ambiguous_telegram_delivery(channel, cause):
     next channel or advance lifecycle state in this process.
     """
     error = PersistenceError(
-        f"Telegram delivery outcome is uncertain for {channel}; "
+        "Telegram delivery outcome is uncertain; "
         "owner reconciliation is required before trading can resume"
     )
     PERSISTENCE_GUARD.trip(error)
@@ -130,7 +130,7 @@ def halt_on_ambiguous_telegram_delivery(channel, cause):
             "restart gate is still required; error_type=%s",
             PersistenceError.__name__
         )
-    logging.critical("Trading halted after ambiguous Telegram delivery to %s", channel)
+    logging.critical("Trading halted after ambiguous Telegram delivery; owner reconciliation required")
     raise error from cause
 
 def load_state():
@@ -320,8 +320,8 @@ async def test_channels(app):
         except Exception as exc:
 
             logging.error(
-                "Could not send test message to channel=%s; error_type=%s",
-                channel, type(exc).__name__
+                "Could not send startup notice; error_type=%s",
+                type(exc).__name__
             )
 
 
@@ -558,7 +558,7 @@ async def publish_signal(app, result, candle_time, live_price):
     )
 
     print(
-        f"Original signal message IDs: {message_ids}",
+        "Original signal publication references saved.",
         flush=True
     )
 
@@ -615,8 +615,8 @@ async def send_trade_alert(app, message):
         except Exception as exc:
 
             logging.error(
-                "Trade result delivery failed to channel=%s; outcome uncertain; error_type=%s",
-                channel, type(exc).__name__
+                "Trade result delivery failed; outcome uncertain; error_type=%s",
+                type(exc).__name__
             )
             halt_on_ambiguous_telegram_delivery(channel, exc)
 
