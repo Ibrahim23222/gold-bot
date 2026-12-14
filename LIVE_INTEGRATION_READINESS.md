@@ -577,3 +577,19 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The current call sites use trading labels/metadata, but the API boundary does not enforce an event-specific key/value allowlist. Therefore the documentation rule that trade events contain only fixed/bounded trading metadata is not fully enforced by code.
 - Before runtime integration, define the event-specific metadata schema and controlled close-reason codes, reject arbitrary customer text/URLs/secrets, and add tests for oversized/nested/free-text payloads. No customer data or secrets should be written to these fields.
 - This is a development-only integration blocker; no live bot path currently uses this ledger.
+
+
+### 51. Trade-event metadata schema enforcement — 2026-12-14
+
+- `trade_ledger.add_trade_event` and the independent `trade_runtime._event` boundary now validate metadata against an event-specific allowlist.
+- Supported metadata is limited to primitive bounded values for the matching event: signal symbol/direction, publication channel/message ID, target stage, protection code, controlled reason/outcome codes, and recovery source.
+- Nested objects, unknown keys, free-form customer text, URLs, secrets, invalid enum types, and oversized serialized metadata are rejected.
+- Trade close reasons in both ledger and runtime APIs now require controlled codes (`TP1_BE_PROTECTED`, `TP2_REACHED`, `TP3_REACHED`, `STOP_LOSS`, `EARLY_EXIT`, `FRIDAY_PROTECTION`, `NEWS_PROTECTION`, `MAINTENANCE_CANCELLED`). Existing Telegram message templates are not changed.
+- Regression tests cover unknown/free-text/nested/URL fields and invalid close reasons. This closes the application API-boundary gap for these two modules, but the trade ledger/outbox remains unintegrated with live `bot.py`.
+
+### 52. VIP invite retry expiry guard — 2026-12-14
+
+- Owner-authorized retries no longer reuse a saved VIP invite URL after its recorded expiry.
+- Expired links are cleared under the current worker claim before a fresh 24-hour join-request link is created; the expired URL is not sent again.
+- Missing or malformed expiry metadata is quarantined as `uncertain` and no URL is sent.
+- Regression tests cover expired-link replacement and unknown-expiry quarantine. This is development-branch behavior only; the VIP worker remains disabled in the live bot pending private Telegram E2E tests.
