@@ -1,0 +1,65 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import admin_database
+
+
+class AdminDatabaseTests(unittest.TestCase):
+    def test_v3_migration_preserves_reports_and_adds_monthly_and_wallet_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "legacy.sqlite3")
+            with sqlite3.connect(path) as conn:
+                conn.execute("CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                conn.execute("INSERT INTO schema_meta VALUES('schema_version','3')")
+                conn.execute("PRAGMA user_version=3")
+                conn.execute("""CREATE TABLE payment_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id INTEGER NOT NULL,
+                    package_code TEXT NOT NULL, expected_amount_usdt TEXT NOT NULL,
+                    network TEXT NOT NULL DEFAULT 'TRON-TRC20', txid TEXT UNIQUE,
+                    sender_address TEXT, receiver_address TEXT, received_amount_usdt TEXT,
+                    transfer_time_utc TEXT, chain_status TEXT, token_contract TEXT,
+                    is_solidified INTEGER, block_number INTEGER,
+                    status TEXT NOT NULL DEFAULT 'pending', submitted_at TEXT NOT NULL,
+                    verified_at TEXT, confirmed_at TEXT, confirmed_by INTEGER,
+                    rejection_reason TEXT, notes TEXT
+                )""")
+                conn.execute("""CREATE TABLE performance_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    channel_type TEXT NOT NULL CHECK (channel_type IN ('public','vip')),
+                    period_type TEXT NOT NULL CHECK (period_type IN ('daily','weekly')),
+                    period_start_utc TEXT NOT NULL, period_end_utc TEXT NOT NULL,
+                    total_trades INTEGER NOT NULL DEFAULT 0, winning_trades INTEGER NOT NULL DEFAULT 0,
+                    losing_trades INTEGER NOT NULL DEFAULT 0, breakeven_trades INTEGER NOT NULL DEFAULT 0,
+                    profit_points INTEGER NOT NULL DEFAULT 0, loss_points INTEGER NOT NULL DEFAULT 0,
+                    net_points INTEGER NOT NULL DEFAULT 0, win_rate REAL NOT NULL DEFAULT 0,
+                    sent_at_utc TEXT, telegram_message_id INTEGER,
+                    UNIQUE(channel_type,period_type,period_start_utc)
+                )""")
+                conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc,total_trades) VALUES('vip','weekly','2026-12-07','2026-12-13',7)")
+                conn.commit()
+            admin_database.init_db(path)
+            with sqlite3.connect(path) as conn:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(payment_requests)")}
+                report_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='performance_reports'").fetchone()[0]
+                old_report = conn.execute("SELECT total_trades FROM performance_reports WHERE period_type='weekly'").fetchone()
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                self.assertIn("receiver_address_snapshot", columns)
+                self.assertIn("monthly", report_sql)
+                self.assertEqual(old_report[0], 7)
+                self.assertEqual(version, 4)
+                conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
+                conn.commit()
+
+    def test_new_schema_contains_discount_and_referral_foundations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "fresh.sqlite3")
+            admin_database.init_db(path)
+            with sqlite3.connect(path) as conn:
+                tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertTrue({"discount_codes", "discount_redemptions", "referrals", "referral_rewards"}.issubset(tables))
+
+
+if __name__ == "__main__":
+    unittest.main()
