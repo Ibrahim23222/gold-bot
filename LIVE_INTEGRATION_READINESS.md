@@ -123,6 +123,7 @@ The branch now includes:
 - `bot.py`: `save_state()` no longer swallows persistence errors. A failure trips the guard and propagates; the market monitor stops rather than reconnecting and continuing. Shutdown skips a second save after a latched failure.
 - A best-effort persistent marker at `/data/gold_ai_state.json.persistence_failed`. If it was durably written, the next startup blocks until an owner has reconciled the state and explicitly removes the marker. The bot never clears it automatically.
 - Unit tests cover atomic replacement, fsync/replace failure, marker persistence/startup blocking, and the one-way latch.
+- Bot-level tests import the development bot with Telegram stubs and verify that a failed save trips the guard and writes the marker; subsequent price processing, trade checks, and signal publication are rejected; the market monitor does not spawn/reconnect its feed after a latch; and shutdown skips a second state write after a known persistence failure. These tests are mocked and do not contact Telegram or FadeHost.
 
 **Critical limitation:** marker creation itself can fail when the volume is unavailable or read-only. In that case a host-level automatic restart could load the previous state and cannot be proven safe by this process-local latch. The marker is a defense-in-depth mechanism, not a substitute for an external operator-controlled restart gate or durable transactional ledger/outbox.
 
