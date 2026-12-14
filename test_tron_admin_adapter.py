@@ -108,5 +108,14 @@ class AdapterTests(unittest.TestCase):
                     else: os.environ[key] = value
 
 
+    def test_hex_to_base58check_round_trips_known_tron_addresses(self):
+        for address in (
+            "TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY",
+            "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE",
+        ):
+            payload=normalize_tron_address(address)
+            self.assertEqual(_hex_to_base58check(payload),address)
+
+
 if __name__ == "__main__":
     unittest.main()
