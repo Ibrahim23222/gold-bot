@@ -1,0 +1,67 @@
+"""Atomic JSON state persistence primitives.
+
+This module is intentionally not wired into the live bot yet. Callers must
+treat every PersistenceError as a stop condition and must not continue
+signal/trade processing after a failed durable write.
+"""
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+class PersistenceError(RuntimeError):
+    """Raised when state cannot be durably replaced."""
+
+
+def atomic_write_json(path: str, state: Any) -> None:
+    """Atomically replace *path* with JSON, or raise without hiding failure.
+
+    The temporary file is created in the destination directory so os.replace
+    stays on one filesystem. The file is flushed and fsynced before replace.
+    The parent directory is fsynced after replace where supported.
+    """
+    destination = Path(path)
+    parent = destination.parent
+    temporary_path = None
+
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            state, ensure_ascii=False, indent=2, allow_nan=False
+        )
+        fd, temporary_path = tempfile.mkstemp(
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            dir=str(parent),
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        os.replace(temporary_path, destination)
+        temporary_path = None
+
+        # Directory fsync makes the rename durable on filesystems that support it.
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        directory_fd = os.open(str(parent), flags)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+
+    except Exception as exc:
+        raise PersistenceError(
+            f"Could not durably persist state to {destination}"
+        ) from exc
+    finally:
+        if temporary_path is not None:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                # Preserve the original persistence exception.
+                pass
