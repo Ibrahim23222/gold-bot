@@ -138,12 +138,13 @@ class BotPersistenceFailureTests(unittest.TestCase):
 
         secret_detail = "SENSITIVE_STATE_PATH_OR_CONTENT"
         with self.assertLogs(level="ERROR") as captured:
-            with mock.patch.object(
-                bot, "require_valid_startup_state",
-                side_effect=StartupStateBlocked(secret_detail),
-            ):
-                with self.assertRaises(RuntimeError):
-                    bot.load_state()
+            with mock.patch.object(bot, "ensure_no_failure_marker"):
+                with mock.patch.object(
+                    bot, "require_valid_startup_state",
+                    side_effect=StartupStateBlocked(secret_detail),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "startup blocked"):
+                        bot.load_state()
 
         combined = "\\n".join(captured.output)
         self.assertNotIn(secret_detail, combined)
