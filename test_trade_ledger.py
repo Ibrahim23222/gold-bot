@@ -53,19 +53,41 @@ class TradeLedgerTests(unittest.TestCase):
         trade = self.make_trade()
         closed = trade_ledger.close_trade(
             trade_id=trade["id"],outcome="TP1_BE",points=10,close_price=2001,
-            close_reason="TP1 reached then protected at entry",db_path=self.db,
+            close_reason="TP1_BE_PROTECTED",db_path=self.db,
         )
         self.assertEqual(closed["final_outcome"],"TP1_BE")
         self.assertEqual(closed["points"],10)
         self.assertEqual(trade_ledger.close_trade(
             trade_id=trade["id"],outcome="TP1_BE",points=10,close_price=2001,
-            close_reason="TP1 reached then protected at entry",db_path=self.db,
+            close_reason="TP1_BE_PROTECTED",db_path=self.db,
         )["status"],"closed")
         with self.assertRaises(ValueError):
             trade_ledger.close_trade(
                 trade_id=trade["id"],outcome="SL",points=-10,close_price=1991,
-                close_reason="conflicting close",db_path=self.db,
+                close_reason="STOP_LOSS",db_path=self.db,
             )
+
+
+    def test_event_metadata_rejects_free_text_urls_nested_values_and_unknown_keys(self):
+        trade=self.make_trade()
+        for payload in (
+            {"stage":1,"customer_note":"hello"},
+            {"stage":1,"url":"https://example.com"},
+            {"stage":1,"extra":{"nested":"value"}},
+            {"stage":1,"reason":"free-form"},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                trade_ledger.add_trade_event(
+                    trade_id=trade["id"],event_key="unsafe-"+str(len(payload))+str(list(payload)),
+                    event_type="tp1_reached",details=payload,db_path=self.db)
+
+    def test_close_reason_must_be_controlled_code(self):
+        trade=self.make_trade()
+        with self.assertRaises(ValueError):
+            trade_ledger.close_trade(
+                trade_id=trade["id"],outcome="TP1_BE",points=10,
+                close_price=2001,close_reason="customer wrote this text",db_path=self.db)
+
 
     def test_event_key_collision_with_changed_payload_is_rejected(self):
         trade=self.make_trade()
