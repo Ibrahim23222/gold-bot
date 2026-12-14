@@ -4,6 +4,7 @@ No scheduler imports this module. Production deletion is deliberately blocked.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import tempfile
@@ -31,6 +32,15 @@ def _now(value: Optional[datetime] = None) -> datetime:
 
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
+
+
+def _subtract_months(value: datetime, months: int) -> datetime:
+    """Subtract calendar months, clamping to the last valid day of the target month."""
+    total_month = value.year * 12 + (value.month - 1) - months
+    year, month_zero = divmod(total_month, 12)
+    month = month_zero + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
 
 
 def _ensure_schema(conn) -> None:
@@ -132,7 +142,7 @@ def _is_held(conn, scope_type: str, scope_id, trade_id=None) -> bool:
 
 def _build_plan(conn, instant: datetime) -> dict:
     outbox_cutoff = _iso(instant - timedelta(days=45))
-    trade_cutoff = _iso(instant - timedelta(days=365))
+    trade_cutoff = _iso(_subtract_months(instant, 12))
     message_candidates = []
     for row in conn.execute(
         "SELECT id,trade_id,sent_at_utc FROM trade_notifications "
@@ -142,7 +152,7 @@ def _build_plan(conn, instant: datetime) -> dict:
         if not _is_held(conn, "trade_notification", row["id"], row["trade_id"]):
             message_candidates.append(int(row["id"]))
 
-    metadata_cutoff = _iso(instant - timedelta(days=365))
+    metadata_cutoff = _iso(_subtract_months(instant, 12))
     metadata_candidates = []
     for row in conn.execute(
         "SELECT id,trade_id,message_text FROM trade_notifications "
@@ -156,7 +166,7 @@ def _build_plan(conn, instant: datetime) -> dict:
 
     # No-TXID rejected/expired requests may enter an owner-review queue
     # after six months. This is review-only: no payment row is deleted here.
-    payment_review_cutoff = _iso(instant - timedelta(days=183))
+    payment_review_cutoff = _iso(_subtract_months(instant, 6))
     payment_review_candidates = []
     payment_review_blocked_by_references = []
     payment_rows = conn.execute(
