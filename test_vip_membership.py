@@ -44,6 +44,7 @@ class VipMembershipTests(unittest.TestCase):
         self.db=str(Path(self.tmp.name)/"vip.sqlite3")
         admin_database.init_db(self.db)
         with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO admins(telegram_id,role,is_active) VALUES(9001,'owner',1)")
             conn.execute("INSERT INTO users(telegram_id) VALUES(7001)")
             conn.execute("INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) VALUES(7001,'monthly',?,?,'active')",
                 ((datetime.now(timezone.utc)-timedelta(minutes=1)).isoformat(),
@@ -247,6 +248,50 @@ class VipMembershipTests(unittest.TestCase):
             member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=7001").fetchone()
         self.assertEqual(queued["status"],"pending")
         self.assertEqual(member["status"],"removed")
+
+
+    def _make_uncertain_invite(self, *, with_link=True):
+        now=datetime.now(timezone.utc)
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""UPDATE vip_membership_actions SET status='uncertain',
+                invite_link=?,invite_expires_at_utc=?,last_error='client response lost'
+                WHERE action_type='create_invite'""",
+                ("https://t.me/+ONE_TIME_TEST_LINK" if with_link else None,
+                 (now+timedelta(hours=2)).isoformat() if with_link else None))
+        return 1
+
+    def test_owner_can_confirm_uncertain_invite_was_delivered(self):
+        self._make_uncertain_invite()
+        rows=vip_membership.list_uncertain_invite_actions(9001,db_path=self.db)
+        self.assertEqual(len(rows),1)
+        result=vip_membership.reconcile_uncertain_invite(
+            9001,1,"delivered","Checked the customer's Telegram chat",db_path=self.db)
+        self.assertEqual(result["status"],"done")
+        with admin_database.connect(self.db) as conn:
+            log=conn.execute("SELECT action FROM admin_logs WHERE target_id='1'").fetchone()
+        self.assertEqual(log["action"],"vip_invite_delivery_reconciled")
+
+    def test_owner_can_authorize_retry_only_after_manual_confirmation(self):
+        self._make_uncertain_invite()
+        result=vip_membership.reconcile_uncertain_invite(
+            9001,1,"retry","Confirmed the customer did not receive the message",db_path=self.db)
+        self.assertEqual(result["status"],"retryable")
+        claimed=vip_membership.claim_next_action(db_path=self.db)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
+
+    def test_uncertain_invite_without_known_link_requires_manual_review(self):
+        self._make_uncertain_invite(with_link=False)
+        with self.assertRaisesRegex(ValueError,"creation itself is uncertain"):
+            vip_membership.reconcile_uncertain_invite(
+                9001,1,"retry","Checked chat",db_path=self.db)
+
+    def test_non_owner_cannot_reconcile_uncertain_invites(self):
+        self._make_uncertain_invite()
+        with self.assertRaises(PermissionError):
+            vip_membership.reconcile_uncertain_invite(
+                7001,1,"delivered","Not authorized",db_path=self.db)
+
 
 
 if __name__=="__main__":
