@@ -3,7 +3,7 @@ Independent module; no Telegram, TRON, or live-bot connection.
 Blockchain verification is supplied by a trusted external integration.
 """
 from __future__ import annotations
-import json, re, sqlite3, hashlib, hmac, os
+import json, re, sqlite3, hashlib, hmac, os, secrets
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
@@ -261,8 +261,8 @@ def create_payment_request(telegram_id,package_code):
         if not receiver_snapshot:
             raise ValueError("TRON receiving wallet is not configured by the owner.")
         submitted=utc_now_string()
-        cur=c.execute("INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,network,receiver_address_snapshot,status,submitted_at) VALUES(?,?,?,?,?,'pending',?)",
-          (uid,package_code,amount_string(PACKAGE_PRICES[package_code]),NETWORK_NAME,receiver_snapshot,submitted))
+        cur=c.execute("INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,base_amount_usdt,discount_percent,network,receiver_address_snapshot,status,submitted_at) VALUES(?,?,?,?,0,?,?,'pending',?)",
+          (uid,package_code,amount_string(PACKAGE_PRICES[package_code]),amount_string(PACKAGE_PRICES[package_code]),NETWORK_NAME,receiver_snapshot,submitted))
         rid=cur.lastrowid
     return {"payment_request_id":rid,"package_code":package_code,"amount_usdt":amount_string(PACKAGE_PRICES[package_code]),"network":NETWORK_NAME,"receiver_address":receiver_snapshot,"status":"pending"}
 def submit_payment_txid(telegram_id,payment_request_id,txid):
@@ -367,10 +367,26 @@ def record_chain_verification(integration_secret,payment_request_id,verification
         official=PACKAGE_PRICES.get(package)
         if official is None: errors.append("unknown_package")
         try:
-            stored=decimal_amount(req["expected_amount_usdt"])
-            if official is None or stored!=official: errors.append("stored_package_price_mismatch")
+            base_stored=decimal_amount(req["base_amount_usdt"] or req["expected_amount_usdt"])
+            discount_percent=int(req["discount_percent"] or 0)
+            if discount_percent < 0 or discount_percent > 100: raise ValueError("invalid discount")
+            expected_net=(official * Decimal(100-discount_percent) / Decimal(100)).quantize(Decimal("0.000001")) if official is not None else None
+            if official is None or base_stored!=official: errors.append("stored_package_price_mismatch")
+            if expected_net is None or decimal_amount(req["expected_amount_usdt"])!=expected_net: errors.append("discounted_price_mismatch")
+            if bool(req["discount_code_id"]) == bool(req["referral_reward_id"]) and discount_percent != 0:
+                errors.append("discount_reference_mismatch")
+            if discount_percent == 0 and (req["discount_code_id"] or req["referral_reward_id"]):
+                errors.append("discount_reference_mismatch")
+            if req["discount_code_id"]:
+                redemption=c.execute("SELECT 1 FROM discount_redemptions WHERE discount_code_id=? AND telegram_id=? AND payment_request_id=?",
+                    (req["discount_code_id"],req["telegram_id"],rid)).fetchone()
+                if redemption is None: errors.append("discount_redemption_missing")
+            if req["referral_reward_id"]:
+                redemption=c.execute("SELECT 1 FROM referral_reward_redemptions WHERE referral_reward_id=? AND beneficiary_telegram_id=? AND payment_request_id=?",
+                    (req["referral_reward_id"],req["telegram_id"],rid)).fetchone()
+                if redemption is None: errors.append("referral_reward_redemption_missing")
         except Exception: errors.append("invalid_stored_package_price")
-        if amount is not None and official is not None and amount!=official: errors.append("received_amount_mismatch")
+        if amount is not None and expected_net is not None and amount!=expected_net: errors.append("received_amount_mismatch")
         configured=req["receiver_address_snapshot"]
         if not configured or receiver!=configured: errors.append("request_receiver_snapshot_mismatch")
         if transfer is not None:
@@ -404,8 +420,17 @@ def confirm_payment(owner_telegram_id,payment_request_id):
         if req["status"]!="verified_waiting_owner": raise ValueError("Payment has not passed verification.")
         if not req["txid"]: raise ValueError("Payment request has no TXID.")
         txid=validate_txid(req["txid"]); package=validate_package(req["package_code"]); official=PACKAGE_PRICES[package]
-        if decimal_amount(req["expected_amount_usdt"])!=official: raise ValueError("Stored package price does not match official price.")
-        if decimal_amount(req["received_amount_usdt"])!=official: raise ValueError("Received amount does not match package price.")
+        base_amount=decimal_amount(req["base_amount_usdt"] or req["expected_amount_usdt"])
+        discount_percent=int(req["discount_percent"] or 0)
+        if base_amount!=official: raise ValueError("Stored base package price does not match official price.")
+        if discount_percent < 0 or discount_percent > 100: raise ValueError("Invalid discount percentage.")
+        expected_net=(official * Decimal(100-discount_percent) / Decimal(100)).quantize(Decimal("0.000001"))
+        if decimal_amount(req["expected_amount_usdt"])!=expected_net: raise ValueError("Stored discounted price is inconsistent.")
+        if decimal_amount(req["received_amount_usdt"])!=expected_net: raise ValueError("Received amount does not match discounted package price.")
+        if bool(req["discount_code_id"]) == bool(req["referral_reward_id"]) and discount_percent != 0: raise ValueError("Discount reference is invalid.")
+        if discount_percent == 0 and (req["discount_code_id"] or req["referral_reward_id"]): raise ValueError("Discount reference is invalid.")
+        if req["discount_code_id"] and c.execute("SELECT 1 FROM discount_redemptions WHERE discount_code_id=? AND telegram_id=? AND payment_request_id=?",(req["discount_code_id"],req["telegram_id"],rid)).fetchone() is None: raise ValueError("Discount redemption is missing.")
+        if req["referral_reward_id"] and c.execute("SELECT 1 FROM referral_reward_redemptions WHERE referral_reward_id=? AND beneficiary_telegram_id=? AND payment_request_id=?",(req["referral_reward_id"],req["telegram_id"],rid)).fetchone() is None: raise ValueError("Referral reward redemption is missing.")
         if req["network"]!=NETWORK_NAME: raise ValueError("Payment network mismatch.")
         if req["chain_status"]!="success": raise ValueError("Blockchain verification is not successful.")
         if req["token_contract"] != OFFICIAL_USDT_TRC20_CONTRACT: raise ValueError("USDT token contract is not the official TRON contract.")
@@ -437,7 +462,15 @@ def confirm_payment(owner_telegram_id,payment_request_id):
         sid=cur.lastrowid
         updated=c.execute("UPDATE payment_requests SET status='confirmed',confirmed_at=?,confirmed_by=? WHERE id=? AND status='verified_waiting_owner'",(now.isoformat(),owner,rid))
         if updated.rowcount!=1: raise ValueError("Payment confirmation failed.")
-        log_action(c,owner,"payment_confirmed_and_subscription_created","payment_request",rid,{"subscription_id":sid,"telegram_id":req["telegram_id"],"package_code":package,"amount_usdt":amount_string(official),"txid":txid,"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()})
+        log_action(c,owner,"payment_confirmed_and_subscription_created","payment_request",rid,{"subscription_id":sid,"telegram_id":req["telegram_id"],"package_code":package,"base_amount_usdt":amount_string(official),"discount_percent":discount_percent,"amount_usdt":amount_string(expected_net),"txid":txid,"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()})
+        referral=c.execute("SELECT * FROM referrals WHERE referred_telegram_id=? AND status='pending'",(int(req["telegram_id"]),)).fetchone()
+        if referral is not None:
+            for beneficiary in (int(referral["referrer_telegram_id"]),int(referral["referred_telegram_id"])):
+                reward_code="REF"+secrets.token_hex(6).upper()
+                c.execute("INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent) VALUES(?,?,?,20)",
+                    (int(referral["id"]),beneficiary,reward_code))
+            c.execute("UPDATE referrals SET status='rewarded',rewarded_at_utc=? WHERE id=? AND status='pending'",(now.isoformat(),int(referral["id"])))
+            log_action(c,owner,"referral_rewards_issued","referral",referral["id"],{"beneficiaries":[int(referral["referrer_telegram_id"]),int(referral["referred_telegram_id"])],"discount_percent":20})
     return {"success":True,"payment_request_id":rid,"subscription_id":sid,"telegram_id":int(req["telegram_id"]),"package_code":package,"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()}
 
 def reject_payment(admin_telegram_id,payment_request_id,reason):
