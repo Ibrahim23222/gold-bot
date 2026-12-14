@@ -166,6 +166,12 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 text,markup=_console_view(owner_telegram_id)
                 await query.edit_message_text(text,reply_markup=markup)
                 return
+            for pending_key in (
+                "owner_console_trade_sent_id","owner_console_report_sent_id",
+                "owner_console_reject_payment_id","owner_console_trade_retry_id",
+                "owner_console_report_retry_id","owner_console_vip_retry_id",
+            ):
+                context.user_data.pop(pending_key,None)
             parts=data.split(":")
             if len(parts)!=3:
                 raise ValueError("طلب غير صالح")
@@ -213,7 +219,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     owner_telegram_id,target_id,decision,
                     "Owner verified the private Telegram message was delivered")
                 await query.edit_message_text(
-                    f"تم تسجيل وصول الرسالة بعد تحققك.\\nحالة الإجراء: {result['status']}")
+                    f"تم تسجيل وصول الرسالة بعد تحققك.\nحالة الإجراء: {result['status']}")
                 return
             if kind=="vip" and decision=="retry":
                 context.user_data["owner_console_vip_retry_id"]=target_id
