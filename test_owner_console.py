@@ -31,6 +31,21 @@ class OwnerConsoleTests(unittest.TestCase):
             "I_CONFIRMED_NOT_SENT"))
         self.assertFalse(owner_console._retry_confirmation_matches(None))
 
+    def test_pending_message_and_rejection_prompts_expire_after_five_minutes(self):
+        now=datetime.now(timezone.utc)
+        context=SimpleNamespace(user_data={
+            "owner_console_trade_sent_requested_at":(now-timedelta(minutes=6)).isoformat(),
+            "owner_console_report_sent_requested_at":(now-timedelta(minutes=2)).isoformat(),
+            "owner_console_reject_payment_requested_at":(now-timedelta(minutes=7)).isoformat(),
+            "owner_console_retry_requested_at":(now-timedelta(minutes=1)).isoformat(),
+        })
+        self.assertFalse(owner_console._pending_input_is_fresh(context,"owner_console_trade_sent",now=now))
+        self.assertTrue(owner_console._pending_input_is_fresh(context,"owner_console_report_sent",now=now))
+        self.assertFalse(owner_console._pending_input_is_fresh(context,"owner_console_reject_payment",now=now))
+        self.assertFalse(owner_console._pending_input_is_fresh(context,"missing",now=now))
+        context.user_data["owner_console_report_sent_requested_at"]="2026-12-14T08:00:00"
+        self.assertFalse(owner_console._pending_input_is_fresh(context,"owner_console_report_sent",now=now))
+
     def test_invalid_owner_id_rejected_before_handler_registration(self):
         with self.assertRaises(ValueError):
             owner_console.register_owner_console(object(),0)
