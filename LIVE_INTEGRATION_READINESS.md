@@ -171,3 +171,5 @@ A design-only integration plan is available at docs/integration/LEGACY_BOT_OUTBO
 ### 11. Owner reconciliation restores entry reply pointers atomically
 
 A code-review finding showed that resolving an uncertain entry notification as delivered updated the notification row but did not restore its trade_publications entry_message_id. Subsequent lifecycle updates could therefore lose their reply-to-entry target. trade_outbox.resolve_uncertain_as_sent now reads the notification channel/trade/type and, for entry notifications, writes the publication pointer in the same SQLite transaction as the sent acknowledgement. A conflicting pre-existing message ID causes the transaction to roll back. A regression test covers the owner-reconciliation path. This is still an isolated module; no live bot integration is enabled.
+
+The owner-reconciliation regression suite also verifies that a conflicting pre-existing entry publication pointer rolls back both the manual sent acknowledgement and the pointer update, leaving the notification uncertain for manual review.
