@@ -31,7 +31,7 @@ class ReportSchedulerTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.db=str(Path(self.tmp.name)/"reports.sqlite3")
         admin_database.init_db(self.db)
-        self.now=datetime(2026,12,14,12,0,tzinfo=timezone.utc)
+        self.now=datetime(2026,11,1,0,30,tzinfo=report_scheduler.SAUDI)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -44,6 +44,15 @@ class ReportSchedulerTests(unittest.TestCase):
         with admin_database.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_reports").fetchone()[0],6)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_report_deliveries").fetchone()[0],6)
+
+
+    def test_schedule_waits_for_defined_saudi_times(self):
+        before_daily=datetime(2026,11,2,0,5,tzinfo=report_scheduler.SAUDI)
+        self.assertEqual(report_scheduler.schedule_completed_reports(
+            now=before_daily,db_path=self.db),0)
+        daily_due=datetime(2026,11,2,0,10,tzinfo=report_scheduler.SAUDI)
+        self.assertEqual(report_scheduler.schedule_completed_reports(
+            now=daily_due,db_path=self.db),2)
 
     def test_report_delivery_success_acknowledges_both_rows_atomically(self):
         report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
