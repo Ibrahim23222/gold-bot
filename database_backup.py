@@ -217,6 +217,6 @@ def list_backups(backup_dir: str) -> list[dict]:
             items.append({"path": str(path), **info})
         except (OSError, ValueError, sqlite3.DatabaseError):
             # Do not expose filesystem paths or raw SQLite/provider diagnostics.
-            items.append({"path": str(path), "valid": False,
+            items.append({"name": path.name, "valid": False,
                           "error": "Backup validation failed; inspect protected operator logs"})
     return items
