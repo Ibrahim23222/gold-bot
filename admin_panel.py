@@ -532,6 +532,12 @@ def expire_subscriptions(db_path: Optional[str]=None):
                 WHERE telegram_id=? AND status='active' AND ends_at_utc>?
                 ORDER BY ends_at_utc DESC LIMIT 1""",(sub["telegram_id"],now)).fetchone()
             if remaining is None:
+                c.execute("""UPDATE vip_membership_actions SET status='done',
+                    completed_at_utc=?,last_error='subscription expired before invite delivery',
+                    claim_token=NULL,lease_until_utc=NULL
+                    WHERE subscription_id=? AND action_type='create_invite'
+                      AND status IN ('pending','retryable','link_created')""",
+                    (now,sub["id"]))
                 c.execute("""INSERT OR IGNORE INTO vip_membership_actions(
                     action_key,subscription_id,telegram_id,action_type,status
                 ) VALUES(?,?,?,'remove_member','pending')""",
