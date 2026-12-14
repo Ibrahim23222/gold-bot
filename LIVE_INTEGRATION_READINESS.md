@@ -541,3 +541,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - User and subscription listing queries use explicit field projections rather than `SELECT *`, reducing accidental exposure if schema columns are added later.
 - No support-safe case lookup is currently exposed. Add one only if a concrete support workflow requires it, with a specific customer/request reference and a minimal allowlisted response.
 - Role-boundary regression tests cover support denial and manager access. This is backend/unit-test behavior only; no production admin interface or live bot was changed.
+
+### 46. Backup listing and retention symlink handling — 2026-12-14
+
+- Backup directory listing and retention ordering now use `lstat` metadata rather than following symlinks to their targets.
+- Dangling symlinks and stale entries are handled without failing the sort; each candidate still passes regular-file/non-symlink SQLite validation before it is treated as a valid backup.
+- Added regression coverage for a dangling symlink in the backup directory. The behavior is local unit-test coverage only; no FadeHost filesystem behavior was inferred.
+- Backups remain plaintext and local. Encryption-at-rest, off-host storage, independent credentials, restore drills, and an approved retention schedule remain production blockers.
