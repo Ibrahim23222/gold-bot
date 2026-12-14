@@ -30,7 +30,7 @@ def period_bounds(period_type: str, now: Optional[datetime] = None) -> tuple[dat
         start_day = day
         end_day = day + timedelta(days=1)
     elif period_type == "weekly":
-        start_day = day - timedelta(days=day.weekday())
+        start_day = day - timedelta(days=(day.weekday() + 1) % 7)
         end_day = start_day + timedelta(days=7)
     else:
         start_day = day.replace(day=1)
