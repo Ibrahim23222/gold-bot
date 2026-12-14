@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def get_db_path() -> str:
@@ -248,6 +248,14 @@ CREATE TABLE IF NOT EXISTS discount_redemptions (
     discount_percent INTEGER NOT NULL CHECK (discount_percent BETWEEN 1 AND 100),
     redeemed_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     UNIQUE(discount_code_id, telegram_id)
+);
+
+CREATE TABLE IF NOT EXISTS referral_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    referrer_telegram_id INTEGER NOT NULL UNIQUE REFERENCES users(telegram_id),
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))
 );
 
 CREATE TABLE IF NOT EXISTS referrals (
