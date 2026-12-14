@@ -398,3 +398,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added four mocked regression tests for owner block/removal, block during invite creation, blocked join denial, and block during join approval. All tests use a temporary SQLite database and fake Telegram transport.
 - GitHub Actions push run **49221801022** and pull-request run **49221806369** passed compile and the full unit-test matrix on Python 3.10, 3.11, and 3.12.
 - This is development-branch behavior only. The worker remains disconnected from `bot.py`; no live Telegram account or FadeHost process was used.
+
+
+### 29. Block/unblock race closure
+
+- A block-generated VIP removal remains authoritative if the owner clears the block flag before the queued removal reaches Telegram. The worker completes the removal and does not auto-reinvite based only on an active subscription.
+- Unblock therefore never restores access implicitly, including when it races an already queued removal. The owner must take a separate explicit reactivation action.
+- Regression test now clears the block flag before the removal worker runs and verifies the member is still removed with no pending invite.
+- Latest code/test head: `84a4ca8ddde43cb83213d358b2d591a75c3d3574`.
+- Push run **49222032702** and PR run **49222037096** passed compile and all unit tests on Python 3.10, 3.11, and 3.12.
