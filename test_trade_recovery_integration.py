@@ -179,18 +179,22 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
             price=2011, points=10, db_path=self.db,
         )
         notification_id = update[0]["id"]
-        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
-        self.assertEqual(claimed[0]["id"], notification_id)
+        claimed = trade_outbox.claim_notifications(limit=10, db_path=self.db)
+        self.assertEqual(len(claimed), 2)
+        notification_ids = {item["id"] for item in claimed}
+        self.assertIn(notification_id, notification_ids)
 
-        # Remote acceptance happened; the process lost the acknowledgement.
-        self.telegram.send_message(claimed[0])
-        self.assertTrue(trade_outbox.mark_uncertain(
-            notification_id, claimed[0]["claim_token"],
-            "worker stopped after Telegram accepted TP1",
-            db_path=self.db,
-        ))
+        # Both channel sends were accepted remotely; the process lost both
+        # acknowledgements before persisting their Telegram message IDs.
+        for item in claimed:
+            self.telegram.send_message(item)
+            self.assertTrue(trade_outbox.mark_uncertain(
+                item["id"], item["claim_token"],
+                "worker stopped after Telegram accepted TP1",
+                db_path=self.db,
+            ))
 
-        # A new worker must quarantine this row, not send it a second time.
+        # A new worker must quarantine both rows, not send either a second time.
         self.assertEqual(trade_outbox.claim_notifications(limit=10, db_path=self.db), [])
         repeated = trade_runtime.enqueue_trade_update(
             trade_id=trade_id, event_key=f"trade:{trade_id}:tp1-restart",
@@ -198,20 +202,21 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
             price=2011, points=10, db_path=self.db,
         )
         self.assertEqual([row["id"] for row in repeated], [notification_id])
-        self.assertEqual(
-            trade_outbox.get_notification(notification_id, db_path=self.db)["status"],
-            "uncertain",
-        )
+        self.assertTrue(all(
+            trade_outbox.get_notification(item_id, db_path=self.db)["status"] == "uncertain"
+            for item_id in notification_ids
+        ))
         with admin_database.connect(self.db) as conn:
             event_count = conn.execute(
                 "SELECT COUNT(*) FROM trade_events WHERE event_key=?",
                 (f"trade:{trade_id}:tp1-restart",),
             ).fetchone()[0]
         self.assertEqual(event_count, 1)
-        self.assertEqual(
-            len([x for x in self.telegram.accepted if x["notification_id"] == notification_id]),
-            1,
-        )
+        for item_id in notification_ids:
+            self.assertEqual(
+                len([x for x in self.telegram.accepted if x["notification_id"] == item_id]),
+                1,
+            )
 
     def test_final_close_is_durable_when_result_send_is_ambiguous_after_restart(self):
         created = trade_runtime.create_signal_record(
@@ -228,17 +233,20 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
         )
         final = trade_runtime.finalize_trade(**args)
         self.assertEqual(final["trade"]["status"], "closed")
-        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
-        self.assertEqual(claimed[0]["notification_type"], "final_result")
-        notification_id = claimed[0]["id"]
+        claimed = trade_outbox.claim_notifications(limit=10, db_path=self.db)
+        self.assertEqual(len(claimed), 2)
+        self.assertTrue(all(item["notification_type"] == "final_result" for item in claimed))
+        notification_ids = {item["id"] for item in claimed}
 
-        # Telegram accepted the final result but its acknowledgement was lost.
-        self.telegram.send_message(claimed[0])
-        self.assertTrue(trade_outbox.mark_uncertain(
-            notification_id, claimed[0]["claim_token"],
-            "worker stopped after Telegram accepted final result",
-            db_path=self.db,
-        ))
+        # Both channel sends were accepted remotely but their acknowledgements
+        # were lost before either Telegram message ID could be persisted.
+        for item in claimed:
+            self.telegram.send_message(item)
+            self.assertTrue(trade_outbox.mark_uncertain(
+                item["id"], item["claim_token"],
+                "worker stopped after Telegram accepted final result",
+                db_path=self.db,
+            ))
 
         # Re-entering finalization after restart is idempotent and never
         # re-queues a second final message or changes the saved outcome.
@@ -257,14 +265,13 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual(final_events, 2)
         self.assertEqual(len(final_rows), 2)
-        self.assertEqual(
-            next(row["status"] for row in final_rows if row["id"] == notification_id),
-            "uncertain",
-        )
-        self.assertEqual(
-            len([x for x in self.telegram.accepted if x["notification_id"] == notification_id]),
-            1,
-        )
+        self.assertEqual({row["id"] for row in final_rows}, notification_ids)
+        self.assertTrue(all(row["status"] == "uncertain" for row in final_rows))
+        for notification_id in notification_ids:
+            self.assertEqual(
+                len([x for x in self.telegram.accepted if x["notification_id"] == notification_id]),
+                1,
+            )
 
 
 if __name__ == "__main__":
