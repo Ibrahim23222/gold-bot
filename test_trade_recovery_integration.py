@@ -184,17 +184,19 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
         notification_ids = {item["id"] for item in claimed}
         self.assertIn(notification_id, notification_ids)
 
-        # Both channel sends were accepted remotely; the process lost both
-        # acknowledgements before persisting their Telegram message IDs.
+        # Both channel sends were accepted remotely; the process died before
+        # persisting acknowledgements, leaving both durable leases in "sending".
         for item in claimed:
             self.telegram.send_message(item)
-            self.assertTrue(trade_outbox.mark_uncertain(
-                item["id"], item["claim_token"],
-                "worker stopped after Telegram accepted TP1",
-                db_path=self.db,
-            ))
+        with admin_database.connect(self.db) as conn:
+            for item_id in notification_ids:
+                conn.execute(
+                    "UPDATE trade_notifications SET lease_until_utc=? WHERE id=?",
+                    ("2000-01-01T00:00:00+00:00", item_id),
+                )
 
-        # A new worker must quarantine both rows, not send either a second time.
+        # A restarted worker converts expired in-flight rows to uncertain;
+        # it must not claim or send either row again.
         self.assertEqual(trade_outbox.claim_notifications(limit=10, db_path=self.db), [])
         repeated = trade_runtime.enqueue_trade_update(
             trade_id=trade_id, event_key=f"trade:{trade_id}:tp1-restart",
@@ -238,15 +240,16 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
         self.assertTrue(all(item["notification_type"] == "final_result" for item in claimed))
         notification_ids = {item["id"] for item in claimed}
 
-        # Both channel sends were accepted remotely but their acknowledgements
-        # were lost before either Telegram message ID could be persisted.
+        # Both channel sends were accepted remotely but the process died
+        # before either Telegram message ID could be persisted.
         for item in claimed:
             self.telegram.send_message(item)
-            self.assertTrue(trade_outbox.mark_uncertain(
-                item["id"], item["claim_token"],
-                "worker stopped after Telegram accepted final result",
-                db_path=self.db,
-            ))
+        with admin_database.connect(self.db) as conn:
+            for item_id in notification_ids:
+                conn.execute(
+                    "UPDATE trade_notifications SET lease_until_utc=? WHERE id=?",
+                    ("2000-01-01T00:00:00+00:00", item_id),
+                )
 
         # Re-entering finalization after restart is idempotent and never
         # re-queues a second final message or changes the saved outcome.
