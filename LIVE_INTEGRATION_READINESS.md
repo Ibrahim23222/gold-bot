@@ -507,3 +507,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - append_audit_record obtains an immediate write transaction when called outside an existing transaction and allocates the next audit ID while holding the write lock.
 - Added tests for missing hash metadata rejection and hash-link rewrite rejection. The complete CI matrix passed: push run 49231319109 and PR run 49231326107; compile and all 258 unit tests succeeded on Python 3.10, 3.11, and 3.12.
 - All review changes remain on the development branch. No production database, FadeHost, live Telegram, or TRON provider was used.
+
+
+### 41. External audit checkpoint architecture — design only — 2026-12-14
+
+- Added an off-host signed checkpoint target to DATA_RETENTION_AND_BACKUP_PLAN.md. The checkpoint contains only database/schema identity, highest audit ID/hash, timestamp, and format version; no customer/payment details.
+- Signing key custody is outside the application host; checkpoint storage is a separate security account with independent credentials and immutable/versioned retention. Verification compares the live chain head with the latest signed checkpoint.
+- This is documentation only. No signing key, provider, schedule, bucket, upload job, or external anchor is configured. Provider selection, checkpoint cadence, retention, and legal-hold policy remain owner decisions.
