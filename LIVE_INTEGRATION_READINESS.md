@@ -283,3 +283,10 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - These tests intentionally cover the two-channel behavior: an unresolved row for one channel must not be mistaken for a duplicate of the other channel's still-pending delivery.
 - GitHub Actions push run **49211022821** and pull-request run **49211028948** passed compile and the full unittest suite on Python 3.10, 3.11, and 3.12.
 - This remains a fake-Telegram/temporary-SQLite integration test of the isolated ledger/outbox. It does not prove real Telegram delivery, FadeHost filesystem durability, or connection of the outbox to the live `bot.py` loop. No production behavior was changed.
+
+
+### Concurrent worker and stale-acknowledgement safety
+- Added a concurrent two-worker claim test using separate SQLite connections and synchronized threads. Exactly one worker may claim a pending notification; the other receives no row.
+- Added a late-response test for the manual-retry boundary: after an uncertain first attempt is owner-authorized for retry and a second worker claims it with a new token, the old worker's delayed Telegram acknowledgement is rejected. Only the new token can mark the row sent and persist its message ID.
+- GitHub Actions push run **49213277687** and pull-request run **49213283444** passed compile and the complete unit-test matrix on Python 3.10, 3.11, and 3.12.
+- These tests validate SQLite claim/token coordination and do not demonstrate multi-process behavior on FadeHost's actual volume or Telegram's real API. The production outbox remains disconnected from `bot.py`.
