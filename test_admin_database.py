@@ -205,5 +205,59 @@ class AdminDatabaseTests(unittest.TestCase):
             self.assertEqual(value, "preserve")
 
 
+    def test_duplicate_normalized_txid_migration_error_redacts_payment_identifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "duplicate-txids.sqlite3")
+            admin_database.init_db(path)
+            txid = "AbCdEf0123456789"
+            with sqlite3.connect(path) as conn:
+                conn.execute("DROP INDEX IF EXISTS idx_payment_requests_txid_normalized")
+                conn.execute("INSERT INTO users(telegram_id) VALUES(101),(202)")
+                conn.execute(
+                    "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,txid) "
+                    "VALUES(101,'monthly','50',?)",
+                    (txid,),
+                )
+                conn.execute(
+                    "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,txid) "
+                    "VALUES(202,'monthly','50',?)",
+                    (txid.lower(),),
+                )
+                conn.execute(
+                    "UPDATE schema_meta SET value='10' WHERE key='schema_version'"
+                )
+                conn.execute("PRAGMA user_version=10")
+                conn.commit()
+
+            with sqlite3.connect(path) as conn:
+                before_rows = conn.execute(
+                    "SELECT id,telegram_id,txid FROM payment_requests ORDER BY id"
+                ).fetchall()
+                before_version = conn.execute("PRAGMA user_version").fetchone()[0]
+
+            with self.assertRaises(RuntimeError) as raised:
+                admin_database.init_db(path)
+
+            message = str(raised.exception)
+            self.assertIn("Duplicate normalized TXIDs", message)
+            self.assertNotIn(txid, message)
+            self.assertNotIn(txid.lower(), message)
+            self.assertNotIn("1", message.replace("payment_requests", ""))
+
+            with sqlite3.connect(path) as conn:
+                after_rows = conn.execute(
+                    "SELECT id,telegram_id,txid FROM payment_requests ORDER BY id"
+                ).fetchall()
+                after_version = conn.execute("PRAGMA user_version").fetchone()[0]
+                index_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='index' "
+                    "AND name='idx_payment_requests_txid_normalized'"
+                ).fetchone()
+
+            self.assertEqual(after_rows, before_rows)
+            self.assertEqual(after_version, before_version)
+            self.assertIsNone(index_exists)
+
+
 if __name__ == "__main__":
     unittest.main()
