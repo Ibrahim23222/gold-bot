@@ -237,3 +237,6 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 
 
 - Operational guidance for the isolated console and report scheduler is documented in `docs/integration/OWNER_CONSOLE_RUNBOOK.md`. It defines owner actions, report timing, ambiguity handling, and prerequisites before any production integration.
+
+
+- Report metrics are now frozen once a Telegram delivery enters `sending`, `uncertain`, or `sent`. This prevents a later ledger/report refresh from changing the stored figures while the channel may already contain an earlier report. Explicit `retryable` states remain refreshable because Telegram has explicitly rejected the send.
