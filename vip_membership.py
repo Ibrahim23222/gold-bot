@@ -246,6 +246,20 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                 pass
             return "skipped_blocked_account" if blocked else "skipped_inactive_subscription"
         action["invite_link"]=invite_link
+    # Revalidate both the durable claim and account status immediately before
+    # the private Telegram send. A concurrent owner block invalidates the claim.
+    with admin_database.connect(db_path) as conn:
+        gate=conn.execute("""SELECT a.status,a.claim_token,u.is_blocked
+            FROM vip_membership_actions a JOIN users u ON u.telegram_id=a.telegram_id
+            WHERE a.id=? AND a.telegram_id=?""",
+            (action["id"],action["telegram_id"])).fetchone()
+    if gate is None or gate["status"] not in {"sending","link_created"} or gate["claim_token"]!=action["claim_token"] or bool(gate["is_blocked"]):
+        try:
+            await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
+        except Exception:
+            pass
+        _mark_done(action,db_path=db_path)
+        return "skipped_blocked_account" if gate and gate["is_blocked"] else "claim_lost"
     try:
         await bot.send_message(
             chat_id=action["telegram_id"],
@@ -492,6 +506,7 @@ def list_uncertain_invite_actions(owner_telegram_id: int, *, limit: int=50,
             LEFT JOIN users u ON u.telegram_id=a.telegram_id
             LEFT JOIN subscriptions s ON s.id=a.subscription_id
             WHERE a.action_type='create_invite' AND a.status='uncertain'
+              AND COALESCE(u.is_blocked,0)=0
             ORDER BY a.id LIMIT ?""",(limit,)).fetchall()
         return [dict(row) for row in rows]
 
@@ -525,9 +540,12 @@ def reconcile_uncertain_invite(owner_telegram_id: int, action_id: int,
             raise ValueError("Invite-link creation itself is uncertain; manual Telegram inspection/revocation is required")
         if not action["invite_expires_at_utc"] or _parse_utc(action["invite_expires_at_utc"])<=now:
             raise ValueError("Invite link has expired; create a new owner-reviewed action instead of resending it")
-        sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
-            WHERE id=? AND telegram_id=?""",
+        sub=conn.execute("""SELECT s.status,s.starts_at_utc,s.ends_at_utc,u.is_blocked
+            FROM subscriptions s JOIN users u ON u.telegram_id=s.telegram_id
+            WHERE s.id=? AND s.telegram_id=?""",
             (action["subscription_id"],action["telegram_id"])).fetchone()
+        if sub is not None and bool(sub["is_blocked"]):
+            raise PermissionError("Blocked accounts cannot receive or retry VIP invitations")
         if (sub is None or sub["status"]!="active"
                 or _parse_utc(sub["starts_at_utc"])>now
                 or _parse_utc(sub["ends_at_utc"])<=now):
