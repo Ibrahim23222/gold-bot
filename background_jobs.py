@@ -117,7 +117,7 @@ def inspect_trade_delivery_integrity(*, db_path: Optional[str]=None) -> dict:
     anomalies = []
     counts = {
         "trades": 0, "open_trades": 0, "closed_trades": 0,
-        "uncertain_notifications": 0, "expired_or_active_sends": 0,
+        "uncertain_notifications": 0, "sending_notifications": 0,
     }
     with admin_database.connect(db_path) as conn:
         trades = conn.execute(
@@ -146,16 +146,33 @@ def inspect_trade_delivery_integrity(*, db_path: Optional[str]=None) -> dict:
                         "trade_id": trade_id, "type": "closed_trade_missing_outcome",
                         "automatic_repair": False,
                     })
+                if outcome:
+                    final_event = conn.execute(
+                        "SELECT 1 FROM trade_events WHERE event_key=?",
+                        (f"trade:{trade_id}:final:{outcome}",),
+                    ).fetchone()
+                    if final_event is None:
+                        anomalies.append({
+                            "trade_id": trade_id, "type": "missing_final_lifecycle_event",
+                            "automatic_repair": False,
+                        })
                 for channel in ("vip", "public"):
-                    row = conn.execute("""SELECT id,status FROM trade_notifications
+                    rows = conn.execute("""SELECT id,status FROM trade_notifications
                         WHERE trade_id=? AND channel_type=? AND notification_type='final_result'
-                        ORDER BY id DESC LIMIT 1""", (trade_id, channel)).fetchone()
-                    if row is None:
+                        ORDER BY id DESC""", (trade_id, channel)).fetchall()
+                    if not rows:
                         anomalies.append({
                             "trade_id": trade_id, "channel": channel,
                             "type": "missing_final_result_notification",
                             "automatic_repair": False,
                             "reason": "Original result template must be recovered; never invent message text.",
+                        })
+                    elif not any(row["status"] == "sent" for row in rows):
+                        anomalies.append({
+                            "trade_id": trade_id, "channel": channel,
+                            "type": "final_result_not_confirmed_sent",
+                            "statuses": [row["status"] for row in rows],
+                            "automatic_repair": False,
                         })
         uncertain = conn.execute(
             "SELECT id,trade_id,channel_type,notification_type FROM trade_notifications WHERE status='uncertain' ORDER BY id"
@@ -171,7 +188,7 @@ def inspect_trade_delivery_integrity(*, db_path: Optional[str]=None) -> dict:
         sending = conn.execute(
             "SELECT id,trade_id,channel_type FROM trade_notifications WHERE status='sending' ORDER BY id"
         ).fetchall()
-        counts["expired_or_active_sends"] = len(sending)
+        counts["sending_notifications"] = len(sending)
         for row in sending:
             anomalies.append({
                 "notification_id": row["id"], "trade_id": row["trade_id"],
