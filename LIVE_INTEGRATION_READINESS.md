@@ -555,3 +555,9 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Expanded the data inventory to explicitly cover admin identities/roles, VIP invite URLs and action state, discount/referral/reward codes and beneficiary links, and the TRON receiving-address configuration record.
 - VIP invite URLs are classified as bearer-like access material: restricted access, no audit/log duplication, and revocation when no longer valid. The receiving address is routing configuration; wallet private keys and service tokens must never be stored in `app_settings`.
 - Added these categories to the table requiring owner-approved retention decisions. No automatic expiry, erasure, or retention duration was introduced.
+
+### 48. Trade-event retention and data minimization
+
+- Added trade ledger event details, close reasons, and Telegram publication message IDs as an explicit retention category.
+- These are operational/trading records; they must contain only fixed/bounded trading metadata and must not be used for customer support notes, payment evidence, VIP invite links, secrets, or customer free text.
+- The exact rendered notification text remains a separate outbox retention item. No trade history deletion or automatic expiry was enabled.
