@@ -426,15 +426,17 @@ def record_chain_verification(integration_secret,payment_request_id,verification
         success=not errors
         payment_status="verified_waiting_owner" if success else "needs_review"
         evaluation_status="passed" if success else "needs_review"
-        # Never rewrite provider's actual chain status to our evaluation result.
-        # If malformed/unknown, preserve its textual value (bounded for storage).
-        stored_chain=(input_chain_status or "unknown")[:64]
+        # Persist only allowlisted provider labels. Unknown provider text is
+        # reduced to a fixed marker so arbitrary response content cannot enter
+        # payment records, audit details, or owner-facing results.
+        stored_chain=input_chain_status if input_chain_status in ALLOWED_CHAIN_STATUSES else "unknown"
+        stored_source=input_source if input_source in ALLOWED_VERIFICATION_SOURCES else "unapproved"
         cur=c.execute("""UPDATE payment_requests SET sender_address=?,receiver_address=?,received_amount_usdt=?,transfer_time_utc=?,chain_status=?,token_contract=?,is_solidified=?,block_number=?,status=?,verified_at=?
         WHERE id=? AND txid=? AND status='needs_review' AND verified_at IS NULL""",
           (sender,receiver,amount_string(amount) if amount is not None else None,transfer.isoformat() if transfer else None,stored_chain,contract or None,1 if solidified else 0,block_no,payment_status,utc_now_string() if success else None,rid,req["txid"]))
         if cur.rowcount!=1: raise ValueError("Verification result could not be saved safely.")
         log_action(c,actor,"chain_verification_attempt","payment_request",rid,{
-          "actor_type":"authenticated_tron_integration","verification_source":input_source,
+          "actor_type":"authenticated_tron_integration","verification_source":stored_source,
           "input_chain_status":stored_chain,"evaluation_status":evaluation_status,
           "payment_status":payment_status,"success":success,"errors":errors,
           "token_contract":contract or None,"is_solidified":solidified,"block_number":block_no,
