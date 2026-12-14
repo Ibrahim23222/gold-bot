@@ -108,5 +108,27 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(report["total_trades"],0)
 
 
+    def test_report_save_rejects_inconsistent_point_totals_and_win_rate(self):
+        self.add_closed("consistent","TP2",15,"2026-12-14T10:00:00+00:00")
+        report=performance_reports.aggregate_report(
+            channel_type="vip",period_type="daily",
+            now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
+        bad_net=dict(report)
+        bad_net["net_points"]=999
+        with self.assertRaises(ValueError):
+            performance_reports.save_report(bad_net,db_path=self.db)
+        bad_rate=dict(report)
+        bad_rate["win_rate"]=0
+        with self.assertRaises(ValueError):
+            performance_reports.save_report(bad_rate,db_path=self.db)
+
+    def test_report_refuses_outcome_with_contradictory_point_sign(self):
+        self.add_closed("bad-tp","TP2",-5,"2026-12-14T10:00:00+00:00")
+        with self.assertRaisesRegex(ValueError,"Target outcome has non-positive points"):
+            performance_reports.aggregate_report(
+                channel_type="vip",period_type="daily",
+                now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
+
+
 if __name__=="__main__":
     unittest.main()
