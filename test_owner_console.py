@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import sys
 import types
 import unittest
@@ -92,6 +93,17 @@ class OwnerConsoleTests(unittest.TestCase):
                     effective_message=SimpleNamespace(text="yes",reply_text=no_op))
                 asyncio.run(message_handler(wrong,context))
                 action.assert_not_called()
+                context.user_data["owner_console_retry_requested_at"]=(
+                    datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat())
+                stale=SimpleNamespace(effective_user=SimpleNamespace(id=9001),
+                    effective_chat=SimpleNamespace(type="private"),
+                    effective_message=SimpleNamespace(
+                        text=owner_console.RETRY_CONFIRMATION_TEXT,reply_text=no_op))
+                asyncio.run(message_handler(stale,context))
+                action.assert_not_called()
+                self.assertNotIn(f"owner_console_{kind}_retry_id",context.user_data)
+                query.data=f"{kind}:retry:77"
+                asyncio.run(callback(update,context))
                 correct=SimpleNamespace(effective_user=SimpleNamespace(id=9001),
                     effective_chat=SimpleNamespace(type="private"),
                     effective_message=SimpleNamespace(
