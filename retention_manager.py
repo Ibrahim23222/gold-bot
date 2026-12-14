@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -198,11 +199,19 @@ def apply_test_retention(*, db_path: str, environment: str,
 
     This function intentionally refuses production paths and has no scheduler integration.
     """
-    path = Path(db_path).expanduser().resolve()
+    requested_path = Path(db_path).expanduser()
+    if requested_path.is_symlink():
+        raise PermissionError("Retention test database must not be a symbolic link.")
+    path = requested_path.resolve()
     if environment != "test" or confirmation != APPLY_CONFIRMATION:
         raise PermissionError("Test environment and explicit confirmation are required.")
-    if str(path) == "/data" or str(path).startswith("/data/") or os.getenv("FADEHOST"):
-        raise PermissionError("Retention deletion is blocked on production hosting paths.")
+    temp_root = str(Path(tempfile.gettempdir()).resolve())
+    try:
+        is_temp_path = os.path.commonpath([temp_root, str(path)]) == temp_root
+    except ValueError:
+        is_temp_path = False
+    if not is_temp_path or not path.is_file() or os.getenv("FADEHOST"):
+        raise PermissionError("Retention apply is restricted to an existing regular test database under the system temporary directory.")
     instant = _now(now)
     with admin_database.connect(str(path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
