@@ -651,3 +651,8 @@ When the first feed gap has already paused entry analysis, later distinct gaps a
 ## Provider timestamp is mandatory
 
 The candle builder no longer falls back to `received_at` when `timestamp` is absent or empty. The source/provider timestamp is mandatory for candle boundaries and gap detection; local receive time is diagnostic only. A regression test confirms receive-time-only payloads are rejected.
+
+
+## Historical candle closed-state validation
+
+The live startup history loader now requires every returned candle record to be an object with an explicit boolean `isOpen` field. Explicitly open bars are skipped; only explicit `false` bars are eligible for analysis. Missing, null, string, numeric, or malformed records fail closed. Regression tests cover ambiguous and malformed records.
