@@ -655,6 +655,19 @@ def cancel_subscription(admin_telegram_id,subscription_id,reason):
         if sub["status"]=="cancelled": raise ValueError("Subscription is already cancelled.")
         cur=c.execute("UPDATE subscriptions SET status='cancelled' WHERE id=? AND status IN ('active','expired')",(positive_int(subscription_id, "Subscription ID"),))
         if cur.rowcount!=1: raise ValueError("Subscription cancellation failed.")
+        now=utc_now_string()
+        # Do not deliver a pending invite for a subscription the owner cancelled.
+        c.execute("""UPDATE vip_membership_actions SET status='done',
+            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+            last_error='subscription cancelled before invite delivery'
+            WHERE subscription_id=? AND action_type='create_invite'
+              AND status IN ('pending','retryable','link_created')""",(now,subscription_id))
+        # Queue removal atomically; the worker checks for another active
+        # subscription before kicking the user, so renewals remain protected.
+        c.execute("""INSERT OR IGNORE INTO vip_membership_actions(
+            action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+        ) VALUES(?,?,?,'remove_member','pending',?)""",
+            (f"vip:{subscription_id}:cancel_remove_member",subscription_id,int(sub["telegram_id"]),now))
         log_action(c,admin_telegram_id,"subscription_cancelled","subscription",subscription_id,{"telegram_id":sub["telegram_id"],"previous_status":sub["status"],"previous_ends_at_utc":sub["ends_at_utc"],"reason":reason})
     return True
 
