@@ -25,6 +25,28 @@ OUTCOMES = {
     "FRIDAY_PROTECTION", "NEWS_PROTECTION", "CANCELLED_MAINTENANCE",
 }
 
+EVENT_DETAIL_FIELDS = {
+    "signal_created": {"symbol", "direction"},
+    "signal_published": {"channel_type", "message_id"},
+    "tp1_reached": {"stage"},
+    "tp2_reached": {"stage"},
+    "tp3_reached": {"stage"},
+    "stop_loss_reached": {"stage"},
+    "protection_activated": {"protection"},
+    "early_exit": {"reason_code"},
+    "friday_protection": {"reason_code"},
+    "news_protection": {"reason_code"},
+    "maintenance_cancelled": {"reason_code"},
+    "trade_closed": {"outcome", "reason_code"},
+    "recovery_note": {"reason_code", "source"},
+}
+CLOSE_REASON_CODES = {
+    "TP1_BE_PROTECTED", "TP2_REACHED", "TP3_REACHED", "STOP_LOSS",
+    "EARLY_EXIT", "FRIDAY_PROTECTION", "NEWS_PROTECTION",
+    "MAINTENANCE_CANCELLED",
+}
+REASON_CODES = CLOSE_REASON_CODES | {"WORKER_RESTART", "STATE_RECONCILIATION", "MANUAL_REVIEW"}
+
 
 def _required_text(value: str, field: str, limit: int = 200) -> str:
     if not isinstance(value, str):
@@ -61,6 +83,58 @@ def _utc_iso(value: Optional[str] = None) -> str:
     if parsed.tzinfo is None:
         raise ValueError("occurred_at_utc must include a timezone")
     return parsed.astimezone(UTC).isoformat()
+
+
+def _validate_event_details(event_type: str, details: Optional[dict]) -> dict:
+    if details is None:
+        return {}
+    if not isinstance(details, dict):
+        raise ValueError("details must be a dictionary")
+    allowed = EVENT_DETAIL_FIELDS[event_type]
+    if len(details) > len(allowed) or set(details) - allowed:
+        raise ValueError("Unsupported trade event metadata fields")
+    clean = {}
+    for key, value in details.items():
+        if key in {"symbol"}:
+            if not isinstance(value, str) or not value or len(value) > 32 or not value.isascii():
+                raise ValueError("Invalid trade event symbol")
+            clean[key] = value.upper()
+        elif key == "direction":
+            if value not in {"BUY", "SELL"}:
+                raise ValueError("Invalid trade event direction")
+            clean[key] = value
+        elif key == "channel_type":
+            if value not in {"public", "vip"}:
+                raise ValueError("Invalid trade event channel")
+            clean[key] = value
+        elif key == "message_id":
+            if type(value) is not int or value <= 0:
+                raise ValueError("Invalid trade event message id")
+            clean[key] = value
+        elif key == "stage":
+            if type(value) is not int or value not in {1, 2, 3}:
+                raise ValueError("Invalid trade event stage")
+            clean[key] = value
+        elif key == "protection":
+            if value not in {"BREAKEVEN", "TRAILING"}:
+                raise ValueError("Invalid trade protection code")
+            clean[key] = value
+        elif key == "outcome":
+            if value not in OUTCOMES:
+                raise ValueError("Invalid trade outcome metadata")
+            clean[key] = value
+        elif key == "reason_code":
+            if value not in REASON_CODES:
+                raise ValueError("Invalid trade reason code")
+            clean[key] = value
+        elif key == "source":
+            if value not in {"BOT", "WORKER", "OWNER"}:
+                raise ValueError("Invalid trade event source")
+            clean[key] = value
+    encoded = json.dumps(clean, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > 512:
+        raise ValueError("Trade event metadata is too large")
+    return clean
 
 
 def create_trade(*, signal_key: str, direction: str, entry_low: float,
@@ -125,9 +199,8 @@ def add_trade_event(*, trade_id: int, event_key: str, event_type: str,
             raise ValueError("points must be finite")
         if not math.isfinite(points):
             raise ValueError("points must be finite")
-    if details is not None and not isinstance(details, dict):
-        raise ValueError("details must be a dictionary")
-    details_json = json.dumps(details or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    clean_details = _validate_event_details(event_type, details)
+    details_json = json.dumps(clean_details, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     occurred = _utc_iso(occurred_at_utc)
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -188,7 +261,9 @@ def close_trade(*, trade_id: int, outcome: str, points: float,
     if not math.isfinite(points_value):
         raise ValueError("points must be finite")
     price = _finite(close_price, "close_price")
-    reason = _required_text(close_reason, "close_reason", 500)
+    reason = _required_text(close_reason, "close_reason", 40)
+    if reason not in CLOSE_REASON_CODES:
+        raise ValueError("Unsupported close reason code")
     closed = _utc_iso(closed_at_utc)
     status = "cancelled_maintenance" if outcome == "CANCELLED_MAINTENANCE" else "closed"
     with admin_database.connect(db_path) as conn:
@@ -211,6 +286,6 @@ def close_trade(*, trade_id: int, outcome: str, points: float,
         ) VALUES(?,?,?,?,?,?,?)""",
         (trade_id,add_key,
          "maintenance_cancelled" if outcome == "CANCELLED_MAINTENANCE" else "trade_closed",
-         price,points_value,json.dumps({"outcome":outcome,"reason":reason},sort_keys=True),closed))
+         price,points_value,json.dumps({"outcome":outcome,"reason_code":reason},sort_keys=True),closed))
         final = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
         return dict(final)
