@@ -37,8 +37,8 @@ The latest recorded CI run completed successfully on Python 3.10, 3.11, and 3.12
 
 ### Not yet production-integrated
 
-- The admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker, maintenance orchestrator, market continuity guard, and backfill adapter are not started by `bot.py`.
-- The original live `load_state()` can ignore an incomplete active trade and continue without restoring it. A fail-closed startup change and validation against a sanitized real FadeHost state file are required.
+- The branch `bot.py` calls the fail-closed startup preflight, but the admin/payment system, trade ledger, outbox, reports, backup helpers, VIP membership worker, maintenance orchestrator, market continuity guard, and backfill adapter are not started by it. The live FadeHost copy is unchanged.
+- The branch `load_state()` now blocks malformed/incomplete/unknown state instead of continuing without an active trade. Missing state blocks unless `GOLD_AI_ALLOW_EMPTY_STATE=1` is explicitly set for a verified fresh install. A sanitized real FadeHost state-file validation is still required before deployment.
 - The reconciliation preview is read-only; no production state file has been tested and no JSON state has been imported into SQLite.
 - Provider timestamp preservation and market gap pausing are not wired into the live bot. BiQuote's mixed-source historical OHLC data must be explicitly accepted before it is used to repair production gaps.
 - Telegram payment UI, owner uncertain-send UI, report schedule/message format, and end-to-end integration remain pending.
