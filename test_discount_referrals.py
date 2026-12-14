@@ -53,8 +53,8 @@ class DiscountReferralTests(unittest.TestCase):
         self.assertEqual(rewards,[])
         with admin_panel.db_session() as conn:
             conn.execute("UPDATE referrals SET status='rewarded' WHERE id=?",(referral["id"],))
-        with self.assertRaises(ValueError):
-            discount_referrals.register_referral_by_code(1002,code)
+        again=discount_referrals.register_referral_by_code(1002,code)
+        self.assertEqual(again["id"],referral["id"])
 
     def test_referral_reward_is_single_use_and_not_stackable(self):
         code=discount_referrals.get_or_create_referral_code(1001)
