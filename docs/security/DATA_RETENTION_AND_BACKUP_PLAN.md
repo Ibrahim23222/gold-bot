@@ -91,3 +91,10 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - Subscription listings are also limited to owner/admin because they combine customer identity with package and entitlement dates/status. The query uses an explicit field projection rather than `SELECT *`, so future schema columns are not exposed by default.
 - This is a bulk-read boundary only; customer self-service subscription lookup remains a separate non-admin path, and owner-only account blocking/payment controls are unchanged.
 - No support-specific customer lookup projection is currently exposed. If support later needs case-level access, add a narrowly scoped lookup requiring a specific customer/request reference and return only the minimum fields needed for that task.
+
+## 10. Backup directory-entry handling hardening
+
+- Backup retention and listing sort entries using `lstat` metadata rather than following symlinks with `stat`. Dangling symlinks and stale entries therefore cannot make a listing/retention sort follow an external target or fail before validation.
+- Every listed backup is still validated as a regular non-symlink SQLite file; invalid entries return a fixed generic error and do not expose raw filesystem or SQLite diagnostics.
+- A regression test covers a dangling symlink inside the backup directory.
+- This is local filesystem hardening only. It does not provide encryption, off-host copies, protection against a compromised host administrator, or proof of FadeHost filesystem semantics.
