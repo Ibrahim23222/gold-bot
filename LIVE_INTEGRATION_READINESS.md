@@ -662,3 +662,10 @@ The live startup history loader now requires every returned candle record to be 
 
 
 Historical startup bars also now require timezone-aware timestamps aligned exactly to a UTC minute. Naive or sub-minute timestamps are rejected rather than silently assumed to be UTC or truncated to a minute.
+
+
+### Strict historical OHLC types and Telegram log minimization — 2026-12-14
+- Historical BiQuote OHLC fields must now be JSON numeric values (int/float); booleans and numeric strings are rejected before conversion. This closes the Python boolean-as-number edge case in historical candle validation.
+- The development bot no longer prints saved Telegram channel/message identifiers in startup/signal logs, and ambiguous-delivery/startup-notice errors omit raw channel IDs. The identifiers remain in persistent trade state where they are required for reply threading.
+- Regression coverage verifies boolean/string OHLC rejection and that signal logs do not expose configured channel IDs or returned message IDs.
+- This is development-branch logging/data-validation hardening only; no Telegram message template, strategy rule, FadeHost setting, or live process was changed.
