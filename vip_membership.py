@@ -180,22 +180,47 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
         except Exception as exc:
             _mark_uncertain(action,f"invite-link creation outcome unknown: {type(exc).__name__}",db_path=db_path)
             return "uncertain"
+        stale=False
         with admin_database.connect(db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""UPDATE vip_membership_actions SET status='link_created',
-                invite_link=?,invite_expires_at_utc=?,lease_until_utc=?
+            owned=conn.execute("""SELECT 1 FROM vip_membership_actions
                 WHERE id=? AND status='sending' AND claim_token=?""",
-                (invite_link,_iso(expires),_iso(_now()+timedelta(seconds=90)),action["id"],action["claim_token"]))
-            conn.execute("""INSERT INTO vip_memberships(
-                telegram_id,subscription_id,invite_link,invite_expires_at_utc,status,updated_at_utc
-            ) VALUES(?,?,?,?, 'pending_invite',?)
-            ON CONFLICT(telegram_id) DO UPDATE SET
-                subscription_id=excluded.subscription_id,
-                invite_link=excluded.invite_link,
-                invite_expires_at_utc=excluded.invite_expires_at_utc,
-                status='pending_invite',joined_at_utc=NULL,removed_at_utc=NULL,
-                last_error=NULL,updated_at_utc=excluded.updated_at_utc""",
-            (action["telegram_id"],action["subscription_id"],invite_link,_iso(expires),_iso(_now())))
+                (action["id"],action["claim_token"])).fetchone()
+            current=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
+                WHERE id=? AND telegram_id=?""",
+                (action["subscription_id"],action["telegram_id"])).fetchone()
+            authorized=bool(current and current["status"]=="active"
+                and _parse_utc(current["starts_at_utc"])<=_now()
+                and _parse_utc(current["ends_at_utc"])>_now())
+            if not owned or not authorized:
+                stale=True
+                if owned:
+                    conn.execute("""UPDATE vip_membership_actions SET status='done',
+                        completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+                        last_error='subscription changed while invite link was being created'
+                        WHERE id=? AND status='sending' AND claim_token=?""",
+                        (_iso(_now()),action["id"],action["claim_token"]))
+            else:
+                conn.execute("""UPDATE vip_membership_actions SET status='link_created',
+                    invite_link=?,invite_expires_at_utc=?,lease_until_utc=?
+                    WHERE id=? AND status='sending' AND claim_token=?""",
+                    (invite_link,_iso(expires),_iso(_now()+timedelta(seconds=90)),action["id"],action["claim_token"]))
+                conn.execute("""INSERT INTO vip_memberships(
+                    telegram_id,subscription_id,invite_link,invite_expires_at_utc,status,updated_at_utc
+                ) VALUES(?,?,?,?, 'pending_invite',?)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    subscription_id=excluded.subscription_id,
+                    invite_link=excluded.invite_link,
+                    invite_expires_at_utc=excluded.invite_expires_at_utc,
+                    status='pending_invite',joined_at_utc=NULL,removed_at_utc=NULL,
+                    last_error=NULL,updated_at_utc=excluded.updated_at_utc""",
+                (action["telegram_id"],action["subscription_id"],invite_link,_iso(expires),_iso(_now())))
+        if stale:
+            try:
+                await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
+            except Exception:
+                pass
+            return "skipped_inactive_subscription"
         action["invite_link"]=invite_link
     try:
         await bot.send_message(
@@ -208,15 +233,40 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
     except Exception as exc:
         _mark_retryable(action,f"invite link created; private message delivery failed: {type(exc).__name__}",db_path=db_path)
         return "retryable"
-    # The action may be link_created in DB after the create step; update using
-    # the same claim token regardless of that intermediate state.
+    # Re-check after Telegram delivery: a cancellation/expiry that raced
+    # the network call must revoke the invite and clear the stale membership.
+    stale=False
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
-            completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
-            WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
-            (_iso(_now()),action["id"],action["claim_token"]))
-        return "invite_sent" if cur.rowcount==1 else "claim_lost"
+        current=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
+            WHERE id=? AND telegram_id=?""",
+            (action["subscription_id"],action["telegram_id"])).fetchone()
+        authorized=bool(current and current["status"]=="active"
+            and _parse_utc(current["starts_at_utc"])<=_now()
+            and _parse_utc(current["ends_at_utc"])>_now())
+        if not authorized:
+            stale=True
+            conn.execute("""UPDATE vip_membership_actions SET status='done',
+                completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+                last_error='subscription became inactive during invite delivery'
+                WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
+                (_iso(_now()),action["id"],action["claim_token"]))
+            conn.execute("""UPDATE vip_memberships SET status='removed',invite_link=NULL,
+                invite_expires_at_utc=NULL,updated_at_utc=?
+                WHERE telegram_id=? AND subscription_id=? AND invite_link=?""",
+                (_iso(_now()),action["telegram_id"],action["subscription_id"],invite_link))
+        else:
+            cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
+                completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
+                WHERE id=? AND status IN ('sending','link_created') AND claim_token=?""",
+                (_iso(_now()),action["id"],action["claim_token"]))
+    if stale:
+        try:
+            await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
+        except Exception:
+            pass
+        return "skipped_inactive_subscription"
+    return "invite_sent" if cur.rowcount==1 else "claim_lost"
 
 
 async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
@@ -244,14 +294,34 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
         return "retryable"
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute("""UPDATE vip_memberships SET status='removed',removed_at_utc=?,
-            invite_link=NULL,invite_expires_at_utc=NULL,last_error=NULL,updated_at_utc=?
-            WHERE telegram_id=?""",(_iso(_now()),_iso(_now()),action["telegram_id"]))
+        # A renewal/new payment may have committed while Telegram processed the
+        # kick. If so, queue a fresh invite instead of leaving a paying customer
+        # outside VIP after the stale removal completes.
+        active=conn.execute("""SELECT id FROM subscriptions
+            WHERE telegram_id=? AND status='active'
+              AND starts_at_utc<=? AND ends_at_utc>?
+            ORDER BY ends_at_utc DESC LIMIT 1""",
+            (action["telegram_id"],_iso(_now()),_iso(_now()))).fetchone()
+        if active is not None:
+            conn.execute("""UPDATE vip_memberships SET status='removed',subscription_id=?,
+                removed_at_utc=?,invite_link=NULL,invite_expires_at_utc=NULL,
+                last_error='active subscription detected after removal; re-invite queued',
+                updated_at_utc=? WHERE telegram_id=?""",
+                (active["id"],_iso(_now()),_iso(_now()),action["telegram_id"]))
+            conn.execute("""INSERT OR IGNORE INTO vip_membership_actions(
+                action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+            ) VALUES(?,?,?,'create_invite','pending',?)""",
+                (f"vip:{active['id']}:post_removal_reinvite",active["id"],
+                 action["telegram_id"],_iso(_now())))
+        else:
+            conn.execute("""UPDATE vip_memberships SET status='removed',removed_at_utc=?,
+                invite_link=NULL,invite_expires_at_utc=NULL,last_error=NULL,updated_at_utc=?
+                WHERE telegram_id=?""",(_iso(_now()),_iso(_now()),action["telegram_id"]))
         cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
             completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=NULL
             WHERE id=? AND status='sending' AND claim_token=?""",
             (_iso(_now()),action["id"],action["claim_token"]))
-        return "removed" if cur.rowcount==1 else "claim_lost"
+        return ("reinvite_queued_after_race" if active is not None else "removed") if cur.rowcount==1 else "claim_lost"
 
 
 async def process_next_action(bot: Any, *, db_path: Optional[str]=None) -> Optional[dict]:
