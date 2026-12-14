@@ -65,3 +65,25 @@ def atomic_write_json(path: str, state: Any) -> None:
             except OSError:
                 # Preserve the original persistence exception.
                 pass
+
+
+
+class TradingPersistenceGuard:
+    """One-way process-local circuit breaker for durable state failures."""
+
+    def __init__(self):
+        self._failure = None
+
+    @property
+    def failed(self):
+        return self._failure is not None
+
+    def trip(self, error):
+        if self._failure is None:
+            self._failure = error
+
+    def ensure_ready(self):
+        if self._failure is not None:
+            raise PersistenceError(
+                "Trading halted because persistent state previously failed"
+            ) from self._failure
