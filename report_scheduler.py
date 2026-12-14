@@ -285,7 +285,7 @@ def reconcile_uncertain_delivery(owner_telegram_id: int,delivery_id: int,
             cur=conn.execute("""UPDATE performance_report_deliveries SET status='retryable',
                 available_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
                 last_error=? WHERE id=? AND status='uncertain'""",
-                (instant.isoformat(),"Owner authorized retry after inspection: "+reason.strip(),delivery_id))
+                (instant.isoformat(),"Owner authorized retry after manual inspection",delivery_id))
             status="retryable"
         else:
             if row["report_sent_at"] is not None and row["report_message_id"]!=telegram_message_id:
