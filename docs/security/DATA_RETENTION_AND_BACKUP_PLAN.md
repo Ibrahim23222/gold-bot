@@ -65,3 +65,12 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - SQLite requires hash metadata on new audit inserts and prevents rewriting the two hash-link columns. Updates to the underlying event fields and DELETE remain possible so an approved erasure/retention workflow is not blocked. A hard append-only rule could conflict with approved erasure, retention expiry, correction, or legal-hold workflows. Do not add those triggers until the owner approves the table-by-table retention and erasure policy.
 - The initial v11 migration hashes existing rows as a baseline. It cannot prove that historical rows were not altered before migration.
 - Provider-supplied verification labels are normalized before storage: unknown chain-status/source text is not retained, and non-official contract strings are not copied into payment or audit records.
+
+
+## 7. External audit checkpoint target — design only
+
+- A future checkpoint should contain only repository/database identity, schema version, highest audit record ID, highest audit hash, checkpoint time, and a format version. It must not contain customer identifiers, payment details, event details, or secrets.
+- The checkpoint should be signed by a key held outside the application host (preferably a managed signing service or hardware-backed key). The signing key must never be stored in SQLite, GitHub source, application logs, or the same backup volume.
+- Store signed checkpoints in a separate security account or immutable object store with independent credentials, versioning, and access alerts. Application credentials should be write-only for checkpoint creation and must not be able to rewrite or delete prior checkpoints.
+- Verification should compare the current database chain head with the latest signed checkpoint and verify checkpoint signature/key version. A restore should verify both the checkpoint and all audit records after it.
+- Checkpoint frequency, signing provider, retention, legal hold, and incident response must be approved before implementation. No provider, key, schedule, or upload integration is configured by this document.
