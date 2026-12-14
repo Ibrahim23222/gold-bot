@@ -1,8 +1,8 @@
-"""UTC minute-candle builder for market ticks.
+"""UTC minute-candle builder used by the development bot's live tick path.
 
-This module is deliberately independent from the live bot. It never fills
-missing minutes with synthetic candles; callers must fetch real history or
-keep signal generation paused when a gap is reported.
+It never fills missing minutes with synthetic candles. The development bot
+keeps new-entry analysis paused when a gap is reported; this code is not
+deployed to the production FadeHost process.
 """
 from __future__ import annotations
 
