@@ -79,3 +79,10 @@ Until every prerequisite is met, keep `owner_console.py`, `report_scheduler.py`,
 - Payment-rejection reason prompts and trade/report Telegram message-ID prompts expire after five minutes.
 - If a prompt expires, the console clears it without performing the requested action. Reopen the owner console and select the action again after inspecting the relevant payment/chat/channel.
 - Retry confirmation prompts also expire after five minutes and still require the exact confirmation phrase.
+
+
+## Delivery error privacy
+
+- Trade, report, and VIP delivery records must contain only bounded operational classifications, not raw Telegram/provider exception bodies, authorization headers, request/response payloads, or credentials.
+- The report and VIP persistence helpers now enforce this at the database-write boundary. Known exception classes may be retained with a fixed generic operation label; all unrecognized text is replaced by a generic instruction to inspect a separately protected operational log.
+- The owner console does not display raw exception text. Do not copy secrets or customer/payment data into support messages or ordinary operational notes.
