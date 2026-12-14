@@ -20,6 +20,7 @@ class FakeBot:
         self.calls=[]
         self.fail_send=False
         self.fail_after_accept=False
+        self.fail_revoke=False
     async def create_chat_invite_link(self,**kwargs):
         self.calls.append(("create",kwargs))
         return SimpleNamespace(invite_link="https://t.me/+ONE_TIME_TEST_LINK")
@@ -33,6 +34,7 @@ class FakeBot:
         self.calls.append(("decline",kwargs))
     async def revoke_chat_invite_link(self,**kwargs):
         self.calls.append(("revoke",kwargs))
+        if self.fail_revoke: raise RuntimeError("revoke failed")
     async def ban_chat_member(self,**kwargs):
         self.calls.append(("ban",kwargs))
     async def unban_chat_member(self,**kwargs):
@@ -99,6 +101,64 @@ class VipMembershipTests(unittest.TestCase):
                 (claimed["id"],)).fetchone()
         self.assertEqual(row["status"],"uncertain")
         self.assertIn("outcome unknown",row["last_error"])
+
+    def test_inactive_subscription_retry_revokes_and_clears_saved_invite(self):
+        invite="https://t.me/+STALE_RETRY_LINK"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""UPDATE subscriptions SET status='cancelled' WHERE id=?""",
+                (self.subscription_id,))
+            conn.execute("""UPDATE vip_membership_actions SET status='retryable',
+                invite_link=?,invite_expires_at_utc=?,available_at_utc=?
+                WHERE action_type='create_invite'""",
+                (invite,(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat(),
+                 datetime.now(timezone.utc).isoformat()))
+            conn.execute("""INSERT INTO vip_memberships(
+                telegram_id,subscription_id,invite_link,invite_expires_at_utc,status
+            ) VALUES(7001,?,?,?,'pending_invite')""",
+                (self.subscription_id,invite,
+                 (datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()))
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"skipped_inactive_subscription")
+        self.assertEqual([name for name,_ in bot.calls],["revoke"])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("""SELECT status,invite_link,invite_expires_at_utc,last_error
+                FROM vip_membership_actions WHERE action_type='create_invite'""").fetchone()
+            member=conn.execute("""SELECT invite_link,invite_expires_at_utc
+                FROM vip_memberships WHERE telegram_id=7001""").fetchone()
+        self.assertEqual(action["status"],"done")
+        self.assertIsNone(action["invite_link"])
+        self.assertIsNone(action["invite_expires_at_utc"])
+        self.assertIsNone(action["last_error"])
+        self.assertIsNone(member["invite_link"])
+        self.assertIsNone(member["invite_expires_at_utc"])
+
+    def test_inactive_subscription_revoke_failure_is_flagged_for_manual_review(self):
+        invite="https://t.me/+REVOKE_FAILURE_LINK"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("UPDATE subscriptions SET status='cancelled' WHERE id=?",
+                (self.subscription_id,))
+            conn.execute("""UPDATE vip_membership_actions SET status='retryable',
+                invite_link=?,invite_expires_at_utc=?,available_at_utc=?
+                WHERE action_type='create_invite'""",
+                (invite,(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat(),
+                 datetime.now(timezone.utc).isoformat()))
+            conn.execute("""INSERT INTO vip_memberships(
+                telegram_id,subscription_id,invite_link,invite_expires_at_utc,status
+            ) VALUES(7001,?,?,?,'pending_invite')""",
+                (self.subscription_id,invite,
+                 (datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()))
+        bot=FakeBot()
+        bot.fail_revoke=True
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"skipped_inactive_subscription_revoke_failed")
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,last_error FROM vip_membership_actions").fetchone()
+            member=conn.execute("SELECT status,last_error FROM vip_memberships WHERE telegram_id=7001").fetchone()
+        self.assertEqual(action["status"],"done")
+        self.assertIn("manual review",action["last_error"])
+        self.assertEqual(member["status"],"manual_review")
+        self.assertIn("manual review",member["last_error"])
 
     def test_future_subscription_invite_is_deferred_until_start(self):
         future=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
