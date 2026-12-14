@@ -262,3 +262,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The function catches and logs send errors independently. It does not persist a "connectivity message already sent" marker and does not deduplicate across restarts.
 - This code path explains the repeated messages, but it does **not** identify why FadeHost restarted. The restart cause must be correlated with host lifecycle events and process logs (exit code, signal, memory/resource limit, health check, deployment/restart action, or uncaught exception).
 - No message template or runtime behavior was changed in this review. A future change to suppress or deduplicate the connectivity notice requires explicit owner approval and should preserve a deliberate manual health-check path.
+
+
+### 17. Process-restart lifecycle integration tests (fake Telegram)
+
+- Added `test_trade_recovery_integration.py`, using a temporary SQLite database and a fake Telegram transport only.
+- The first scenario creates an entry for VIP/public, delivers the VIP message, simulates a worker/process restart by reclaiming the still-pending public message from the durable database, then records TP1 and final TP1_BE result. It verifies both channel publication pointers, TP1 reply targets, exact message templates, final trade state, event persistence, and six delivered notifications.
+- The second scenario simulates Telegram accepting an entry message while the client loses the response. It verifies the notification becomes uncertain, a restarted worker does not claim/resend it, owner reconciliation records the actual Telegram message ID, and subsequent TP1 replies target that recovered entry.
+- The new test is included in CI compilation and unittest discovery.
+- Scope is deliberately isolated: it tests the SQLite ledger/outbox contract with fake transport, not the legacy `bot.py` trading loop, real Telegram channels, or FadeHost. It does not prove production integration or host-level recovery.
