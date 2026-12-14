@@ -80,6 +80,10 @@ class VipMembershipTests(unittest.TestCase):
         bot=FakeBot()
         asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
         invite="https://t.me/+ONE_TIME_TEST_LINK"
+        with admin_database.connect(self.db) as conn:
+            saved=conn.execute("SELECT * FROM vip_memberships WHERE telegram_id=7001").fetchone()
+        self.assertEqual(saved["invite_link"],invite)
+        self.assertEqual(saved["status"],"pending_invite")
         good=SimpleNamespace(chat_join_request=SimpleNamespace(
             chat=SimpleNamespace(id=int(vip_membership._channel_id())),
             from_user=SimpleNamespace(id=7001),
