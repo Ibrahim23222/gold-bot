@@ -43,8 +43,8 @@ class VipMembershipTests(unittest.TestCase):
                 ((datetime.now(timezone.utc)-timedelta(minutes=1)).isoformat(),
                  (datetime.now(timezone.utc)+timedelta(days=30)).isoformat()))
             sub_id=conn.execute("SELECT id FROM subscriptions WHERE telegram_id=7001").fetchone()["id"]
-            conn.execute("INSERT INTO vip_membership_actions(action_key,subscription_id,telegram_id,action_type,status) VALUES(?,?,?,'create_invite','pending')",
-                (f"vip:{sub_id}:create_invite",sub_id,7001))
+            conn.execute("INSERT INTO vip_membership_actions(action_key,subscription_id,telegram_id,action_type,status,available_at_utc) VALUES(?,?,?,'create_invite','pending',?)",
+                (f"vip:{sub_id}:create_invite",sub_id,7001,datetime.now(timezone.utc).isoformat()))
             self.subscription_id=sub_id
 
     def tearDown(self):
