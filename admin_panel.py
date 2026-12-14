@@ -519,7 +519,7 @@ def confirm_payment(owner_telegram_id,payment_request_id):
             action_key,subscription_id,telegram_id,action_type,status,available_at_utc
         ) VALUES(?,?,?,'create_invite','pending',?)""",
             (f"vip:{sid}:create_invite",sid,int(req["telegram_id"]),now.isoformat()))
-        updated=c.execute("UPDATE payment_requests SET status='confirmed',confirmed_at=?,confirmed_by=? WHERE id=? AND status='verified_waiting_owner'",(now.isoformat(),owner,rid))
+        updated=c.execute("UPDATE payment_requests SET status='confirmed',confirmed_at=?,resolved_at_utc=?,confirmed_by=? WHERE id=? AND status='verified_waiting_owner'",(now.isoformat(),now.isoformat(),owner,rid))
         if updated.rowcount!=1: raise ValueError("Payment confirmation failed.")
         if req["referral_reward_id"]:
             c.execute("UPDATE referral_rewards SET redeemed_at_utc=? WHERE id=? AND beneficiary_telegram_id=? AND redeemed_at_utc IS NULL",
@@ -542,7 +542,7 @@ def reject_payment(admin_telegram_id,payment_request_id,reason):
         req=c.execute("SELECT id,status,discount_code_id,referral_reward_id FROM payment_requests WHERE id=?",(positive_int(payment_request_id, "Payment request ID"),)).fetchone()
         if req is None: raise ValueError("Payment request not found.")
         if req["status"] in {"confirmed","rejected","expired"}: raise ValueError("Payment request cannot be rejected in this state.")
-        cur=c.execute("UPDATE payment_requests SET status='rejected',rejection_reason=? WHERE id=? AND status NOT IN ('confirmed','rejected','expired')",(reason,positive_int(payment_request_id, "Payment request ID")))
+        cur=c.execute("UPDATE payment_requests SET status='rejected',rejection_reason=?,resolved_at_utc=? WHERE id=? AND status NOT IN ('confirmed','rejected','expired')",(reason,utc_now_string(),positive_int(payment_request_id, "Payment request ID")))
         if cur.rowcount!=1: raise ValueError("Payment rejection failed.")
         if req["discount_code_id"]:
             released=c.execute("DELETE FROM discount_redemptions WHERE payment_request_id=? AND discount_code_id=?",
@@ -637,8 +637,8 @@ def expire_payment_requests(max_age_hours=24, now=None, db_path: Optional[str]=N
               AND submitted_at<=? ORDER BY id""",(cutoff,)).fetchall()
         expired=0
         for req in due:
-            cur=c.execute("""UPDATE payment_requests SET status='expired'
-                WHERE id=? AND status IN ('pending','needs_review','verified_waiting_owner')""",(req["id"],))
+            cur=c.execute("""UPDATE payment_requests SET status='expired',resolved_at_utc=?
+                WHERE id=? AND status IN ('pending','needs_review','verified_waiting_owner')""",(now_text,req["id"]))
             if cur.rowcount!=1:
                 continue
             if req["discount_code_id"]:
