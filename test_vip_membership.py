@@ -570,5 +570,33 @@ class VipMembershipTests(unittest.TestCase):
             "Telegram membership operation failed; inspect protected operational logs")
 
 
+    def test_cancel_during_invite_creation_keeps_link_uncertain_if_revoke_fails(self):
+        class CancellingAndFailingRevokeBot(FakeBot):
+            def __init__(inner, db_path):
+                super().__init__()
+                inner.db_path=db_path
+                inner.subscription_id=self.subscription_id
+                inner.fail_revoke=True
+            async def create_chat_invite_link(inner, **kwargs):
+                result=await super().create_chat_invite_link(**kwargs)
+                with admin_database.connect(inner.db_path) as conn:
+                    conn.execute("UPDATE subscriptions SET status='cancelled' WHERE id=?",
+                        (inner.subscription_id,))
+                return result
+
+        bot=CancellingAndFailingRevokeBot(self.db)
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"revocation_requires_manual_review")
+        self.assertEqual([name for name,_ in bot.calls],["create","revoke"])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("""SELECT status,invite_link,invite_expires_at_utc
+                FROM vip_membership_actions WHERE action_type='create_invite'""").fetchone()
+        self.assertEqual(action["status"],"uncertain")
+        self.assertEqual(action["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
+        self.assertIsNotNone(action["invite_expires_at_utc"])
+        visible=vip_membership.list_uncertain_invite_actions(9001,db_path=self.db)
+        self.assertEqual([item["id"] for item in visible],[1])
+
+
 if __name__=="__main__":
     unittest.main()
