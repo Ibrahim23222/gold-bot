@@ -561,3 +561,18 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added trade ledger event details, close reasons, and Telegram publication message IDs as an explicit retention category.
 - These are operational/trading records; they must contain only fixed/bounded trading metadata and must not be used for customer support notes, payment evidence, VIP invite links, secrets, or customer free text.
 - The exact rendered notification text remains a separate outbox retention item. No trade history deletion or automatic expiry was enabled.
+
+
+### 49. VIP stale-link revocation on inactive retries — 2026-12-14
+
+- Review found that an owner-authorized retry could reach the invite worker after cancellation/expiry; the inactive-subscription branch previously completed the action without attempting to revoke the already-saved invite URL.
+- The development branch now attempts revocation before completion. Successful revocation clears the URL and expiry from the action and matching membership row. Failed revocation is surfaced as a fixed manual-review warning and marks a pending membership `manual_review`; the saved URL is retained for operator follow-up.
+- Added mocked regression tests for both successful and failed revocation. CI passed on Python 3.10, 3.11, and 3.12.
+- Real Telegram revocation behavior, worker activation, and FadeHost operation remain untested. No production integration or deployment occurred.
+
+### 50. Trade-event free-text boundary — follow-up blocker
+
+- `trade_ledger.add_trade_event(details=...)` currently accepts a general dictionary and serializes it to `trade_events.details_json`; `trade_runtime.finalize_trade` accepts a bounded but free-form `close_reason` and stores it in the trade row and event details.
+- The current call sites use trading labels/metadata, but the API boundary does not enforce an event-specific key/value allowlist. Therefore the documentation rule that trade events contain only fixed/bounded trading metadata is not fully enforced by code.
+- Before runtime integration, define the event-specific metadata schema and controlled close-reason codes, reject arbitrary customer text/URLs/secrets, and add tests for oversized/nested/free-text payloads. No customer data or secrets should be written to these fields.
+- This is a development-only integration blocker; no live bot path currently uses this ledger.
