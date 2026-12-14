@@ -593,3 +593,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Expired links are cleared under the current worker claim before a fresh 24-hour join-request link is created; the expired URL is not sent again.
 - Missing or malformed expiry metadata is quarantined as `uncertain` and no URL is sent.
 - Regression tests cover expired-link replacement and unknown-expiry quarantine. This is development-branch behavior only; the VIP worker remains disabled in the live bot pending private Telegram E2E tests.
+
+
+### 53. Supplemental FadeHost environment startup hold — 2026-12-14
+
+- Development-branch `bot.py` now honors `GOLD_AI_START_HOLD=1` before token validation, state loading, or Telegram application creation. The process stays alive in a blocked state and does not poll Telegram or generate signals.
+- Any non-empty value other than an explicit false value is fail-closed as HOLD. Unit tests cover the flag parser.
+- This is a supplemental application-level latch controlled by FadeHost environment configuration outside `/data`. It is **not** an independent platform-level gate: it depends on the deployed code and can be bypassed by an old build or changed start command.
+- The operator procedure is documented in `docs/operations/EXTERNAL_RESTART_GATE_RUNBOOK.md`. No FadeHost environment variable or process was changed during this review. The independent host-level HOLD/NO-START requirement remains open.
