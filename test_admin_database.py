@@ -73,7 +73,7 @@ class AdminDatabaseTests(unittest.TestCase):
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(version, 11)
+            self.assertEqual(version, 12)
             self.assertIn("trade_events", names)
 
     def test_v11_migration_adds_payment_resolution_timestamp(self):
