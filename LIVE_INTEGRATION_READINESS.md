@@ -487,5 +487,14 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - New audit writes route through admin_database.append_audit_record, which links each row to the prior digest and hashes canonical record fields with SHA-256. It checks the latest row's own digest before appending.
 - admin_database.audit_log_integrity_check verifies the full chain and reports the first failing record ID. This is application-level tamper evidence, not tamper-proof storage: a privileged database actor could rewrite the whole chain.
 - No SQLite UPDATE/DELETE triggers were added. Deletion remains technically possible pending an approved retention/erasure policy; no external signed checkpoint or off-host immutable anchor exists.
-- Added tests for normal chain verification, changed-record detection, deleted-middle-record detection, and refusing to append after a modified latest record. CI validation is pending on the resulting branch head.
+- Added tests for normal chain verification, changed-record detection, deleted-middle-record detection, legacy v10 backfill, and refusing to append after a modified latest record. GitHub Actions push run 49230938371 and PR run 49230945687 passed compile and all 257 unit tests on Python 3.10, 3.11, and 3.12.
 - No production database was migrated, no FadeHost changes were made, and no audit data was deleted.
+
+
+### 39. Provider metadata minimization — 2026-12-14
+
+- The payment verification adapter previously preserved unknown provider-supplied chain-status, verification-source, and contract text in payment/audit records.
+- Stored values are now normalized to allowlisted labels (`success`, `failed`, `pending`, `needs_review`; `tron_provider`) or fixed safe markers (`unknown`, `unapproved`). A non-official token contract is stored as NULL, while the verification result still fails its existing contract check.
+- Added regression coverage proving unknown source/status/contract strings do not enter payment records or audit details. Verification acceptance conditions and owner confirmation remain unchanged.
+- GitHub Actions push run 49230938371 and PR run 49230945687 passed compile and 257 unit tests on Python 3.10, 3.11, and 3.12.
+- These checks ran only against isolated test databases; no real TRON provider, real payment, or production database was used.
