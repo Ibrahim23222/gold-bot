@@ -10,16 +10,22 @@ import admin_panel
 import vip_membership
 
 
+class RetryAfter(Exception):
+    pass
+
+
 class FakeBot:
     def __init__(self):
         self.calls=[]
         self.fail_send=False
+        self.fail_after_accept=False
     async def create_chat_invite_link(self,**kwargs):
         self.calls.append(("create",kwargs))
         return SimpleNamespace(invite_link="https://t.me/+ONE_TIME_TEST_LINK")
     async def send_message(self,**kwargs):
         self.calls.append(("send",kwargs))
-        if self.fail_send: raise RuntimeError("temporary send failure")
+        if self.fail_after_accept: raise RuntimeError("response lost after remote acceptance")
+        if self.fail_send: raise RetryAfter("Telegram rate limit")
     async def approve_chat_join_request(self,**kwargs):
         self.calls.append(("approve",kwargs))
     async def decline_chat_join_request(self,**kwargs):
@@ -134,6 +140,19 @@ class VipMembershipTests(unittest.TestCase):
         retry=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
         self.assertEqual(retry["outcome"],"invite_sent")
         self.assertEqual(sum(1 for name,_ in bot.calls if name=="create"),1)
+
+
+    def test_ambiguous_private_invite_delivery_is_not_automatically_retried(self):
+        bot=FakeBot()
+        bot.fail_after_accept=True
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"uncertain")
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,invite_link FROM vip_membership_actions").fetchone()
+        self.assertEqual(action["status"],"uncertain")
+        self.assertTrue(action["invite_link"])
+        self.assertIsNone(vip_membership.claim_next_action(db_path=self.db))
+        self.assertEqual(sum(1 for name,_ in bot.calls if name=="send"),1)
 
     def test_only_intended_active_user_is_approved(self):
         bot=FakeBot()
