@@ -37,6 +37,14 @@ class TradeOutboxTests(unittest.TestCase):
                 notification_type="tp1",message_text="Different TP1 text",db_path=self.db,
             )
 
+    def test_message_text_is_preserved_exactly(self):
+        message="\n  GOLD AI ELITE\nTP1 reached  \n"
+        row=trade_outbox.enqueue_notification(
+            idempotency_key="exact-message",channel_type="vip",
+            notification_type="tp1",message_text=message,db_path=self.db,
+        )
+        self.assertEqual(row["message_text"],message)
+
     def test_claim_and_acknowledge(self):
         row = trade_outbox.enqueue_notification(
             idempotency_key="trade-2:sl:public", channel_type="public",
