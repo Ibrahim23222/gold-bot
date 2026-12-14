@@ -133,7 +133,19 @@ def _mark_retryable(action: dict, error: str, *, db_path: Optional[str]=None) ->
         return cur.rowcount==1
 
 
-async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
+async def _defer_action_until(action: dict, starts_at: datetime, *, db_path: Optional[str]=None) -> bool:
+    """Release a claimed invite action until its subscription actually starts."""
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.execute("""UPDATE vip_membership_actions SET status='retryable',
+            available_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+            last_error='subscription has not started yet'
+            WHERE id=? AND status='sending' AND claim_token=?""",
+            (_iso(starts_at),action["id"],action["claim_token"]))
+        return cur.rowcount==1
+
+
+def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
     channel=_channel_id()
     with admin_database.connect(db_path) as conn:
         sub=conn.execute("""SELECT status,starts_at_utc,ends_at_utc FROM subscriptions
@@ -141,6 +153,10 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
         if sub is None or sub["status"]!="active" or _parse_utc(sub["ends_at_utc"])<=_now():
             _mark_done(action,db_path=db_path)
             return "skipped_inactive_subscription"
+        starts_at=_parse_utc(sub["starts_at_utc"])
+        if starts_at>_now():
+            _defer_action_until(action,starts_at,db_path=db_path)
+            return "scheduled"
         member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=?",(action["telegram_id"],)).fetchone()
     if member and member["status"]=="joined":
         with admin_database.connect(db_path) as conn:
@@ -205,6 +221,18 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
 
 async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
     channel=_channel_id()
+    now=_now()
+    with admin_database.connect(db_path) as conn:
+        active=conn.execute("""SELECT id FROM subscriptions
+            WHERE telegram_id=? AND status='active'
+              AND starts_at_utc<=? AND ends_at_utc>?
+            ORDER BY ends_at_utc DESC LIMIT 1""",
+            (action["telegram_id"],_iso(now),_iso(now))).fetchone()
+        if active is not None:
+            conn.execute("UPDATE vip_memberships SET subscription_id=?,updated_at_utc=? WHERE telegram_id=?",
+                (active["id"],_iso(now),action["telegram_id"]))
+            _mark_done(action,db_path=db_path)
+            return "skipped_active_subscription"
     try:
         await bot.ban_chat_member(chat_id=channel,user_id=action["telegram_id"])
         await bot.unban_chat_member(chat_id=channel,user_id=action["telegram_id"],only_if_banned=True)
