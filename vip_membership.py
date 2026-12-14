@@ -239,6 +239,35 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
         _mark_done(action,db_path=db_path)
         return "already_joined"
     invite_link=action.get("invite_link")
+    if invite_link:
+        # A definite RetryAfter can be retried, but the saved join-request
+        # link may have expired while the worker was offline. Never deliver an
+        # expired or expiry-unknown URL; replace only a known-expired link.
+        try:
+            saved_expiry=action.get("invite_expires_at_utc")
+            if not saved_expiry:
+                raise ValueError("missing invite expiry")
+            saved_expiry_dt=_parse_utc(saved_expiry)
+        except (TypeError,ValueError):
+            _mark_uncertain(action,"invite-link expiry is missing or invalid",db_path=db_path)
+            return "uncertain"
+        if saved_expiry_dt<=_now():
+            try:
+                await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
+            except Exception:
+                # Telegram's configured expiry is already in the past. Clear
+                # the stale reference and issue a fresh bounded link below.
+                pass
+            with admin_database.connect(db_path) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("""UPDATE vip_membership_actions SET invite_link=NULL,
+                    invite_expires_at_utc=NULL WHERE id=? AND status='sending'
+                    AND claim_token=?""",(action["id"],action["claim_token"]))
+                conn.execute("""UPDATE vip_memberships SET invite_link=NULL,
+                    invite_expires_at_utc=NULL,updated_at_utc=?
+                    WHERE telegram_id=? AND invite_link=?""",
+                    (_iso(_now()),action["telegram_id"],invite_link))
+            action["invite_link"]=None
     expires=_now()+timedelta(hours=24)
     if not invite_link:
         try:
