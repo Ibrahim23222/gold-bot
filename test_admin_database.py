@@ -81,5 +81,32 @@ class AdminDatabaseTests(unittest.TestCase):
             self.assertTrue({"discount_codes", "discount_redemptions", "referrals", "referral_rewards", "referral_reward_redemptions", "referral_codes", "vip_memberships", "vip_membership_actions"}.issubset(tables))
 
 
+    def test_database_file_permissions_are_restricted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "private.sqlite3"
+            with admin_database.connect(str(path)):
+                pass
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            path.chmod(0o644)
+            with admin_database.connect(str(path)):
+                pass
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_database_refuses_symbolic_link_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target.sqlite3"
+            link = Path(tmp) / "linked.sqlite3"
+            with sqlite3.connect(target) as conn:
+                conn.execute("CREATE TABLE sentinel(value TEXT)")
+                conn.execute("INSERT INTO sentinel VALUES('preserve')")
+            link.symlink_to(target)
+            with self.assertRaises(ValueError):
+                with admin_database.connect(str(link)):
+                    pass
+            with sqlite3.connect(target) as conn:
+                value = conn.execute("SELECT value FROM sentinel").fetchone()[0]
+            self.assertEqual(value, "preserve")
+
+
 if __name__ == "__main__":
     unittest.main()
