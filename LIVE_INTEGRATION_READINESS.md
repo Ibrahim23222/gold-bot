@@ -54,8 +54,9 @@ The outbox moves expired in-flight sends to `uncertain` rather than automaticall
 Required before live integration:
 - Only mark an item retryable when failure is known to be pre-acceptance/definite.
 - Mark ambiguous outcomes `uncertain`; never auto-resend them.
-- Add owner-only reconciliation for uncertain rows (confirm sent with Telegram message ID, or explicitly authorize retry after checking the channel).
-- Persist publication message IDs only after confirmed delivery and test crash/restart windows.
+- Backend functions now support owner-only, audited reconciliation of uncertain rows: confirm sent with the Telegram message ID, or explicitly authorize retry using a deliberate confirmation phrase after checking the channel.
+- The retry path remains manual; it must never be invoked automatically. A Telegram/admin UI for these owner actions and end-to-end operator tests are still required.
+- Persist publication message IDs only after confirmed delivery and test crash/restart windows. The existing maintenance cycle can repair entry publication links after an owner confirms a sent entry notification.
 
 ### 4. Existing live trade state is not yet reconciled with the new ledger
 
