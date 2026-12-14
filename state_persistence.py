@@ -87,3 +87,26 @@ class TradingPersistenceGuard:
             raise PersistenceError(
                 "Trading halted because persistent state previously failed"
             ) from self._failure
+
+
+
+def failure_marker_path(state_path: str) -> Path:
+    return Path(str(state_path) + ".persistence_failed")
+
+
+def write_failure_marker(state_path: str, reason: str) -> None:
+    """Best-effort durable marker; never clears itself automatically."""
+    marker = failure_marker_path(state_path)
+    atomic_write_json(
+        str(marker),
+        {"status": "PERSISTENCE_FAILURE", "reason": str(reason)[:500]},
+    )
+
+
+def ensure_no_failure_marker(state_path: str) -> None:
+    marker = failure_marker_path(state_path)
+    if marker.exists():
+        raise PersistenceError(
+            "Startup blocked: unresolved persistence failure marker exists at "
+            f"{marker}; owner reconciliation and explicit marker removal required"
+        )
