@@ -81,14 +81,15 @@ class BackgroundJobTests(unittest.TestCase):
 
 
     def test_full_maintenance_cycle_runs_without_pending_work(self):
-        result=asyncio.run(background_jobs.run_maintenance_cycle(FakeBot(),db_path=self.db,limit=5))
+        bot=FakeBot()
+        result=asyncio.run(background_jobs.run_maintenance_cycle(bot,db_path=self.db,limit=5))
         self.assertEqual(result["expired_subscriptions"],0)
         self.assertEqual(result["expired_payment_requests"],0)
         self.assertEqual(result["membership_actions"]["errors"],0)
         self.assertEqual(result["trade_notifications"]["sent"],0)
         self.assertEqual(result["performance_reports"]["scheduled"],6)
         self.assertEqual(result["performance_reports"]["deliveries"]["sent"],6)
-        self.assertEqual(len(FakeBot().calls),0)
+        self.assertEqual(len(bot.calls),6)
         self.assertEqual(result["synced_entry_publications"],0)
 
     def test_permanent_telegram_error_is_dead(self):
