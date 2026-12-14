@@ -161,7 +161,7 @@ def restore_backup(*, backup_path: str, target_path: str,
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink():
         raise ValueError("Restore target must not be a symbolic link")
-    if target.exists() and target.stat().st_size > 0 and not allow_overwrite:
+    if target.exists() and not allow_overwrite:
         raise FileExistsError(
             "Target database exists; explicit allow_overwrite=True is required"
         )
