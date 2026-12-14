@@ -83,3 +83,11 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - The full payment-request listing includes TXIDs, sender/receiver wallet addresses, customer identifiers, and rejection details. It is now restricted to the owner role; admin and support roles cannot retrieve this full evidence listing through the backend API.
 - This restriction does not change customer payment submission, automated chain verification, owner review, or the owner-only confirmation/rejection controls. The owner console continues to call the listing as the owner.
 - If support staff later need limited payment visibility, introduce a separate allowlisted projection containing only the minimum fields required for support; do not relax access to the full payment record.
+
+
+## 9. Customer directory and subscription-list access boundary
+
+- Bulk user listing and search are limited to owner/admin roles. Support cannot enumerate or search customer Telegram IDs, usernames, or profile names through these backend functions.
+- Subscription listings are also limited to owner/admin because they combine customer identity with package and entitlement dates/status. The query uses an explicit field projection rather than `SELECT *`, so future schema columns are not exposed by default.
+- This is a bulk-read boundary only; customer self-service subscription lookup remains a separate non-admin path, and owner-only account blocking/payment controls are unchanged.
+- No support-specific customer lookup projection is currently exposed. If support later needs case-level access, add a narrowly scoped lookup requiring a specific customer/request reference and return only the minimum fields needed for that task.
