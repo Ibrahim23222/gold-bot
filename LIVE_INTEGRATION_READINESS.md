@@ -624,3 +624,9 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added `docs/operations/GITHUB_MAIN_BRANCH_PROTECTION.md` with the exact ruleset settings and required CI checks: PR-only changes, all three Python matrix checks, conversation resolution, no force-push, and no branch deletion.
 - The linked repository metadata reports admin permission, but the available GitHub connection exposes no write action for branch protection/rulesets. Ruleset listing returned empty; the legacy protection endpoint returned 403, so classic protection remains unverified.
 - No rule was changed. Owner must apply and verify the ruleset in GitHub Settings before production.
+
+
+### 57. Historical candle integrity and remaining live-feed gap
+- `bot.py:load_historical_candles()` now rejects non-finite/non-positive OHLC values, inconsistent highs/lows, and any duplicate or missing one-minute interval among the 200 closed bars before analysis starts.
+- Regression tests cover a valid contiguous window, a missing minute, and a non-finite price. CI push run **49249396651** and PR run **49249400463** passed all Python 3.10/3.11/3.12 jobs.
+- This does **not** close live continuity: the current `process_price()` still derives candle boundaries from local process time, and reconnect-gap detection/backfill are not connected to the live loop. Do not treat this validation as proof that live market candles are continuous.
