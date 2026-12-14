@@ -234,3 +234,6 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The owner may mark a report delivered only after checking the target Telegram channel and entering its actual message ID; the report row and delivery row are reconciled atomically and audited.
 - The owner may authorize a retry only after checking that the report is absent from the target channel. This is an explicit audited action; no automatic retry is introduced.
 - Non-owner access is rejected by the reconciliation API. The owner console remains private-chat-only and is not wired into `bot.py`.
+
+
+- Operational guidance for the isolated console and report scheduler is documented in `docs/integration/OWNER_CONSOLE_RUNBOOK.md`. It defines owner actions, report timing, ambiguity handling, and prerequisites before any production integration.
