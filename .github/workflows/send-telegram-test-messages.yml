@@ -1,0 +1,67 @@
+name: Send Telegram test messages
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_test_send:
+        description: "Type SEND_TEST_MESSAGES to authorize two test-channel messages"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  send-test-messages:
+    if: ${{ inputs.confirm_test_send == 'SEND_TEST_MESSAGES' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the selected branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the exact Telegram library version
+        run: python -m pip install --disable-pip-version-check "python-telegram-bot==22.5"
+
+      - name: Send one clearly labeled message to each test channel only
+        env:
+          GOLD_AI_TEST_BOT_TOKEN: ${{ secrets.GOLD_AI_TEST_BOT_TOKEN }}
+        run: |
+          if [ -z "$GOLD_AI_TEST_BOT_TOKEN" ]; then
+            echo "Required repository secret GOLD_AI_TEST_BOT_TOKEN is missing."
+            exit 2
+          fi
+          python - <<'PY'
+          import asyncio
+          import os
+          from telegram import Bot
+
+          TEST_CHANNELS = (
+              ("public-test", -1005654636122),
+              ("vip-test", -1005671788645),
+          )
+          MESSAGE = "اختبار GOLD AI ELITE — رسالة تجريبية"
+
+          async def main():
+              token = os.environ["GOLD_AI_TEST_BOT_TOKEN"]
+              async with Bot(token=token) as bot:
+                  me = await bot.get_me()
+                  print(f"Test bot identity verified: @{me.username}")
+                  for label, chat_id in TEST_CHANNELS:
+                      sent = await bot.send_message(
+                          chat_id=chat_id,
+                          text=MESSAGE,
+                          disable_notification=True,
+                      )
+                      print(f"{label}: sent successfully; message_id={sent.message_id}")
+
+          asyncio.run(main())
+          PY
