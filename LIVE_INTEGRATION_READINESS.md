@@ -471,3 +471,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added regression tests for all three TRON exception categories. The changes are isolated to the development branch and do not alter payment acceptance rules: only the same verified transfer criteria can produce verified.
 - Latest branch head: 7a30e04473b6905dbe4bc3eb826e2668d62cd19f. GitHub Actions push run 49228888572 and pull-request run 49228896510 both passed compile and the complete unit-test matrix on Python 3.10, 3.11, and 3.12.
 - Validation was performed by GitHub Actions on the development branch; no live provider, real payment, Telegram, production database, FadeHost, merge, or deployment was used.
+
+
+### 37. Primary-record free-text and dormant notification-table review — 2026-12-14
+
+- The payment rejection workflow stores an owner-entered rejection_reason in the authoritative payment_requests row, bounded to 500 characters. It is not copied into admin_logs, but remains free text and must be covered by the approved retention/erasure policy. Prefer structured reason codes if free text is not operationally necessary; do not enter secrets or unrelated personal details.
+- admin_database schema includes a generic notifications table with message and error columns. No active writer was found in the reviewed payment, owner-console, VIP, report, background-job, and trade modules. Any future writer must define data minimization, safe error handling, owner visibility, and retention before activation.
+- Updated docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md to include both findings. No schema, payment behavior, retention duration, or deletion behavior was changed.
+- Existing admin_logs immutability remains application-convention only; database-enforced immutability and off-host immutable archiving remain deferred until retention and erasure policy is approved.
