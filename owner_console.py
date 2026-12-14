@@ -15,10 +15,26 @@ import trade_outbox
 
 RETRY_CONFIRMATION_TEXT = "أؤكد أنني فحصت القناة وتأكدت أن الرسالة غير موجودة"
 RETRY_CONFIRMATION_TTL_SECONDS = 300
+PENDING_INPUT_TTL_SECONDS = 300
 
 
 def _retry_confirmation_matches(value: Any) -> bool:
     return isinstance(value,str) and value.strip()==RETRY_CONFIRMATION_TEXT
+
+
+def _pending_input_is_fresh(context: Any, key: str, *, now: Any=None) -> bool:
+    requested_at=getattr(context,"user_data",{}).get(f"{key}_requested_at")
+    try:
+        requested=datetime.fromisoformat(requested_at)
+        if requested.tzinfo is None:
+            return False
+        instant=now or datetime.now(timezone.utc)
+        if instant.tzinfo is None:
+            return False
+        age=(instant.astimezone(timezone.utc)-requested.astimezone(timezone.utc)).total_seconds()
+        return 0 <= age <= PENDING_INPUT_TTL_SECONDS
+    except (TypeError,ValueError):
+        return False
 
 
 def _is_owner(update: Any, owner_telegram_id: int) -> bool:
@@ -168,6 +184,9 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 "owner_console_reject_payment_id","owner_console_trade_retry_id",
                 "owner_console_report_retry_id","owner_console_vip_retry_id",
                 "owner_console_retry_requested_at",
+                "owner_console_trade_sent_requested_at",
+                "owner_console_report_sent_requested_at",
+                "owner_console_reject_payment_requested_at",
             ):
                 context.user_data.pop(pending_key,None)
             if data=="owner:refresh":
@@ -189,6 +208,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 context.user_data.pop("owner_console_trade_sent_id",None)
                 context.user_data.pop("owner_console_report_sent_id",None)
                 context.user_data["owner_console_reject_payment_id"]=target_id
+                context.user_data["owner_console_reject_payment_requested_at"]=datetime.now(timezone.utc).isoformat()
                 await query.edit_message_text(
                     f"اكتب سبب رفض طلب الدفع #{target_id} في رسالة واحدة.")
                 return
@@ -196,6 +216,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 context.user_data.pop("owner_console_report_sent_id",None)
                 context.user_data.pop("owner_console_reject_payment_id",None)
                 context.user_data["owner_console_trade_sent_id"]=target_id
+                context.user_data["owner_console_trade_sent_requested_at"]=datetime.now(timezone.utc).isoformat()
                 await query.edit_message_text(
                     f"أدخل رقم رسالة Telegram للإشعار #{target_id} بعد التأكد من وجوده في القناة المستهدفة.")
                 return
@@ -209,6 +230,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 context.user_data.pop("owner_console_trade_sent_id",None)
                 context.user_data.pop("owner_console_reject_payment_id",None)
                 context.user_data["owner_console_report_sent_id"]=target_id
+                context.user_data["owner_console_report_sent_requested_at"]=datetime.now(timezone.utc).isoformat()
                 await query.edit_message_text(
                     f"أدخل رقم رسالة Telegram للتقرير #{target_id} بعد التأكد من وجودها في القناة.")
                 return
@@ -288,12 +310,18 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             return
         trade_id=context.user_data.get("owner_console_trade_sent_id")
         if trade_id is not None:
+            if not _pending_input_is_fresh(context,"owner_console_trade_sent"):
+                context.user_data.pop("owner_console_trade_sent_id",None)
+                context.user_data.pop("owner_console_trade_sent_requested_at",None)
+                await update.effective_message.reply_text("انتهت مهلة إدخال رقم الرسالة. افتح لوحة المالك واطلب المطابقة مجدداً.")
+                return
             raw=(update.effective_message.text or "").strip()
             try:
                 message_id=int(raw)
                 trade_outbox.resolve_uncertain_as_sent(
                     owner_telegram_id,trade_id,message_id)
                 context.user_data.pop("owner_console_trade_sent_id",None)
+                context.user_data.pop("owner_console_trade_sent_requested_at",None)
                 await update.effective_message.reply_text(
                     f"تم تسجيل الإشعار #{trade_id} كمرسل برقم الرسالة {message_id}.")
             except Exception as exc:
@@ -302,6 +330,11 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             return
         report_id=context.user_data.get("owner_console_report_sent_id")
         if report_id is not None:
+            if not _pending_input_is_fresh(context,"owner_console_report_sent"):
+                context.user_data.pop("owner_console_report_sent_id",None)
+                context.user_data.pop("owner_console_report_sent_requested_at",None)
+                await update.effective_message.reply_text("انتهت مهلة إدخال رقم الرسالة. افتح لوحة المالك واطلب المطابقة مجدداً.")
+                return
             raw=(update.effective_message.text or "").strip()
             try:
                 message_id=int(raw)
@@ -310,6 +343,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     "Owner verified report presence in the target Telegram channel",
                     telegram_message_id=message_id)
                 context.user_data.pop("owner_console_report_sent_id",None)
+                context.user_data.pop("owner_console_report_sent_requested_at",None)
                 await update.effective_message.reply_text(
                     f"تم تسجيل التقرير #{report_id} كمرسل برقم الرسالة {message_id}.")
             except Exception as exc:
@@ -319,10 +353,16 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
         target_id=context.user_data.get("owner_console_reject_payment_id")
         if target_id is None:
             return
+        if not _pending_input_is_fresh(context,"owner_console_reject_payment"):
+            context.user_data.pop("owner_console_reject_payment_id",None)
+            context.user_data.pop("owner_console_reject_payment_requested_at",None)
+            await update.effective_message.reply_text("انتهت مهلة سبب الرفض. افتح لوحة المالك واطلب الرفض مجدداً.")
+            return
         reason=(update.effective_message.text or "").strip()
         try:
             admin_panel.reject_payment(owner_telegram_id,target_id,reason)
             context.user_data.pop("owner_console_reject_payment_id",None)
+            context.user_data.pop("owner_console_reject_payment_requested_at",None)
             await update.effective_message.reply_text(f"تم رفض طلب الدفع #{target_id} وتحرير الخصم المرتبط به إن وجد.")
         except Exception as exc:
             await update.effective_message.reply_text("تعذر رفض الطلب. تحقق من سبب الرفض ثم راجع السجل التشغيلي الداخلي.")
