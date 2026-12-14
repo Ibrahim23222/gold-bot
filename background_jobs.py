@@ -221,7 +221,7 @@ def inspect_trade_delivery_integrity(*, db_path: Optional[str]=None) -> dict:
 
 
 async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
-                                limit: int=10) -> dict:
+                                limit: int=10, report_now=None) -> dict:
     """Run one bounded maintenance cycle; safe to invoke repeatedly."""
     expired_subscriptions=admin_panel.expire_subscriptions(db_path=db_path)
     expired_payment_requests=admin_panel.expire_payment_requests(db_path=db_path)
@@ -230,7 +230,7 @@ async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
     synced_publications=sync_entry_publications(db_path=db_path)
     delivery_integrity=inspect_trade_delivery_integrity(db_path=db_path)
     reports=await report_scheduler.run_report_cycle(
-        bot,limit=min(limit,6),db_path=db_path)
+        bot,now=report_now,limit=min(limit,6),db_path=db_path)
     return {
         "expired_subscriptions":expired_subscriptions,
         "expired_payment_requests":expired_payment_requests,
