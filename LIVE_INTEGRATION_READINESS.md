@@ -339,3 +339,13 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Added `docs/security/BRANCH_PROTECTION_BASELINE.md` with recommended `main` and development-branch rules and manual verification steps.
 - Branch protection remains disabled according to the latest recorded repository review. The connected GitHub actions do not expose branch-protection/ruleset controls, so it has not been enabled or independently verified in this workflow.
 - Backups remain plaintext and local. Encrypted off-host storage, separate key custody, retention/lifecycle controls, and a real restore drill remain release blockers.
+
+
+### 23. Operational exception-message minimization
+
+- The trade notification worker now stores the exception class and a generic delivery-failure description, not the raw Telegram/client exception message.
+- The report scheduler follows the same rule for ambiguous, retryable, and terminal Telegram delivery outcomes.
+- Background-job error logging now records the exception type without dumping traceback/exception text for membership, publication reconciliation, and maintenance-cycle failures.
+- Added regression tests proving raw exception messages such as simulated transport-response text are not persisted in trade/report delivery records.
+- VIP membership worker paths already classify delivery failures by exception type; owner-console display also hides stored raw `last_error` values.
+- Detailed provider diagnostics must be captured only in a separately access-controlled, explicitly redacted operational logging system before production activation.
