@@ -386,3 +386,15 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - `admin_logs` is append-only by application convention, but the SQLite schema does not currently enforce UPDATE/DELETE denial with triggers, and there is no immutable off-host audit archive. This must be addressed alongside the approved retention policy rather than silently making records undeletable.
 - Admin DB file permissions are enforced as `0600`; parent-directory ownership/mode and FadeHost filesystem behavior have not been verified. Backups remain plaintext and local.
 - No direct database schema migration, production account data, wallet, live Telegram bot, or FadeHost process was used in these tests.
+
+
+### 28. Owner block now suspends existing VIP access
+
+- Defined the owner-only block flag as an access suspension, not merely a payment restriction. On the transition to blocked, the backend cancels queued/in-flight invite claims and atomically queues a VIP removal action for the account's current membership/subscription.
+- The VIP worker checks blocked status before invite creation, after link creation, immediately before private-message delivery, and after delivery. If a block races an external Telegram call, known links are revoked best-effort and the stale invite action cannot complete as an authorized delivery.
+- Blocked users' join requests are declined. If a block races a Telegram join approval already in progress, the post-approval transaction queues removal even when the subscription itself remains active.
+- The removal worker revokes all known invite links, removes the member even if their paid subscription is still active, and does not queue an automatic re-invite while the account remains blocked.
+- Unblocking only clears the block flag; it does not silently restore VIP access or re-send an invite. The owner must make a separate access decision.
+- Added four mocked regression tests for owner block/removal, block during invite creation, blocked join denial, and block during join approval. All tests use a temporary SQLite database and fake Telegram transport.
+- GitHub Actions push run **49221801022** and pull-request run **49221806369** passed compile and the full unit-test matrix on Python 3.10, 3.11, and 3.12.
+- This is development-branch behavior only. The worker remains disconnected from `bot.py`; no live Telegram account or FadeHost process was used.
