@@ -336,11 +336,24 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                     last_error=NULL,updated_at_utc=excluded.updated_at_utc""",
                 (action["telegram_id"],action["subscription_id"],invite_link,_iso(expires),_iso(_now())))
         if stale:
+            revoked=False
             try:
                 await bot.revoke_chat_invite_link(chat_id=channel,invite_link=invite_link)
+                revoked=True
             except Exception:
-                pass
-            return "skipped_blocked_account" if blocked else "skipped_inactive_subscription"
+                revoked=False
+            if revoked:
+                # Clear the quarantined bearer URL only after Telegram confirms
+                # revocation. A failed revoke remains owner-visible as uncertain.
+                with admin_database.connect(db_path) as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute("""UPDATE vip_membership_actions SET status='done',
+                        completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
+                        invite_link=NULL,invite_expires_at_utc=NULL,last_error=NULL
+                        WHERE id=? AND action_type='create_invite' AND status='uncertain'
+                          AND invite_link=?""",
+                        (_iso(_now()),action["id"],invite_link))
+            return ("skipped_blocked_account" if blocked else "skipped_inactive_subscription") if revoked else "revocation_requires_manual_review"
         action["invite_link"]=invite_link
     # Revalidate both the durable claim and account status immediately before
     # the private Telegram send. A concurrent owner block invalidates the claim.
