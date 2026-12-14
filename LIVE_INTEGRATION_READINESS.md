@@ -521,3 +521,8 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Changed the event to record only that a code was created, together with discount percentage and usage limit. The code remains available in its authoritative discount_codes record and owner-facing creation result; payment and redemption behavior is unchanged.
 - Added a regression test proving the raw code is absent from audit details while the event metadata remains useful.
 - No customer data, payment evidence, discount behavior, production database, Telegram, or FadeHost was changed.
+
+
+### 43. Verification metadata contract documentation consistency — 2026-12-14
+- Corrected the record_chain_verification docstring, which still described provider chain-status values as preserved verbatim even though the implementation now stores only allowlisted/normalized values.
+- This is a documentation correction only; verification rules, stored data, payment status transitions, and owner confirmation requirements are unchanged.
