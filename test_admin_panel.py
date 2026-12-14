@@ -182,7 +182,7 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                     panel.set_user_blocked(333333, 555001, True)
                 with self.assertRaises(PermissionError):
                     panel.set_user_blocked(222222, 555001, True)
-                panel.set_user_blocked(123456789, 555002, True)
+                panel.set_user_blocked(123456789, 555001, True)
                 panel.set_user_blocked(123456789, 555001, False)
                 request = panel.create_payment_request(555001, "monthly")
                 with self.assertRaises(PermissionError):
@@ -335,7 +335,7 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 self.assertTrue(extended["success"])
                 self.assertEqual(extended["extra_days"], 10)
                 self.assertTrue(panel.cancel_subscription(123456789, sub["subscription_id"], "test cancellation"))
-                panel.set_user_blocked(123456789, 555001, True)
+                panel.set_user_blocked(123456789, 555002, True)
                 with self.assertRaises(ValueError):
                     panel.extend_subscription(123456789, sub["subscription_id"], 5, "should fail")
                 with sqlite3.connect(db_path) as conn:
