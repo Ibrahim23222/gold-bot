@@ -476,6 +476,20 @@ class BotPersistenceFailureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "malformed candle record"):
                 bot.load_historical_candles()
 
+    def test_historical_loader_rejects_boolean_and_string_ohlc(self):
+        for field in ("open", "high", "low", "close"):
+            bars = self._valid_history_bars()
+            bars[20][field] = True
+            with self.subTest(field=field, value=True), self._mock_biquote_history(bars):
+                with self.assertRaisesRegex(RuntimeError, "must be JSON numbers"):
+                    bot.load_historical_candles()
+
+        bars = self._valid_history_bars()
+        bars[20]["close"] = "2001.0"
+        with self._mock_biquote_history(bars):
+            with self.assertRaisesRegex(RuntimeError, "must be JSON numbers"):
+                bot.load_historical_candles()
+
     def test_historical_loader_rejects_non_finite_ohlc(self):
         bars = self._valid_history_bars()
         bars[20]["high"] = float("nan")
