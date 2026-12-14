@@ -17,6 +17,16 @@ class OwnerConsoleTests(unittest.TestCase):
         self.assertFalse(owner_console._is_owner(self.update(9001,"group"),9001))
         self.assertFalse(owner_console._is_owner(self.update(9001,"channel"),9001))
 
+    def test_retry_confirmation_requires_exact_manual_phrase(self):
+        self.assertTrue(owner_console._retry_confirmation_matches(
+            owner_console.RETRY_CONFIRMATION_TEXT))
+        self.assertTrue(owner_console._retry_confirmation_matches(
+            "  "+owner_console.RETRY_CONFIRMATION_TEXT+"  "))
+        self.assertFalse(owner_console._retry_confirmation_matches("yes"))
+        self.assertFalse(owner_console._retry_confirmation_matches(
+            "I_CONFIRMED_NOT_SENT"))
+        self.assertFalse(owner_console._retry_confirmation_matches(None))
+
     def test_invalid_owner_id_rejected_before_handler_registration(self):
         with self.assertRaises(ValueError):
             owner_console.register_owner_console(object(),0)
