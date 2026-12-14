@@ -1,0 +1,140 @@
+"""Fail-closed continuity gate for real historical candle backfill.
+
+No network access and no synthetic candle generation are performed here.
+A caller must insert verified historical candles into its own history before
+acknowledging the gap and resuming signal generation.
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+
+def _minute(value: Any, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be ISO-8601 text")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be ISO-8601 text") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must include a timezone")
+    utc = parsed.astimezone(timezone.utc)
+    if utc.second or utc.microsecond:
+        raise ValueError(f"{field} must be aligned to a UTC minute")
+    return utc
+
+
+def _price(value: Any, field: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be positive and finite")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be positive and finite") from exc
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{field} must be positive and finite")
+    return number
+
+
+class MarketGapGuard:
+    """Tracks a single unresolved minute gap and validates real backfill."""
+
+    def __init__(self, symbol: str = "XAUUSD") -> None:
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError("symbol is required")
+        self.symbol = symbol.strip().upper()
+        self._gap_from: datetime | None = None
+        self._gap_to: datetime | None = None
+
+    @property
+    def paused(self) -> bool:
+        return self._gap_from is not None
+
+    @property
+    def pending_gap(self) -> dict | None:
+        if not self.paused:
+            return None
+        return {
+            "gap_from_utc": self._gap_from.isoformat(),
+            "gap_to_utc": self._gap_to.isoformat(),
+        }
+
+    def observe(self, candle_result: dict) -> dict:
+        if not isinstance(candle_result, dict):
+            raise ValueError("candle_result must be a dictionary")
+        missing = candle_result.get("missing_minutes", 0)
+        if isinstance(missing, bool) or not isinstance(missing, int) or missing < 0:
+            raise ValueError("missing_minutes must be a non-negative integer")
+        if missing == 0:
+            return {"paused": self.paused, "gap_detected": False}
+        start = _minute(candle_result.get("gap_from_utc"), "gap_from_utc")
+        end = _minute(candle_result.get("gap_to_utc"), "gap_to_utc")
+        expected = int((end - start).total_seconds() // 60)
+        if start >= end or expected != missing:
+            raise ValueError("Gap boundaries do not match missing_minutes")
+        if self.paused and (start != self._gap_from or end != self._gap_to):
+            raise RuntimeError("A different unresolved market gap already exists")
+        self._gap_from, self._gap_to = start, end
+        return {"paused": True, "gap_detected": True, **self.pending_gap}
+
+    def validate_backfill(self, candles: list[dict]) -> dict:
+        if not self.paused:
+            raise RuntimeError("No pending gap requires backfill")
+        if not isinstance(candles, list):
+            raise ValueError("backfill candles must be a list")
+        expected_count = int((self._gap_to - self._gap_from).total_seconds() // 60)
+        if len(candles) != expected_count:
+            raise ValueError("Backfill must contain exactly one real candle per missing minute")
+
+        normalized = []
+        expected_time = self._gap_from
+        for candle in candles:
+            if not isinstance(candle, dict) or candle.get("symbol", self.symbol).upper() != self.symbol:
+                raise ValueError("Backfill candle symbol is invalid")
+            stamp = _minute(candle.get("open_time_utc"), "open_time_utc")
+            if stamp != expected_time:
+                raise ValueError("Backfill candles must be contiguous, ordered, and gap-aligned")
+            opening = _price(candle.get("open"), "open")
+            high = _price(candle.get("high"), "high")
+            low = _price(candle.get("low"), "low")
+            close = _price(candle.get("close"), "close")
+            if high < max(opening, close, low) or low > min(opening, close, high):
+                raise ValueError("Backfill OHLC values are inconsistent")
+            normalized.append({
+                "symbol": self.symbol,
+                "open_time_utc": stamp.isoformat().replace("+00:00", "Z"),
+                "open": opening, "high": high, "low": low, "close": close,
+                "source": "VERIFIED_HISTORICAL_BACKFILL",
+            })
+            expected_time += timedelta(minutes=1)
+
+        return {
+            "status": "VERIFIED_READ_ONLY",
+            "gap_from_utc": self._gap_from.isoformat(),
+            "gap_to_utc": self._gap_to.isoformat(),
+            "candles": normalized,
+            "resume_allowed": False,
+        }
+
+    def acknowledge_inserted_backfill(self, verified_backfill: dict) -> bool:
+        """Clear pause only after caller confirms real candles were inserted."""
+        if not self.paused:
+            return False
+        if not isinstance(verified_backfill, dict):
+            raise ValueError("verified_backfill must be a dictionary")
+        if verified_backfill.get("status") != "VERIFIED_READ_ONLY":
+            raise ValueError("Backfill has not passed validation")
+        if verified_backfill.get("gap_from_utc") != self._gap_from.isoformat():
+            raise ValueError("Backfill start does not match pending gap")
+        if verified_backfill.get("gap_to_utc") != self._gap_to.isoformat():
+            raise ValueError("Backfill end does not match pending gap")
+        candles = verified_backfill.get("candles")
+        # Re-validate the exact data before allowing the caller to resume.
+        checked = self.validate_backfill(candles)
+        if checked["candles"] != candles:
+            raise ValueError("Backfill changed after validation")
+        self._gap_from = None
+        self._gap_to = None
+        return True
