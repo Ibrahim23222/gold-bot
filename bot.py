@@ -101,6 +101,29 @@ def save_state():
 
     logging.info("Persistent state saved successfully.")
 
+
+def halt_on_ambiguous_telegram_delivery(channel, cause):
+    """Fail closed when Telegram may have accepted a send but its response was lost.
+
+    The legacy JSON path cannot atomically commit Telegram delivery and trade state.
+    Treat every send exception conservatively as uncertain; never continue to the
+    next channel or advance lifecycle state in this process.
+    """
+    error = PersistenceError(
+        f"Telegram delivery outcome is uncertain for {channel}; "
+        "owner reconciliation is required before trading can resume"
+    )
+    PERSISTENCE_GUARD.trip(error)
+    try:
+        write_failure_marker(STATE_FILE, str(error))
+    except PersistenceError:
+        logging.critical(
+            "Could not persist the Telegram uncertainty marker; an external "
+            "restart gate is still required.", exc_info=True
+        )
+    logging.critical("Trading halted after ambiguous Telegram delivery to %s", channel)
+    raise error from cause
+
 def load_state():
 
     global active_trade
@@ -402,11 +425,12 @@ async def publish_signal(app, result, candle_time, live_price):
             flush=True
         )
 
-    except Exception:
+    except Exception as exc:
 
         logging.exception(
-            "VIP signal delivery failed"
+            "VIP signal delivery failed; treating outcome as uncertain"
         )
+        halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
     # PUBLIC CHANNEL
     # Maximum two entry signals per Saudi calendar day.
@@ -435,11 +459,12 @@ async def publish_signal(app, result, candle_time, live_price):
 
             raise
 
-        except Exception:
+        except Exception as exc:
 
             logging.exception(
-                "Public signal delivery failed"
+                "Public signal delivery failed; treating outcome as uncertain"
             )
+            halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
     if not message_ids:
 
@@ -550,12 +575,13 @@ async def send_trade_alert(app, message):
                     text=message
                 )
 
-        except Exception:
+        except Exception as exc:
 
             logging.exception(
-                "Trade result delivery failed to %s",
+                "Trade result delivery failed to %s; treating outcome as uncertain",
                 channel
             )
+            halt_on_ambiguous_telegram_delivery(channel, exc)
 
 
 # ==========================================
