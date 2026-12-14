@@ -277,5 +277,60 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
             )
 
 
+    def test_worker_crash_before_send_requires_owner_authorized_retry(self):
+        created = trade_runtime.create_signal_record(
+            self.signal_result(), "2026-12-14T14:00:00Z",
+            "EXACT ENTRY TEMPLATE", public_allowed=False, db_path=self.db,
+        )
+        trade_id = created["trade"]["id"]
+        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+        item = claimed[0]
+
+        # The worker dies after claiming but before calling Telegram.
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "UPDATE trade_notifications SET lease_until_utc=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", item["id"]),
+            )
+        self.assertEqual(trade_outbox.claim_notifications(limit=10, db_path=self.db), [])
+        uncertain = trade_outbox.get_notification(item["id"], db_path=self.db)
+        self.assertEqual(uncertain["status"], "uncertain")
+        self.assertEqual(self.telegram.accepted, [])
+
+        # Only an active owner who confirms the message is absent may release it.
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO admins(telegram_id,role,is_active) VALUES(9002,'owner',1)"
+            )
+        with self.assertRaises(PermissionError):
+            trade_outbox.authorize_uncertain_retry(
+                9002, item["id"], "NOT_CONFIRMED",
+                "I did not inspect the channel", db_path=self.db,
+            )
+        authorized = trade_outbox.authorize_uncertain_retry(
+            9002, item["id"], "I_CONFIRMED_NOT_SENT",
+            "Inspected the private test channel; no message exists",
+            db_path=self.db,
+        )
+        self.assertEqual(authorized["status"], "retryable")
+
+        retry = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+        self.assertEqual([row["id"] for row in retry], [item["id"]])
+        message_id = self.telegram.send_message(retry[0])
+        self.assertTrue(trade_outbox.mark_sent(
+            item["id"], retry[0]["claim_token"], message_id, db_path=self.db
+        ))
+        saved = trade_outbox.get_notification(item["id"], db_path=self.db)
+        self.assertEqual(saved["status"], "sent")
+        self.assertEqual(saved["telegram_message_id"], message_id)
+        self.assertEqual(len(self.telegram.accepted), 1)
+        with admin_database.connect(self.db) as conn:
+            pointer = conn.execute(
+                "SELECT entry_message_id FROM trade_publications WHERE trade_id=? AND channel_type='vip'",
+                (trade_id,),
+            ).fetchone()
+        self.assertEqual(pointer["entry_message_id"], message_id)
+
+
 if __name__ == "__main__":
     unittest.main()
