@@ -321,3 +321,21 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Regression coverage verifies that payment audit details do not contain the TXID, Telegram ID field, or sender/receiver wallet addresses.
 - Necessary payment verification fields (TXID, sender/receiver addresses, token contract, amount, and chain metadata) remain in the payment request record for owner reconciliation and accounting; this change does not erase the underlying transaction record.
 - A documented data-retention schedule, deletion/erasure workflow subject to applicable recordkeeping obligations, encrypted/off-host backup policy, and access-log review remain outstanding before production use. No retention period has been invented or applied.
+
+
+### 21. Remaining audit-log privacy hardening
+
+- Customer identifiers are no longer duplicated in user-block audit details; the event retains the action and boolean outcome while its target ID is redacted.
+- Payment rejection audit details now record only whether a reason was supplied; the authoritative payment request retains the rejection reason for reconciliation.
+- Subscription extension/cancellation audit details no longer copy Telegram IDs or free-form reason text. Subscription IDs, state transitions, and timestamps remain available for operational traceability.
+- Automated subscription-expiry audit details omit the Telegram ID.
+- Chain-verification audit details use the validated, bounded chain-status value rather than the raw provider input.
+- The owner console no longer displays raw worker/provider exception text or raw `last_error` values in Telegram. It displays a generic instruction to inspect protected operational logs instead.
+- Regression tests cover audit minimization and owner-console error redaction. These changes do not implement log retention or a deletion workflow.
+
+### 22. Retention, erasure, backups, and repository protection
+
+- Added `docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md` as a design-only plan covering data classes, retention decisions, erasure workflow, encrypted off-host backup architecture, and release gates. No retention duration was invented; no deletion, encryption, or off-host job was enabled.
+- Added `docs/security/BRANCH_PROTECTION_BASELINE.md` with recommended `main` and development-branch rules and manual verification steps.
+- Branch protection remains disabled according to the latest recorded repository review. The connected GitHub actions do not expose branch-protection/ruleset controls, so it has not been enabled or independently verified in this workflow.
+- Backups remain plaintext and local. Encrypted off-host storage, separate key custody, retention/lifecycle controls, and a real restore drill remain release blockers.
