@@ -58,7 +58,7 @@ class VipMembershipTests(unittest.TestCase):
         self.tmp.cleanup()
 
 
-    def test_link_created_action_is_not_reclaimed_before_lease_expires(self):
+    def test_expired_link_created_lease_becomes_uncertain_and_is_not_reclaimed(self):
         claimed=vip_membership.claim_next_action(db_path=self.db,lease_seconds=90)
         self.assertIsNotNone(claimed)
         future=(datetime.now(timezone.utc)+timedelta(seconds=120)).isoformat()
@@ -71,10 +71,12 @@ class VipMembershipTests(unittest.TestCase):
         with admin_database.connect(self.db) as conn:
             conn.execute("UPDATE vip_membership_actions SET lease_until_utc=? WHERE id=?",
                 (past,claimed["id"]))
-        retry=vip_membership.claim_next_action(db_path=self.db)
-        self.assertIsNotNone(retry)
-        self.assertEqual(retry["id"],claimed["id"])
-        self.assertEqual(retry["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
+        self.assertIsNone(vip_membership.claim_next_action(db_path=self.db))
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,last_error FROM vip_membership_actions WHERE id=?",
+                (claimed["id"],)).fetchone()
+        self.assertEqual(action["status"],"uncertain")
+        self.assertIn("outcome unknown",action["last_error"])
 
 
     def test_future_subscription_invite_is_deferred_until_start(self):
@@ -176,6 +178,44 @@ class VipMembershipTests(unittest.TestCase):
         self.assertFalse(asyncio.run(vip_membership.handle_chat_join_request(wrong,context,db_path=self.db)))
         names=[name for name,_ in bot.calls]
         self.assertIn("approve",names); self.assertIn("decline",names); self.assertIn("revoke",names)
+
+    def test_cancellation_during_join_approval_queues_post_approval_removal(self):
+        invite="https://t.me/+RACE_TEST_LINK"
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""INSERT INTO vip_memberships(
+                telegram_id,subscription_id,invite_link,invite_expires_at_utc,status
+            ) VALUES(7001,?,?,?,'pending_invite')""",
+                (self.subscription_id,invite,
+                 (datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()))
+        class CancellingApprovalBot(FakeBot):
+            async def approve_chat_join_request(inner,**kwargs):
+                await super(CancellingApprovalBot,inner).approve_chat_join_request(**kwargs)
+                with admin_database.connect(self.db) as conn:
+                    conn.execute("UPDATE subscriptions SET status='cancelled' WHERE id=?",
+                        (self.subscription_id,))
+                    conn.execute("""INSERT OR IGNORE INTO vip_membership_actions(
+                        action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+                    ) VALUES(?,?,?,'remove_member','pending',?)""",
+                        (f"vip:{self.subscription_id}:cancel_remove_member",
+                         self.subscription_id,7001,datetime.now(timezone.utc).isoformat()))
+        bot=CancellingApprovalBot()
+        update=SimpleNamespace(chat_join_request=SimpleNamespace(
+            chat=SimpleNamespace(id=int(vip_membership._channel_id())),
+            from_user=SimpleNamespace(id=7001),
+            invite_link=SimpleNamespace(invite_link=invite)))
+        context=SimpleNamespace(bot=bot)
+        accepted=asyncio.run(vip_membership.handle_chat_join_request(
+            update,context,db_path=self.db))
+        self.assertFalse(accepted)
+        with admin_database.connect(self.db) as conn:
+            member=conn.execute("SELECT status FROM vip_memberships WHERE telegram_id=7001").fetchone()
+            removals=conn.execute("""SELECT COUNT(*) AS total FROM vip_membership_actions
+                WHERE telegram_id=7001 AND action_type='remove_member'
+                  AND status IN ('pending','sending','retryable')""").fetchone()["total"]
+        self.assertEqual(member["status"],"manual_review")
+        self.assertGreaterEqual(removals,1)
+        self.assertIn("approve",[name for name,_ in bot.calls])
+        self.assertIn("revoke",[name for name,_ in bot.calls])
 
     def test_expiry_removal_bans_then_unbans(self):
         with admin_database.connect(self.db) as conn:
