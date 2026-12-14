@@ -79,6 +79,20 @@ class VipMembershipTests(unittest.TestCase):
         self.assertIn("outcome unknown",action["last_error"])
 
 
+    def test_expired_sending_invite_with_known_link_becomes_uncertain(self):
+        claimed=vip_membership.claim_next_action(db_path=self.db)
+        self.assertIsNotNone(claimed)
+        past=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
+        with admin_database.connect(self.db) as conn:
+            conn.execute("""UPDATE vip_membership_actions SET invite_link=?,lease_until_utc=?
+                WHERE id=?""",("https://t.me/+KNOWN_LINK",past,claimed["id"]))
+        self.assertIsNone(vip_membership.claim_next_action(db_path=self.db))
+        with admin_database.connect(self.db) as conn:
+            row=conn.execute("SELECT status,last_error FROM vip_membership_actions WHERE id=?",
+                (claimed["id"],)).fetchone()
+        self.assertEqual(row["status"],"uncertain")
+        self.assertIn("outcome unknown",row["last_error"])
+
     def test_future_subscription_invite_is_deferred_until_start(self):
         future=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
         with admin_database.connect(self.db) as conn:
@@ -213,7 +227,7 @@ class VipMembershipTests(unittest.TestCase):
                 WHERE telegram_id=7001 AND action_type='remove_member'
                   AND status IN ('pending','sending','retryable')""").fetchone()["total"]
         self.assertEqual(member["status"],"manual_review")
-        self.assertGreaterEqual(removals,1)
+        self.assertEqual(removals,1)
         self.assertIn("approve",[name for name,_ in bot.calls])
         self.assertIn("revoke",[name for name,_ in bot.calls])
 
