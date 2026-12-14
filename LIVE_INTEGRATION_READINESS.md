@@ -438,8 +438,9 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Defense-in-depth review found that the report/VIP persistence helpers trusted their internal caller to pass an already-redacted error string. The current worker call sites did so, but the persistence boundary itself did not enforce that contract.
 - `report_scheduler.py` now persists only a whitelisted exception class paired with a fixed generic report-delivery description, or a fixed generic fallback. It never stores arbitrary caller-supplied error text.
 - `vip_membership.py` applies the same rule to uncertain, retryable, and terminal membership-action error fields. Only known exception classes from expected operation prefixes are retained; all other values become a fixed generic label.
-- Added regression tests that pass simulated authorization/header/provider-response secrets directly to the persistence helpers and verify that no supplied sensitive text is stored.
-- Latest code/test head **3a0ba468a51ff1d7e6656d8d39ee5aa5e7318406**: GitHub Actions push run **49224183159** and PR run **49224188968** both passed compile and unit tests on Python 3.10, 3.11, and 3.12.
+- `trade_outbox.py` now enforces the same persistence-boundary rule for retryable, uncertain, and dead trade notifications; raw caller-supplied text cannot be written to `last_error`.
+- Added regression tests that pass simulated authorization/header/provider-response secrets directly to all three persistence helpers and verify that no supplied sensitive text is stored.
+- Latest validation is pending for the newest trade-outbox hardening commit; previous report/VIP helper validation passed on Python 3.10, 3.11, and 3.12.
 - These are isolated unit tests; no Telegram account, production database, or FadeHost process was used.
 
 ### 34. Payment, referral, trade, and admin audit review
