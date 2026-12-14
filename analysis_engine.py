@@ -259,6 +259,88 @@ def calculate_risk_levels(entry, atr, direction):
     return stop_loss, targets, stop_distance
 
 
+def calculate_rsi_series(values, period=14):
+    """Return RSI values aligned to input indices using the same Wilder seed as calculate_rsi."""
+    if len(values) <= period:
+        return [None] * len(values)
+    gains=[]
+    losses=[]
+    for i in range(1,len(values)):
+        change=float(values[i])-float(values[i-1])
+        gains.append(max(change,0.0))
+        losses.append(max(-change,0.0))
+    avg_gain=sum(gains[:period])/period
+    avg_loss=sum(losses[:period])/period
+    result=[None] * len(values)
+
+    def _value(gain,loss):
+        if loss==0:
+            return 100.0
+        if gain==0:
+            return 0.0
+        rs=gain/loss
+        return 100.0-(100.0/(1.0+rs))
+
+    result[period]=_value(avg_gain,avg_loss)
+    for i in range(period,len(gains)):
+        avg_gain=(avg_gain*(period-1)+gains[i])/period
+        avg_loss=(avg_loss*(period-1)+losses[i])/period
+        result[i+1]=_value(avg_gain,avg_loss)
+    return result
+
+
+def calculate_rsi_divergence(candles, rsi_values, lookback=60, pivot_span=3):
+    """Detect confirmed regular/hidden RSI divergence from the two latest pivots.
+
+    This is diagnostic metadata only; it does not independently create or
+    suppress a trade signal. Entry behavior remains unchanged pending backtests.
+    """
+    result={
+        "regular_bullish":False,
+        "hidden_bullish":False,
+        "regular_bearish":False,
+        "hidden_bearish":False,
+    }
+    if (not isinstance(candles,list) or not isinstance(rsi_values,list)
+            or len(candles)!=len(rsi_values)
+            or type(lookback) is not int or lookback<10
+            or type(pivot_span) is not int or pivot_span<1
+            or len(candles)<(pivot_span*2+3)):
+        return result
+
+    start=max(pivot_span,len(candles)-lookback)
+    stop=len(candles)-pivot_span
+    lows=[]
+    highs=[]
+    for i in range(start,stop):
+        try:
+            low=float(candles[i]["low"])
+            high=float(candles[i]["high"])
+            rsi=None if rsi_values[i] is None else float(rsi_values[i])
+            left_lows=[float(candles[j]["low"]) for j in range(i-pivot_span,i)]
+            right_lows=[float(candles[j]["low"]) for j in range(i+1,i+pivot_span+1)]
+            left_highs=[float(candles[j]["high"]) for j in range(i-pivot_span,i)]
+            right_highs=[float(candles[j]["high"]) for j in range(i+1,i+pivot_span+1)]
+        except (KeyError,TypeError,ValueError,OverflowError):
+            continue
+        if rsi is None or not (0<=rsi<=100):
+            continue
+        if low<=min(left_lows) and low<min(right_lows):
+            lows.append((i,low,rsi))
+        if high>=max(left_highs) and high>max(right_highs):
+            highs.append((i,high,rsi))
+
+    if len(lows)>=2:
+        previous,current=lows[-2],lows[-1]
+        result["regular_bullish"]=current[1]<previous[1] and current[2]>previous[2]
+        result["hidden_bullish"]=current[1]>previous[1] and current[2]<previous[2]
+    if len(highs)>=2:
+        previous,current=highs[-2],highs[-1]
+        result["regular_bearish"]=current[1]>previous[1] and current[2]<previous[2]
+        result["hidden_bearish"]=current[1]<previous[1] and current[2]>previous[2]
+    return result
+
+
 def analyze_gold(candles):
 
     if len(candles) < 200:
@@ -280,6 +362,8 @@ def analyze_gold(candles):
     ema200 = calculate_ema(closes, 200)
 
     rsi = calculate_rsi(closes)
+    rsi_series = calculate_rsi_series(closes)
+    rsi_divergence = calculate_rsi_divergence(candles,rsi_series)
     atr = calculate_atr(candles)
     adx_data = calculate_adx(candles, ADX_PERIOD)
 
@@ -333,6 +417,7 @@ def analyze_gold(candles):
         "plus_di": round(plus_di, 2),
         "minus_di": round(minus_di, 2),
         "rsi": round(rsi, 2),
+        "rsi_divergence": rsi_divergence,
         "atr": round(atr, 3),
         "ema9": round(ema9, 2),
         "ema21": round(ema21, 2),
