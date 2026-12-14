@@ -54,6 +54,11 @@ class MinuteCandleBuilderTests(unittest.TestCase):
             self.builder.ingest({"symbol":"XAUUSD","timestamp":"2026-12-14T10:00:00Z",
                                  "bid":2,"ask":1,"mid":1.5})
 
+    def test_configured_symbol_is_preserved_in_candles(self):
+        builder=MinuteCandleBuilder("xauusd")
+        result=builder.ingest(tick("2026-12-14T10:00:00Z", symbol="XAUUSD"))
+        self.assertEqual(result["candle"]["symbol"],"XAUUSD")
+
     def test_flush_is_idempotent_and_clears_state(self):
         self.builder.ingest(tick("2026-12-14T10:00:00Z"))
         self.assertIsNotNone(self.builder.flush())
