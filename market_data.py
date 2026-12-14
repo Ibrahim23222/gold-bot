@@ -30,10 +30,10 @@ async def run_feed():
                 "TICK | time=%s | bid=%.3f | ask=%.3f | mid=%.3f",
                 output["received_at"], output["bid"], output["ask"], output["mid"]
             )
-        except (KeyError, TypeError, ValueError, IndexError):
-            logging.exception("Invalid gold tick")
-        except Exception:
-            logging.exception("Unexpected tick processing error")
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            logging.error("Invalid gold tick; error_type=%s", type(exc).__name__)
+        except Exception as exc:
+            logging.error("Unexpected tick processing error; error_type=%s", type(exc).__name__)
 
     client.on("ReceiveTick", on_tick)
     client.on_open(lambda: client.send("Subscribe", [[SYMBOL]]))
@@ -48,8 +48,8 @@ async def main():
             logging.warning("Connection closed. Reconnecting...")
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logging.exception("Market data connection failed")
+        except Exception as exc:
+            logging.error("Market data connection failed; error_type=%s", type(exc).__name__)
         await asyncio.sleep(5)
 
 
