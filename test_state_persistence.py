@@ -52,12 +52,19 @@ class AtomicStatePersistenceTests(unittest.TestCase):
         marker.unlink()
         state_persistence.ensure_no_failure_marker(str(self.path))
 
-    def test_failure_marker_write_is_atomic_json(self):
-        state_persistence.write_failure_marker(str(self.path), "uncertain state")
+    def test_failure_marker_write_is_atomic_json_and_redacts_reason(self):
+        state_persistence.write_failure_marker(
+            str(self.path), "Authorization: Bearer TEST_SECRET / private path"
+        )
         marker = state_persistence.failure_marker_path(str(self.path))
         payload = json.loads(marker.read_text(encoding="utf-8"))
         self.assertEqual(payload["status"], "PERSISTENCE_FAILURE")
-        self.assertIn("uncertain state", payload["reason"])
+        self.assertEqual(
+            payload["reason"],
+            "Trading halted; owner reconciliation is required",
+        )
+        self.assertNotIn("TEST_SECRET", marker.read_text(encoding="utf-8"))
+        self.assertNotIn("Authorization", marker.read_text(encoding="utf-8"))
 
     def test_guard_latches_after_first_failure_and_never_resets(self):
         guard = state_persistence.TradingPersistenceGuard()
