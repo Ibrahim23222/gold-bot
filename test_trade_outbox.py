@@ -108,9 +108,12 @@ class TradeOutboxTests(unittest.TestCase):
         self.assertEqual(updated["telegram_message_id"], 777)
         with admin_database.connect(self.db) as conn:
             audit = conn.execute(
-                "SELECT action FROM admin_logs WHERE target_id=?", (str(row["id"]),)
+                "SELECT action,details FROM admin_logs WHERE target_id=?", (str(row["id"]),)
             ).fetchone()
         self.assertEqual(audit["action"], "uncertain_notification_confirmed_sent")
+        details=__import__("json").loads(audit["details"])
+        self.assertTrue(details["telegram_message_id_recorded"])
+        self.assertNotIn("telegram_message_id",details)
 
 
     def test_owner_reconciliation_of_entry_restores_publication_pointer(self):
@@ -192,7 +195,12 @@ class TradeOutboxTests(unittest.TestCase):
             db_path=self.db,
         )
         self.assertEqual(updated["status"], "retryable")
-        self.assertIn("Owner-authorized retry", updated["last_error"])
+        self.assertEqual(updated["last_error"], "Owner authorized retry after manual inspection")
+        with admin_database.connect(self.db) as conn:
+            audit=conn.execute("SELECT details FROM admin_logs WHERE target_id=?",(str(row["id"]),)).fetchone()
+        details=__import__("json").loads(audit["details"])
+        self.assertTrue(details["reason_recorded"])
+        self.assertNotIn("Manually checked VIP channel",audit["details"])
 
     def test_owner_cannot_reconcile_non_uncertain_notification(self):
         row = trade_outbox.enqueue_notification(
