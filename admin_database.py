@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def get_db_path() -> str:
@@ -308,6 +308,40 @@ CREATE TABLE IF NOT EXISTS trade_notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_trade_notifications_delivery
     ON trade_notifications(status, available_at_utc, lease_until_utc);
+
+CREATE TABLE IF NOT EXISTS vip_memberships (
+    telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id),
+    subscription_id INTEGER NOT NULL REFERENCES subscriptions(id),
+    invite_link TEXT UNIQUE,
+    invite_expires_at_utc TEXT,
+    status TEXT NOT NULL DEFAULT 'pending_invite'
+        CHECK (status IN ('pending_invite','joined','removed','manual_review')),
+    joined_at_utc TEXT,
+    removed_at_utc TEXT,
+    last_error TEXT,
+    updated_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS vip_membership_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action_key TEXT NOT NULL UNIQUE,
+    subscription_id INTEGER NOT NULL REFERENCES subscriptions(id),
+    telegram_id INTEGER NOT NULL REFERENCES users(telegram_id),
+    action_type TEXT NOT NULL CHECK (action_type IN ('create_invite','remove_member')),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','sending','link_created','retryable','uncertain','done','dead')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    available_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    lease_until_utc TEXT,
+    claim_token TEXT,
+    invite_link TEXT,
+    invite_expires_at_utc TEXT,
+    last_error TEXT,
+    created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    completed_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_vip_membership_actions_delivery
+    ON vip_membership_actions(status,available_at_utc,lease_until_utc);
 
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
