@@ -245,7 +245,7 @@ def set_user_blocked(admin_telegram_id,telegram_id,blocked):
         begin_write_transaction(c); require_admin(c,admin_telegram_id,True)
         cur=c.execute("UPDATE users SET is_blocked=?,updated_at=? WHERE telegram_id=?",(1 if blocked else 0,utc_now_string(),positive_int(telegram_id, "Telegram ID")))
         if cur.rowcount!=1: raise ValueError("User not found.")
-        log_action(c,admin_telegram_id,"user_block_status_changed","user",telegram_id,{"is_blocked":bool(blocked)})
+        log_action(c,admin_telegram_id,"user_block_status_changed","user","redacted",{"is_blocked":bool(blocked)})
     return True
 
 # ----------------------------- payment requests -----------------------------
@@ -405,7 +405,7 @@ def record_chain_verification(integration_secret,payment_request_id,verification
         if cur.rowcount!=1: raise ValueError("Verification result could not be saved safely.")
         log_action(c,actor,"chain_verification_attempt","payment_request",rid,{
           "actor_type":"authenticated_tron_integration","verification_source":input_source,
-          "input_chain_status":input_chain_status,"evaluation_status":evaluation_status,
+          "input_chain_status":stored_chain,"evaluation_status":evaluation_status,
           "payment_status":payment_status,"success":success,"errors":errors,
           "token_contract":contract or None,"is_solidified":solidified,"block_number":block_no,
           "verified_at_set":success})
@@ -510,7 +510,7 @@ def reject_payment(admin_telegram_id,payment_request_id,reason):
             if released.rowcount:
                 c.execute("UPDATE referral_rewards SET redeemed_at_utc=NULL WHERE id=? AND redeemed_at_utc IS NOT NULL",
                     (req["referral_reward_id"],))
-        log_action(c,admin_telegram_id,"payment_rejected","payment_request",payment_request_id,{"reason":reason})
+        log_action(c,admin_telegram_id,"payment_rejected","payment_request",payment_request_id,{"reason_recorded":bool(reason)})
     return True
 
 # ----------------------------- subscriptions --------------------------------
@@ -564,7 +564,6 @@ def expire_subscriptions(db_path: Optional[str]=None):
                 sub["id"],
                 {
                     "actor_type": "system",
-                    "telegram_id": sub["telegram_id"],
                     "previous_status": "active",
                     "new_status": "expired",
                     "starts_at_utc": sub["starts_at_utc"],
@@ -673,7 +672,7 @@ def extend_subscription(admin_telegram_id,subscription_id,extra_days,reason):
                 action_key,subscription_id,telegram_id,action_type,status,available_at_utc
             ) VALUES(?,?,?,'create_invite','pending',?)""",
                 (action_key,sid,uid,now.isoformat()))
-        log_action(c,admin_telegram_id,"subscription_extended","subscription",sid,{"telegram_id":uid,"previous_status":status,"old_starts_at_utc":old_start.isoformat(),"new_starts_at_utc":new_start.isoformat(),"old_ends_at_utc":old_end.isoformat(),"new_ends_at_utc":new_end.isoformat(),"extra_days":extra_days,"reason":reason})
+        log_action(c,admin_telegram_id,"subscription_extended","subscription",sid,{"previous_status":status,"old_starts_at_utc":old_start.isoformat(),"new_starts_at_utc":new_start.isoformat(),"old_ends_at_utc":old_end.isoformat(),"new_ends_at_utc":new_end.isoformat(),"extra_days":extra_days,"reason_recorded":bool(reason)})
     return {"success":True,"subscription_id":sid,"old_ends_at_utc":old_end.isoformat(),"new_ends_at_utc":new_end.isoformat(),"extra_days":extra_days}
 def cancel_subscription(admin_telegram_id,subscription_id,reason):
     reason=bounded_text(reason, "cancellation reason", 500)
@@ -697,7 +696,7 @@ def cancel_subscription(admin_telegram_id,subscription_id,reason):
             action_key,subscription_id,telegram_id,action_type,status,available_at_utc
         ) VALUES(?,?,?,'remove_member','pending',?)""",
             (f"vip:{subscription_id}:cancel_remove_member",subscription_id,int(sub["telegram_id"]),now))
-        log_action(c,admin_telegram_id,"subscription_cancelled","subscription",subscription_id,{"telegram_id":sub["telegram_id"],"previous_status":sub["status"],"previous_ends_at_utc":sub["ends_at_utc"],"reason":reason})
+        log_action(c,admin_telegram_id,"subscription_cancelled","subscription",subscription_id,{"previous_status":sub["status"],"previous_ends_at_utc":sub["ends_at_utc"],"reason_recorded":bool(reason)})
     return True
 
 # ----------------------------- dashboard ------------------------------------
