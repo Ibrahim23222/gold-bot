@@ -312,3 +312,12 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 
 - The isolated admin SQLite connector now refuses a symlink database path and applies mode `0600` to the database file on each connection; regression tests verify both new-file and existing-file permission handling.
 - These application-level file modes do not replace host account isolation, filesystem encryption, or access controls on the host's `/data` volume. The admin database remains isolated and is not connected to the live bot.
+
+
+### 20. Payment and referral audit-log data minimization
+
+- The payment-confirmation audit event no longer duplicates the customer's Telegram ID or full TXID; the payment request remains the authoritative record for reconciliation.
+- The referral-reward audit event records the reward count and discount percentage without copying both beneficiaries' Telegram IDs into free-form audit details.
+- Regression coverage verifies that payment audit details do not contain the TXID, Telegram ID field, or sender/receiver wallet addresses.
+- Necessary payment verification fields (TXID, sender/receiver addresses, token contract, amount, and chain metadata) remain in the payment request record for owner reconciliation and accounting; this change does not erase the underlying transaction record.
+- A documented data-retention schedule, deletion/erasure workflow subject to applicable recordkeeping obligations, encrypted/off-host backup policy, and access-log review remain outstanding before production use. No retention period has been invented or applied.
