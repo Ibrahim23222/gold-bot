@@ -1,6 +1,6 @@
 # Data Retention, Erasure, and Backup Protection Plan
 
-Status: design-only. This document does not enable deletion, encryption, backup upload, or production jobs.
+Status: design-only. The owner-approved retention schedule is `docs/operations/DATA_RETENTION_AND_DELETION_POLICY.md` version 1.1 (2026-12-14). This implementation plan does not enable deletion, encryption, backup upload, or production jobs.
 
 ## 1. Current state
 
@@ -16,23 +16,25 @@ Status: design-only. This document does not enable deletion, encryption, backup 
 - The trade ledger also stores `trade_events.details_json`, `trades.close_reason`, and Telegram publication message IDs. These are trading/operational records, not customer support notes; keep details limited to fixed trading metadata and bounded close reasons, never put customer identifiers, payment evidence, invite URLs, secrets, or free-form customer text in them.
 - Audit details have been minimized in the development branch: payment confirmation does not duplicate TXID or customer Telegram ID; referral reward events do not duplicate beneficiary IDs; discount-code creation records that a code was created without duplicating the redeemable code; user block events redact the customer ID; payment rejection and subscription events record that a reason was supplied without copying the free-form reason into audit details. Audit actor IDs and some admin-target IDs remain for operator accountability and must be included in the approved retention schedule.
 - Local backup files are currently plaintext. Local file permissions and integrity checks do not provide encryption, off-host disaster recovery, or protection from a compromised host administrator.
-- No retention durations are configured or assumed by this plan.
+- Retention durations are approved in policy v1.1, but they are not enforced by code. The class-to-table/column mapping below must be completed and reviewed before any scheduler or erasure job is enabled.
 
 ## 2. Data classes and retention decision required
 
-| Data class | Examples | Proposed handling | Retention decision |
-| --- | --- | --- | --- |
-| Account/profile | Telegram ID, username, first/last name, blocked status | Collect only fields needed for account support and subscription delivery; remove or anonymize when no longer needed and no active entitlement or hold remains | Owner/accounting/legal review required |
-| Payment evidence | TXID, sender/receiver addresses, amount, contract, chain status, timestamps, receiver snapshot, bounded rejection reason | Preserve minimum payment evidence; prefer structured rejection codes over free text where possible; do not place secrets or unnecessary personal details in rejection_reason | Must be set with qualified local advice before production |
-| Subscription/access | Package, start/end, status, VIP membership action | Retain while access is active and for the approved post-expiry dispute/accounting window | Owner decision required |
-| Audit/security events | Actor, action, internal target, timestamp, limited reason metadata | Hash-chained for application-level tamper detection; not database-enforced immutable. Avoid copying customer identifiers, secrets, TXIDs, wallet addresses, or free-form user content into details | Set a review window; do not silently delete security evidence |
-| Delivery/operational records | Outbox text, Telegram message IDs, retry/error states | Keep only as long as required for reconciliation, reliability analysis, and incident review; redact provider error strings before display | Owner decision required |
-| Trade ledger/events | Signal levels, event type, `details_json`, close reason, channel publication message IDs | Keep only for performance reporting, trade dispute/reconciliation, and audit needs; use fixed/bounded trading metadata and exclude customer/payment content | Owner decision required |
-| Admin identity/access | Admin Telegram IDs, roles, activation state, added_by | Keep only for access control and operator accountability; deactivate/remove promptly when access ends | Owner decision required |
-| VIP access links/actions | Invite URLs, customer ID, subscription/action state, expiry and delivery status | Treat invite URLs as bearer-like; restrict reads, never log/copy to audit, revoke when no longer valid | Owner decision required |
-| Discounts/referrals | Redeemable codes, referrer/beneficiary IDs, redemption and reward rows | Keep minimum data needed for one-use enforcement, dispute handling, and subscription/payment reconciliation | Owner decision required |
-| Application configuration | TRON receiving address, setting key, update actor/time | Retain current value and limited change history only as operationally needed; never store private keys or service tokens | Owner decision required |
-| Secrets | Bot token, integration/bootstrap secrets, backup encryption keys | Never store in database, source control, logs, or backup metadata; use a dedicated secret manager/environment injection | Rotate on exposure and on a documented schedule |
+| Data class | Examples | Approved policy mapping / remaining implementation work |
+| --- | --- | --- |
+| Account/profile | Telegram ID, username, first/last name, blocked status | Retain while subscription is active; remove unnecessary personal data or anonymize within 6 months after expiry, subject to holds and recordkeeping obligations. Map each profile column before enabling deletion. |
+| Payment evidence | TXID, sender/receiver addresses, amount, contract, chain status, timestamps, receiver snapshot, rejection reason | Incomplete/rejected requests: 6 months after closure. TXID/payment/accounting/tax evidence: applicable statutory period; at least 6 years where Saudi tax-record rules apply, or longer if required. Confirm the applicable basis with qualified local advice before deletion. |
+| Subscription/access | Package, start/end, status, VIP membership action | Account/subscription data remains while active; unnecessary personal data is removed/anonymized within 6 months after expiry. VIP membership logs: 12 months after expiry. |
+| Audit/security events | Actor, action, internal target, timestamp, limited reason metadata | 12 months under policy v1.1. Map audit rows/fields and implement deletion only with a tested legal-hold and payment-evidence exception workflow. |
+| System error logs | Sanitized application error records | 45 days under policy v1.1. No automatic log deletion is currently enabled. |
+| Delivery/operational records | Outbox text, Telegram message IDs, retry/error states | The approved policy does not yet specify a distinct duration for rendered trade notifications or message IDs. Owner decision and table/column mapping remain required; do not assume the 45-day error-log period applies to trade records. |
+| Trade ledger/events | Signal levels, event type, `details_json`, close reason, channel publication message IDs | No separate duration is approved yet. Keep fixed/bounded trading metadata only; owner must decide the period and any dispute/performance-reporting exception before erasure code is written. |
+| Admin identity/access | Admin Telegram IDs, roles, activation state, added_by | Remove/deactivate access promptly when authorization ends. The retention period for historical admin identity records needs explicit table-level mapping; audit events follow the 12-month policy unless a hold applies. |
+| VIP access links/actions | Invite URLs, customer ID, subscription/action state, expiry and delivery status | Invite URLs are bearer-like and must be revoked immediately on use, cancellation, or expiry. VIP membership logs: 12 months after subscription expiry. |
+| Discounts/referrals | Redeemable codes, referrer/beneficiary IDs, redemption and reward rows | 12 months after use or expiry under policy v1.1; map code, redemption, and beneficiary columns before deletion. |
+| Application configuration | TRON receiving address, setting key, update actor/time | No specific duration is approved. Retain only current routing configuration and necessary change evidence; never store private keys or service tokens. |
+| Backups | SQLite copies and off-host copies | 15-day target only after secure, encrypted, restorable backups exist. Current local backups are plaintext; no production retention job is active. |
+| Secrets | Bot token, integration/bootstrap secrets, backup encryption keys | Never store in database, source control, logs, or backup metadata; use a dedicated secret manager/environment injection and rotate on exposure. |
 
 ## 3. Erasure workflow — not implemented
 
@@ -46,7 +48,7 @@ Status: design-only. This document does not enable deletion, encryption, backup 
 8. Propagate deletion/anonymization to backups according to their lifecycle. If immediate selective deletion from immutable backups is impractical, document the backup expiry window and prevent restoration from reintroducing erased data without replaying the erasure ledger.
 9. Record completion and any retained categories with the reason and approved retention basis.
 
-No automated erasure endpoint or retention scheduler may be enabled until the owner approves a table-by-table retention schedule and a qualified review confirms the applicable obligations.
+No automated erasure endpoint or retention scheduler may be enabled until policy v1.1 is mapped to concrete tables/columns, unresolved trade/admin/configuration categories are decided, a qualified review confirms applicable obligations, and dry-run, legal-hold, referential-integrity, backup-expiry, and restore tests pass.
 
 ## 4. Encrypted off-host backup target architecture — not implemented
 
@@ -61,8 +63,8 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 
 ## 5. Release gates
 
-- Approved retention schedule by data class and recordkeeping basis.
-- Approved erasure and legal-hold process with dry-run and rollback tests.
+- Map the owner-approved policy v1.1 to every table/column and resolve categories without an approved duration.
+- Implement and test the erasure/legal-hold workflow, including dry-run, payment-record exceptions, rollback, and restore verification.
 - Encrypted off-host backup implementation with separate key custody.
 - Successful isolated restore drill and reconciliation report.
 - Monitoring for backup age, upload failures, integrity failures, and restore readiness.
@@ -74,7 +76,7 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - Schema v11 adds a SHA-256 hash chain over the ordered audit record fields and provides an integrity-check function. New audit writes append through the chain helper and refuse to append if the latest record's own hash is invalid.
 - The integrity checker validates the complete chain and reports the first broken record. This detects ordinary row edits, deletions, insertions, and reordering that do not also rebuild the chain.
 - This is application-level tamper evidence, not tamper-proof storage. A privileged actor with direct database access can rewrite the entire chain. No external signed checkpoint or off-host immutable anchor exists yet.
-- SQLite requires hash metadata on new audit inserts and prevents rewriting the two hash-link columns. Updates to the underlying event fields and DELETE remain possible so an approved erasure/retention workflow is not blocked. A hard append-only rule could conflict with approved erasure, retention expiry, correction, or legal-hold workflows. Do not add those triggers until the owner approves the table-by-table retention and erasure policy.
+- SQLite requires hash metadata on new audit inserts and prevents rewriting the two hash-link columns. Updates to the underlying event fields and DELETE remain possible so an approved erasure/retention workflow is not blocked. A hard append-only rule could conflict with approved erasure, retention expiry, correction, or legal-hold workflows. Do not add those triggers until the approved class-level policy is mapped to tables/columns and the owner approves the resulting erasure/retention implementation.
 - The initial v11 migration hashes existing rows as a baseline. It cannot prove that historical rows were not altered before migration.
 - Provider-supplied verification labels are normalized before storage: unknown chain-status/source text is not retained, and non-official contract strings are not copied into payment or audit records.
 
@@ -85,7 +87,7 @@ No automated erasure endpoint or retention scheduler may be enabled until the ow
 - The checkpoint should be signed by a key held outside the application host (preferably a managed signing service or hardware-backed key). The signing key must never be stored in SQLite, GitHub source, application logs, or the same backup volume.
 - Store signed checkpoints in a separate security account or immutable object store with independent credentials, versioning, and access alerts. Application credentials should be write-only for checkpoint creation and must not be able to rewrite or delete prior checkpoints.
 - Verification should compare the current database chain head with the latest signed checkpoint and verify checkpoint signature/key version. A restore should verify both the checkpoint and all audit records after it.
-- Checkpoint frequency, signing provider, retention, legal hold, and incident response must be approved before implementation. No provider, key, schedule, or upload integration is configured by this document.
+- Checkpoint frequency, signing provider, checkpoint-specific retention, legal hold, and incident response still require separate approval before implementation. No provider, key, schedule, or upload integration is configured by this document.
 
 
 ## 8. Payment evidence access boundary
