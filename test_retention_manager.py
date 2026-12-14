@@ -95,6 +95,28 @@ class RetentionManagerTests(unittest.TestCase):
             owner_telegram_id=111, hold_id=hold_id, db_path=self.db, now=self.now
         ))
 
+    def test_notification_specific_hold_preserves_sent_message_text(self):
+        notification = self.make_sent_notification(
+            "held-notification", "2026-10-01T00:00:00+00:00"
+        )
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="trade_notification",
+            scope_id=notification["id"], reason_code="investigation",
+            db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(notification["id"], plan["erase_outbox_message_text_ids"])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["outbox_message_text_erased"], 0)
+        with admin_database.connect(self.db) as conn:
+            self.assertEqual(
+                conn.execute("SELECT message_text FROM trade_notifications WHERE id=?", (notification["id"],)).fetchone()[0],
+                "private rendered signal",
+            )
+
     def test_test_apply_erases_old_sent_text_and_deletes_old_closed_trade(self):
         trade = self.close_old_trade("expired-trade")
         notification = self.make_sent_notification(
