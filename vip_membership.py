@@ -323,6 +323,9 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
 async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None) -> str:
     channel=_channel_id()
     now=_now()
+    # A block-generated removal remains authoritative even if the owner clears
+    # the block flag before this queued action reaches Telegram.
+    block_suspension=":blocked:" in str(action.get("action_key",""))
     with admin_database.connect(db_path) as conn:
         user=conn.execute("SELECT is_blocked FROM users WHERE telegram_id=?",(action["telegram_id"],)).fetchone()
         blocked=bool(user and user["is_blocked"])
@@ -331,7 +334,7 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
               AND starts_at_utc<=? AND ends_at_utc>?
             ORDER BY ends_at_utc DESC LIMIT 1""",
             (action["telegram_id"],_iso(now),_iso(now))).fetchone()
-        if active is not None and not blocked:
+        if active is not None and not blocked and not block_suspension:
             conn.execute("UPDATE vip_memberships SET subscription_id=?,updated_at_utc=? WHERE telegram_id=?",
                 (active["id"],_iso(now),action["telegram_id"]))
             cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
@@ -366,7 +369,7 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
               AND starts_at_utc<=? AND ends_at_utc>?
             ORDER BY ends_at_utc DESC LIMIT 1""",
             (action["telegram_id"],_iso(_now()),_iso(_now()))).fetchone()
-        if active is not None and not blocked:
+        if active is not None and not blocked and not block_suspension:
             conn.execute("""UPDATE vip_memberships SET status='removed',subscription_id=?,
                 removed_at_utc=?,invite_link=NULL,invite_expires_at_utc=NULL,
                 last_error='active subscription detected after removal; re-invite queued',
@@ -381,7 +384,7 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
             conn.execute("""UPDATE vip_memberships SET status='removed',removed_at_utc=?,
                 invite_link=NULL,invite_expires_at_utc=NULL,last_error=?,updated_at_utc=?
                 WHERE telegram_id=?""",
-                (_iso(_now()),"account remains blocked; VIP access suspended" if blocked else None,
+                (_iso(_now()),"owner block suspended VIP access; explicit reactivation required" if block_suspension else ("account remains blocked; VIP access suspended" if blocked else None),
                  _iso(_now()),action["telegram_id"]))
         cur=conn.execute("""UPDATE vip_membership_actions SET status='done',
             completed_at_utc=?,claim_token=NULL,lease_until_utc=NULL,last_error=?
@@ -390,7 +393,7 @@ async def _process_remove(bot: Any, action: dict, *, db_path: Optional[str]=None
              action["id"],action["claim_token"]))
         if cur.rowcount!=1:
             return "claim_lost"
-        if blocked:
+        if blocked or block_suspension:
             return "removed_blocked_account" if not revoke_failed else "removed_blocked_account_link_revoke_warning"
         return "reinvite_queued_after_race" if active is not None else "removed"
 
