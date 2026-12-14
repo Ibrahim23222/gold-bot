@@ -431,3 +431,22 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The runbook defines the fail-closed invariant, required control-plane properties, persistence-incident response, state/Telegram reconciliation, controlled release criteria, and restart-path verification tests.
 - It explicitly does not claim that FadeHost has such a control, that the control has been configured, or that any production restart path has been tested. A human-controlled platform procedure is required if the hosting platform cannot provide a durable independent gate.
 - The actual sanitized FadeHost state file remains a blocking prerequisite; no production state, migration, merge, or deployment was performed.
+
+
+### 33. Delivery error persistence hardening
+
+- Defense-in-depth review found that the report/VIP persistence helpers trusted their internal caller to pass an already-redacted error string. The current worker call sites did so, but the persistence boundary itself did not enforce that contract.
+- `report_scheduler.py` now persists only a whitelisted exception class paired with a fixed generic report-delivery description, or a fixed generic fallback. It never stores arbitrary caller-supplied error text.
+- `vip_membership.py` applies the same rule to uncertain, retryable, and terminal membership-action error fields. Only known exception classes from expected operation prefixes are retained; all other values become a fixed generic label.
+- Added regression tests that pass simulated authorization/header/provider-response secrets directly to the persistence helpers and verify that no supplied sensitive text is stored.
+- Latest code/test head **3a0ba468a51ff1d7e6656d8d39ee5aa5e7318406**: GitHub Actions push run **49224183159** and PR run **49224188968** both passed compile and unit tests on Python 3.10, 3.11, and 3.12.
+- These are isolated unit tests; no Telegram account, production database, or FadeHost process was used.
+
+### 34. Payment, referral, trade, and admin audit review
+
+- Reviewed the current admin audit call sites and delivery reconciliation audit payloads on the development branch.
+- Current payment-confirmation and referral-reward audit events avoid duplicating customer Telegram IDs, TXIDs, sender/receiver wallet addresses, or provider response bodies. The payment request remains the authoritative evidence record and still contains the chain/payment fields needed for reconciliation.
+- Subscription, block, report, VIP, and trade reconciliation events use internal target identifiers and limited decision metadata; free-form rejection/extension/cancellation reasons are not copied into audit details.
+- `admin_logs` remains append-only by application convention only. No database-enforced UPDATE/DELETE guard or immutable off-host audit archive was added because the retention and erasure policy must be approved first.
+- No retention period was invented. Payment evidence must not be deleted until the owner-approved retention basis and applicable accounting/dispute requirements are established.
+- Parent-directory ownership/mode, production host access boundaries, backup encryption, off-host retention, and actual restore behavior remain unverified release blockers.
