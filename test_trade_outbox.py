@@ -143,6 +143,43 @@ class TradeOutboxTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual((publication["entry_message_id"], publication["entry_published"]), (9876, 1))
 
+
+    def test_owner_reconciliation_publication_conflict_rolls_back_acknowledgement(self):
+        trade = trade_ledger.create_trade(
+            signal_key="reconcile-entry-conflict", direction="BUY",
+            entry_low=2000, entry_high=2002, reference_entry=2001,
+            stop_loss=1991, tp1=2011, tp2=2016, tp3=2021,
+            db_path=self.db,
+        )
+        trade_ledger.mark_published(
+            trade_id=trade["id"], channel_type="vip",
+            entry_message_id=111, db_path=self.db,
+        )
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="reconcile-entry-conflict:vip", trade_id=trade["id"],
+            channel_type="vip", notification_type="entry",
+            message_text="entry message", db_path=self.db,
+        )
+        claimed = trade_outbox.claim_notifications(db_path=self.db)[0]
+        self.assertTrue(trade_outbox.mark_uncertain(
+            row["id"], claimed["claim_token"], "response lost", db_path=self.db
+        ))
+        self.add_admin(111)
+        with self.assertRaises(ValueError):
+            trade_outbox.resolve_uncertain_as_sent(111, row["id"], 222, db_path=self.db)
+        with admin_database.connect(self.db) as conn:
+            notification = conn.execute(
+                "SELECT status,telegram_message_id FROM trade_notifications WHERE id=?",
+                (row["id"],),
+            ).fetchone()
+            publication = conn.execute(
+                """SELECT entry_message_id,entry_published FROM trade_publications
+                   WHERE trade_id=? AND channel_type='vip'""",
+                (trade["id"],),
+            ).fetchone()
+        self.assertEqual((notification["status"], notification["telegram_message_id"]), ("uncertain", None))
+        self.assertEqual((publication["entry_message_id"], publication["entry_published"]), (111, 1))
+
     def test_owner_must_explicitly_confirm_not_sent_before_retry(self):
         row = self.make_uncertain("uncertain-retry")
         self.add_admin(111)
