@@ -142,16 +142,16 @@ def create_backup(*, source_path: Optional[str] = None,
         except FileNotFoundError:
             pass
         raise
-    backups = sorted(
-        directory.glob("gold_ai_admin_v*_*.sqlite3"),
-        key=_safe_mtime_ns,
-        reverse=True,
-    )
-    for old in backups[keep:]:
-        if old.is_file() or old.is_symlink():
-            old.unlink()
+    # Never prune backups here. Current backups are plaintext and there is no
+    # encrypted off-host lifecycle or verified restore drill. The legacy
+    # keep argument remains accepted for API compatibility, but is
+    # intentionally non-operative until that lifecycle is implemented.
     _fsync_directory(directory)
-    return {"path": str(destination), **info}
+    return {
+        "path": str(destination),
+        **info,
+        "retention_pruning": "disabled_until_encrypted_backup_and_restore_drill",
+    }
 
 
 def restore_backup(*, backup_path: str, target_path: str,
