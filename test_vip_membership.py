@@ -69,6 +69,46 @@ class VipMembershipTests(unittest.TestCase):
         self.assertEqual(retry["id"],claimed["id"])
         self.assertEqual(retry["invite_link"],"https://t.me/+ONE_TIME_TEST_LINK")
 
+
+    def test_future_subscription_invite_is_deferred_until_start(self):
+        future=(datetime.now(timezone.utc)+timedelta(hours=2)).isoformat()
+        with admin_database.connect(self.db) as conn:
+            conn.execute("UPDATE subscriptions SET starts_at_utc=? WHERE id=?",(future,self.subscription_id))
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"scheduled")
+        self.assertEqual(bot.calls,[])
+        with admin_database.connect(self.db) as conn:
+            action=conn.execute("SELECT status,available_at_utc FROM vip_membership_actions").fetchone()
+        self.assertEqual(action["status"],"retryable")
+        self.assertEqual(action["available_at_utc"],future)
+
+    def test_removal_is_skipped_when_successor_subscription_is_active(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("UPDATE vip_membership_actions SET status='done' WHERE action_type='create_invite'")
+            conn.execute("""INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status)
+                VALUES(7001,'monthly',?,?,'active')""",
+                ((datetime.now(timezone.utc)-timedelta(minutes=1)).isoformat(),
+                 (datetime.now(timezone.utc)+timedelta(days=60)).isoformat()))
+            successor=conn.execute("SELECT MAX(id) AS id FROM subscriptions WHERE telegram_id=7001").fetchone()["id"]
+            conn.execute("INSERT INTO vip_memberships(telegram_id,subscription_id,status) VALUES(7001,?,'joined')",
+                (self.subscription_id,))
+            conn.execute("""INSERT INTO vip_membership_actions(
+                action_key,subscription_id,telegram_id,action_type,status,available_at_utc
+                ) VALUES(?,?,?,'remove_member','pending',?)""",
+                (f"vip:{self.subscription_id}:remove_member",self.subscription_id,7001,
+                 datetime.now(timezone.utc).isoformat()))
+        bot=FakeBot()
+        result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
+        self.assertEqual(result["outcome"],"skipped_active_subscription")
+        self.assertEqual(bot.calls,[])
+        with admin_database.connect(self.db) as conn:
+            member=conn.execute("SELECT status,subscription_id FROM vip_memberships WHERE telegram_id=7001").fetchone()
+            action=conn.execute("SELECT status FROM vip_membership_actions WHERE action_type='remove_member'").fetchone()
+        self.assertEqual(member["status"],"joined")
+        self.assertEqual(member["subscription_id"],successor)
+        self.assertEqual(action["status"],"done")
+
     def test_invite_is_join_request_and_is_sent_privately(self):
         bot=FakeBot()
         result=asyncio.run(vip_membership.process_next_action(bot,db_path=self.db))
