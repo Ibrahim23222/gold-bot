@@ -74,6 +74,44 @@ class TradeRuntimeTests(unittest.TestCase):
                 event_type="tp1_reached",message_text="exact",
                 details={"stage":1,"customer_note":"sensitive text"},db_path=self.db)
 
+    def test_finalize_supports_all_protection_and_maintenance_outcomes(self):
+        cases = (
+            ("EARLY_EXIT", "EARLY_EXIT", "early_exit"),
+            ("FRIDAY_PROTECTION", "FRIDAY_PROTECTION", "friday_protection"),
+            ("NEWS_PROTECTION", "NEWS_PROTECTION", "news_protection"),
+            ("CANCELLED_MAINTENANCE", "MAINTENANCE_CANCELLED", "maintenance_cancelled"),
+        )
+        for index, (outcome, reason, event_type) in enumerate(cases):
+            with self.subTest(outcome=outcome):
+                record = trade_runtime.create_signal_record(
+                    self.result(), f"2026-12-14T10:0{index}:00Z", "entry",
+                    public_allowed=False, db_path=self.db,
+                )
+                result = trade_runtime.finalize_trade(
+                    trade_id=record["trade"]["id"], outcome=outcome, points=2,
+                    close_price=2003, close_reason=reason,
+                    message_text="exact final template", db_path=self.db,
+                )
+                expected_status = (
+                    "cancelled_maintenance"
+                    if outcome == "CANCELLED_MAINTENANCE" else "closed"
+                )
+                self.assertEqual(result["trade"]["status"], expected_status)
+                with admin_database.connect(self.db) as conn:
+                    event = conn.execute(
+                        "SELECT event_type,details_json FROM trade_events "
+                        "WHERE trade_id=? AND event_type=?",
+                        (record["trade"]["id"], event_type),
+                    ).fetchone()
+                    queued = conn.execute(
+                        "SELECT COUNT(*) FROM trade_notifications "
+                        "WHERE trade_id=? AND notification_type='final_result'",
+                        (record["trade"]["id"],),
+                    ).fetchone()[0]
+                self.assertIsNotNone(event)
+                self.assertIn(outcome, event["details_json"])
+                self.assertEqual(queued, 2)
+
     def test_finalize_requires_controlled_close_reason_code(self):
         record=trade_runtime.create_signal_record(
             self.result(),"2026-12-14T10:00:00Z","entry",
