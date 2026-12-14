@@ -275,7 +275,7 @@ class TradeOutboxTests(unittest.TestCase):
         listed = trade_outbox.list_uncertain_notifications(111, db_path=self.db)
         self.assertEqual([item["id"] for item in listed], [row["id"]])
         self.assertEqual(listed[0]["message_text"], "original entry")
-        self.assertEqual(listed[0]["status"] if "status" in listed[0] else "uncertain", "uncertain")
+        self.assertEqual(listed[0]["status"], "uncertain")
 
     def test_uncertain_notification_list_rejects_invalid_limits(self):
         self.add_admin(111)
