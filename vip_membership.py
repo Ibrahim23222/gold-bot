@@ -18,7 +18,7 @@ from config import VIP_CHANNEL
 UTC=timezone.utc
 MAX_ATTEMPTS=8
 MAX_BACKOFF_SECONDS=3600
-_SAFE_EXCEPTION_TYPES={"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimedOut","NetworkError","TelegramError"}
+_SAFE_EXCEPTION_TYPES={"RetryAfter","Forbidden","BadRequest","ChatMigrated","RuntimeError","TimeoutError","ConnectionError","TimedOut","NetworkError","TelegramError"}
 _SAFE_ERROR_PREFIXES={
     "private invite delivery failed",
     "invite-link creation outcome unknown",
