@@ -201,7 +201,7 @@ class TradeRecoveryIntegrationTests(unittest.TestCase):
             event_type="tp1_reached", message_text="EXACT TP1 TEMPLATE",
             price=2011, points=10, db_path=self.db,
         )
-        self.assertEqual([row["id"] for row in repeated], [notification_id])
+        self.assertEqual({row["id"] for row in repeated}, notification_ids)
         self.assertTrue(all(
             trade_outbox.get_notification(item_id, db_path=self.db)["status"] == "uncertain"
             for item_id in notification_ids
