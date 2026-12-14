@@ -154,6 +154,33 @@ class RetentionManagerTests(unittest.TestCase):
                 "SELECT id FROM trade_notifications WHERE id=?", (recent["id"],)
             ).fetchone())
 
+    def test_old_trade_is_removed_only_after_its_expired_outbox_metadata(self):
+        trade = self.close_old_trade("trade-with-old-outbox")
+        notification = self.make_sent_notification(
+            "old-trade-outbox", "2025-12-01T00:00:00+00:00"
+        )
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "UPDATE trade_notifications SET trade_id=? WHERE id=?",
+                (trade["id"], notification["id"]),
+            )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertIn(notification["id"], plan["delete_outbox_metadata_ids"])
+        self.assertIn(trade["id"], plan["delete_closed_trade_ids"])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["outbox_metadata_deleted"], 1)
+        self.assertEqual(result["closed_trades_deleted"], 1)
+        with admin_database.connect(self.db) as conn:
+            self.assertIsNone(conn.execute(
+                "SELECT id FROM trade_notifications WHERE id=?", (notification["id"],)
+            ).fetchone())
+            self.assertIsNone(conn.execute(
+                "SELECT id FROM trades WHERE id=?", (trade["id"],)
+            ).fetchone())
+
     def test_notification_hold_blocks_12_month_metadata_deletion(self):
         old = self.make_sent_notification("held-old-metadata", "2025-12-01T00:00:00+00:00")
         retention_manager.add_hold(
