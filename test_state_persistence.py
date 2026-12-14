@@ -91,3 +91,10 @@ class AtomicStatePersistenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_dangling_failure_marker_symlink_still_blocks_startup(self):
+        marker = state_persistence.failure_marker_path(str(self.path))
+        marker.symlink_to(Path(self.tmp.name) / "missing-marker-target")
+        with self.assertRaises(PersistenceError):
+            state_persistence.ensure_no_failure_marker(str(self.path))
