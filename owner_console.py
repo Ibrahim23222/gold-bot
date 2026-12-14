@@ -14,6 +14,7 @@ import report_scheduler
 import trade_outbox
 
 RETRY_CONFIRMATION_TEXT = "أؤكد أنني فحصت القناة وتأكدت أن الرسالة غير موجودة"
+RETRY_CONFIRMATION_TTL_SECONDS = 300
 
 
 def _retry_confirmation_matches(value: Any) -> bool:
@@ -162,16 +163,17 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
         await query.answer()
         data=query.data or ""
         try:
-            if data=="owner:refresh":
-                text,markup=_console_view(owner_telegram_id)
-                await query.edit_message_text(text,reply_markup=markup)
-                return
             for pending_key in (
                 "owner_console_trade_sent_id","owner_console_report_sent_id",
                 "owner_console_reject_payment_id","owner_console_trade_retry_id",
                 "owner_console_report_retry_id","owner_console_vip_retry_id",
+                "owner_console_retry_requested_at",
             ):
                 context.user_data.pop(pending_key,None)
+            if data=="owner:refresh":
+                text,markup=_console_view(owner_telegram_id)
+                await query.edit_message_text(text,reply_markup=markup)
+                return
             parts=data.split(":")
             if len(parts)!=3:
                 raise ValueError("طلب غير صالح")
@@ -199,6 +201,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 return
             if kind=="trade" and decision=="retry":
                 context.user_data["owner_console_trade_retry_id"]=target_id
+                context.user_data["owner_console_retry_requested_at"]=datetime.now(timezone.utc).isoformat()
                 await query.edit_message_text(
                     f"قبل إعادة محاولة الإشعار #{target_id}، افحص القناة المستهدفة ثم اكتب العبارة حرفياً:\n{RETRY_CONFIRMATION_TEXT}")
                 return
@@ -211,6 +214,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 return
             if kind=="report" and decision=="retry":
                 context.user_data["owner_console_report_retry_id"]=target_id
+                context.user_data["owner_console_retry_requested_at"]=datetime.now(timezone.utc).isoformat()
                 await query.edit_message_text(
                     f"قبل إعادة محاولة التقرير #{target_id}، افحص القناة المستهدفة ثم اكتب العبارة حرفياً:\n{RETRY_CONFIRMATION_TEXT}")
                 return
@@ -223,6 +227,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 return
             if kind=="vip" and decision=="retry":
                 context.user_data["owner_console_vip_retry_id"]=target_id
+                context.user_data["owner_console_retry_requested_at"]=datetime.now(timezone.utc).isoformat()
                 await query.edit_message_text(
                     f"قبل إعادة إرسال دعوة VIP #{target_id}، افحص محادثة العميل الخاصة ثم اكتب العبارة حرفياً:\n{RETRY_CONFIRMATION_TEXT}")
                 return
@@ -243,11 +248,25 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                             if context.user_data.get(key) is not None),None)
         if pending_retry is not None:
             key,kind=pending_retry
+            requested_at=context.user_data.get("owner_console_retry_requested_at")
+            try:
+                requested=datetime.fromisoformat(requested_at)
+                age=(datetime.now(timezone.utc)-requested.astimezone(timezone.utc)).total_seconds()
+                fresh=0 <= age <= RETRY_CONFIRMATION_TTL_SECONDS
+            except (TypeError,ValueError):
+                fresh=False
+            if not fresh:
+                context.user_data.pop(key,None)
+                context.user_data.pop("owner_console_retry_requested_at",None)
+                await update.effective_message.reply_text(
+                    "انتهت مهلة التأكيد. افتح لوحة المالك مجدداً واطلب الإجراء بعد فحص القناة.")
+                return
             if not _retry_confirmation_matches(raw):
                 await update.effective_message.reply_text(
                     "لم تتطابق العبارة. لم تُنفذ إعادة الإرسال. أعد كتابة العبارة المطلوبة حرفياً.")
                 return
             target_id=context.user_data.pop(key)
+            context.user_data.pop("owner_console_retry_requested_at",None)
             try:
                 if kind=="trade":
                     result=trade_outbox.authorize_uncertain_retry(
