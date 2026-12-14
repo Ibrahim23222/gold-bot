@@ -533,3 +533,11 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Restricted this full evidence listing to the owner role. Admin and support roles are denied; the owner console continues to work because it is owner-only. No limited support projection is exposed yet.
 - Added role-boundary regression assertions for owner/admin/support. Payment submission, TRON verification, owner confirmation, and payment state transitions are unchanged.
 - Documented the nullable `payment_requests.notes` column as unused legacy free-text storage; no writer was found. Do not populate it until a purpose and bounded format are approved.
+
+### 45. Customer directory and subscription-list least privilege
+
+- The customer directory list/search functions and bulk subscription listing previously allowed support-role access to customer Telegram identifiers, profile names, and subscription package/entitlement dates.
+- These bulk reads now require owner/admin manager roles. Support cannot enumerate or search the customer directory or retrieve bulk subscription records.
+- User and subscription listing queries use explicit field projections rather than `SELECT *`, reducing accidental exposure if schema columns are added later.
+- No support-safe case lookup is currently exposed. Add one only if a concrete support workflow requires it, with a specific customer/request reference and a minimal allowlisted response.
+- Role-boundary regression tests cover support denial and manager access. This is backend/unit-test behavior only; no production admin interface or live bot was changed.
