@@ -187,8 +187,40 @@ async def _process_invite(bot: Any, action: dict, *, db_path: Optional[str]=None
                     pass
             return "skipped_blocked_account"
         if sub is None or sub["status"]!="active" or _parse_utc(sub["ends_at_utc"])<=_now():
+            # A previously-created link may be present when an owner-authorized
+            # retry reaches this branch after cancellation/expiry. Revoke it
+            # before completing the action; never leave a stale bearer-like URL
+            # active merely because the subscription is no longer eligible.
+            revoke_failed=False
+            stale_link=action.get("invite_link")
+            if stale_link:
+                try:
+                    await bot.revoke_chat_invite_link(
+                        chat_id=channel,invite_link=stale_link)
+                except Exception:
+                    revoke_failed=True
             _mark_done(action,db_path=db_path)
-            return "skipped_inactive_subscription"
+            with admin_database.connect(db_path) as conn:
+                if revoke_failed:
+                    conn.execute("""UPDATE vip_membership_actions
+                        SET last_error='inactive subscription; invite link revocation requires manual review'
+                        WHERE id=?""",(action["id"],))
+                    conn.execute("""UPDATE vip_memberships SET status=CASE
+                        WHEN status='pending_invite' THEN 'manual_review' ELSE status END,
+                        last_error='inactive subscription; invite link revocation requires manual review',
+                        updated_at_utc=? WHERE telegram_id=? AND invite_link=?""",
+                        (_iso(_now()),action["telegram_id"],stale_link))
+                else:
+                    conn.execute("""UPDATE vip_membership_actions
+                        SET invite_link=NULL,invite_expires_at_utc=NULL
+                        WHERE id=?""",(action["id"],))
+                    if stale_link:
+                        conn.execute("""UPDATE vip_memberships SET invite_link=NULL,
+                            invite_expires_at_utc=NULL,updated_at_utc=?
+                            WHERE telegram_id=? AND invite_link=?""",
+                            (_iso(_now()),action["telegram_id"],stale_link))
+            return ("skipped_inactive_subscription_revoke_failed"
+                    if revoke_failed else "skipped_inactive_subscription")
         starts_at=_parse_utc(sub["starts_at_utc"])
         if starts_at>_now():
             _defer_action_until(action,starts_at,db_path=db_path)
