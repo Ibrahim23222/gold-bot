@@ -189,8 +189,15 @@ def log_action(conn, admin_telegram_id, action, target_type, target_id, details=
     actor_id = 0 if admin_telegram_id == 0 and type(admin_telegram_id) is int else positive_int(admin_telegram_id, "Audit actor ID")
     action = bounded_text(action, "audit action", 80)
     target_type = bounded_text(target_type, "audit target type", 80, required=False)
-    conn.execute("INSERT INTO admin_logs(admin_telegram_id,action,target_type,target_id,details,created_at) VALUES(?,?,?,?,?,?)",
-      (actor_id,action,target_type,str(target_id)[:128] if target_id is not None else None,json_details(details or {}),utc_now_string()))
+    admin_database.append_audit_record(
+        conn,
+        actor_id,
+        action,
+        target_type,
+        str(target_id)[:128] if target_id is not None else None,
+        json_details(details or {}),
+        utc_now_string(),
+    )
 
 # ----------------------------- admin management ----------------------------
 def add_admin(owner_telegram_id,new_admin_telegram_id,role="admin"):
