@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import logging
 import sys
 import tempfile
 import types
@@ -117,6 +118,36 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(bot.PUBLIC_SIGNALS_SENT, 2)
         self.assertEqual(bot.PUBLIC_SIGNALS_DATE, date(2026, 12, 14))
 
+
+    def test_persistence_failure_logs_do_not_include_exception_details(self):
+        secret_detail = "SENSITIVE_FILESYSTEM_PATH_OR_TOKEN"
+        with self.assertLogs(level="CRITICAL") as captured:
+            with mock.patch.object(
+                bot, "atomic_write_json",
+                side_effect=PersistenceError(secret_detail),
+            ):
+                with self.assertRaises(PersistenceError):
+                    bot.save_state()
+
+        combined = "\\n".join(captured.output)
+        self.assertNotIn(secret_detail, combined)
+        self.assertIn("error_type=PersistenceError", combined)
+
+    def test_startup_failure_log_does_not_include_exception_details(self):
+        from startup_guard import StartupStateBlocked
+
+        secret_detail = "SENSITIVE_STATE_PATH_OR_CONTENT"
+        with self.assertLogs(level="ERROR") as captured:
+            with mock.patch.object(
+                bot, "require_valid_startup_state",
+                side_effect=StartupStateBlocked(secret_detail),
+            ):
+                with self.assertRaises(RuntimeError):
+                    bot.load_state()
+
+        combined = "\\n".join(captured.output)
+        self.assertNotIn(secret_detail, combined)
+        self.assertIn("StartupStateBlocked", combined)
 
     def test_save_failure_latches_bot_and_writes_startup_block_marker(self):
         with mock.patch.object(
