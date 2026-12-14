@@ -656,3 +656,6 @@ The candle builder no longer falls back to `received_at` when `timestamp` is abs
 ## Historical candle closed-state validation
 
 The live startup history loader now requires every returned candle record to be an object with an explicit boolean `isOpen` field. Explicitly open bars are skipped; only explicit `false` bars are eligible for analysis. Missing, null, string, numeric, or malformed records fail closed. Regression tests cover ambiguous and malformed records.
+
+
+Historical startup bars also now require timezone-aware timestamps aligned exactly to a UTC minute. Naive or sub-minute timestamps are rejected rather than silently assumed to be UTC or truncated to a minute.
