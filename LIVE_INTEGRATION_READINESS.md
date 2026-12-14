@@ -8,6 +8,7 @@ Review scope: isolated development branch only. This document does not authorize
 - `market_data.py` preserves BiQuote's provider UTC source timestamp separately from local `received_at`; the provider timestamp, not process receive time, defines live candle boundaries.
 - `market_feed_contract.py` validates symbol, finite positive bid/ask/mid, spread ordering, provider timestamp, and separate process receive time.
 - `market_candles.py` is connected to the development bot's live tick path. `MarketGapGuard` pauses new-entry analysis on unresolved startup/reconnect gaps; active-trade monitoring continues on valid ticks.
+- The owner-approved retention schedule is `docs/operations/DATA_RETENTION_AND_DELETION_POLICY.md` version 1.1 (2026-12-14). Approval sets policy durations only; no deletion scheduler, erasure workflow, or encrypted backup is active. Table/column mapping, unresolved trade/admin/configuration retention categories, legal-hold tests, and restore verification remain open.
 - Existing Arabic signal and result templates must remain byte-for-byte unchanged.
 - SMC/ICT are explicitly postponed to a separate future phase. A documentation-only preparation brief is isolated at `docs/future/SMC_ICT_PREPARATION.md`; it adds no runtime code, database fields, signal filters, or activation. Implementation remains blocked until the owner explicitly authorizes that phase.
 
@@ -322,7 +323,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The referral-reward audit event records the reward count and discount percentage without copying both beneficiaries' Telegram IDs into free-form audit details.
 - Regression coverage verifies that payment audit details do not contain the TXID, Telegram ID field, or sender/receiver wallet addresses.
 - Necessary payment verification fields (TXID, sender/receiver addresses, token contract, amount, and chain metadata) remain in the payment request record for owner reconciliation and accounting; this change does not erase the underlying transaction record.
-- A documented data-retention schedule, deletion/erasure workflow subject to applicable recordkeeping obligations, encrypted/off-host backup policy, and access-log review remain outstanding before production use. No retention period has been invented or applied.
+- The owner-approved retention schedule is now documented in policy v1.1. Its implementation remains outstanding: table/column mapping, safe deletion/erasure workflow, applicable recordkeeping/legal-hold exceptions, encrypted/off-host backups, and access-log review are not yet active.
 
 
 ### 21. Remaining audit-log privacy hardening
@@ -337,7 +338,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 
 ### 22. Retention, erasure, backups, and repository protection
 
-- Added `docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md` as a design-only plan covering data classes, retention decisions, erasure workflow, encrypted off-host backup architecture, and release gates. No retention duration was invented; no deletion, encryption, or off-host job was enabled.
+- Added `docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md` as a design-only implementation plan. The class-level durations were subsequently approved in `docs/operations/DATA_RETENTION_AND_DELETION_POLICY.md` v1.1; table/column mapping and implementation gates remain open. No deletion, encryption, or off-host job was enabled.
 - Added `docs/security/BRANCH_PROTECTION_BASELINE.md` with recommended `main` and development-branch rules and manual verification steps.
 - Branch-protection status is inconclusive: the rulesets listing returned an empty list, but the legacy `main` protection endpoint returned HTTP 403 due to integration permissions. This does not prove protection is disabled. The owner must verify `main` and the development branch manually in repository Settings; no protection setting was changed by this review.
 - Backups remain plaintext and local. Encrypted off-host storage, separate key custody, retention/lifecycle controls, and a real restore drill remain release blockers.
@@ -450,8 +451,8 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Reviewed the current admin audit call sites and delivery reconciliation audit payloads on the development branch.
 - Current payment-confirmation and referral-reward audit events avoid duplicating customer Telegram IDs, TXIDs, sender/receiver wallet addresses, or provider response bodies. The payment request remains the authoritative evidence record and still contains the chain/payment fields needed for reconciliation.
 - Subscription, block, report, VIP, and trade reconciliation events use internal target identifiers and limited decision metadata; free-form rejection/extension/cancellation reasons are not copied into audit details.
-- `admin_logs` remains append-only by application convention only. No database-enforced UPDATE/DELETE guard or immutable off-host audit archive was added because the retention and erasure policy must be approved first.
-- No retention period was invented. Payment evidence must not be deleted until the owner-approved retention basis and applicable accounting/dispute requirements are established.
+- `admin_logs` remains append-only by application convention only. No database-enforced UPDATE/DELETE guard or immutable off-host audit archive was added; the class-level retention policy is now approved, but table-level mapping and a tested erasure/hold workflow must be completed before choosing enforcement behavior.
+- Payment evidence must not be deleted until policy v1.1 is mapped to the payment tables/columns and applicable accounting, tax, and dispute exceptions are confirmed. The approved policy preserves applicable statutory periods, including at least six years where Saudi tax-record rules apply.
 - Parent-directory ownership/mode, production host access boundaries, backup encryption, off-host retention, and actual restore behavior remain unverified release blockers.
 
 
@@ -480,7 +481,7 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - The payment rejection workflow stores an owner-entered rejection_reason in the authoritative payment_requests row, bounded to 500 characters. It is not copied into admin_logs, but remains free text and must be covered by the approved retention/erasure policy. Prefer structured reason codes if free text is not operationally necessary; do not enter secrets or unrelated personal details.
 - admin_database schema includes a generic notifications table with message and error columns. No active writer was found in the reviewed payment, owner-console, VIP, report, background-job, and trade modules. Any future writer must define data minimization, safe error handling, owner visibility, and retention before activation.
 - Updated docs/security/DATA_RETENTION_AND_BACKUP_PLAN.md to include both findings. No schema, payment behavior, retention duration, or deletion behavior was changed.
-- Existing admin_logs immutability remains application-convention only; database-enforced immutability and off-host immutable archiving remain deferred until retention and erasure policy is approved.
+- Existing admin_logs immutability remains application-convention only; database-enforced immutability and off-host immutable archiving remain deferred until the approved retention policy is mapped to tables/columns and a compatible erasure/hold workflow is tested.
 
 
 ### 38. Audit hash-chain integrity foundation — 2026-12-14
@@ -549,14 +550,14 @@ The owner-reconciliation regression suite also verifies that a conflicting pre-e
 - Backup directory listing and retention ordering now use `lstat` metadata rather than following symlinks to their targets.
 - Dangling symlinks and stale entries are handled without failing the sort; each candidate still passes regular-file/non-symlink SQLite validation before it is treated as a valid backup.
 - Added regression coverage for a dangling symlink in the backup directory. The behavior is local unit-test coverage only; no FadeHost filesystem behavior was inferred.
-- Backups remain plaintext and local. Encryption-at-rest, off-host storage, independent credentials, restore drills, and an approved retention schedule remain production blockers.
+- Backups remain plaintext and local. Encryption-at-rest, off-host storage, independent credentials, and restore drills remain production blockers. The owner-approved 15-day backup retention target applies only after secure, restorable backups exist.
 - Invalid backup listing entries now return only the basename and a fixed validation message; absolute paths and raw filesystem/SQLite diagnostics are omitted. Valid backup paths remain available to the trusted local operator path.
 
 ### 47. Retention inventory completeness — 2026-12-14
 
 - Expanded the data inventory to explicitly cover admin identities/roles, VIP invite URLs and action state, discount/referral/reward codes and beneficiary links, and the TRON receiving-address configuration record.
 - VIP invite URLs are classified as bearer-like access material: restricted access, no audit/log duplication, and revocation when no longer valid. The receiving address is routing configuration; wallet private keys and service tokens must never be stored in `app_settings`.
-- Added these categories to the table requiring owner-approved retention decisions. No automatic expiry, erasure, or retention duration was introduced.
+- Added these categories to the data inventory. Policy v1.1 now supplies durations for the categories it covers; trade-event/outbox retention still needs a separate owner decision. No automatic expiry or erasure was introduced.
 
 ### 48. Trade-event retention and data minimization
 
