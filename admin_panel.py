@@ -479,7 +479,7 @@ def confirm_payment(owner_telegram_id,payment_request_id):
         if req["referral_reward_id"]:
             c.execute("UPDATE referral_rewards SET redeemed_at_utc=? WHERE id=? AND beneficiary_telegram_id=? AND redeemed_at_utc IS NULL",
                 (now.isoformat(),req["referral_reward_id"],req["telegram_id"]))
-        log_action(c,owner,"payment_confirmed_and_subscription_created","payment_request",rid,{"subscription_id":sid,"telegram_id":req["telegram_id"],"package_code":package,"base_amount_usdt":amount_string(official),"discount_percent":discount_percent,"amount_usdt":amount_string(expected_net),"txid":txid,"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()})
+        log_action(c,owner,"payment_confirmed_and_subscription_created","payment_request",rid,{"subscription_id":sid,"package_code":package,"base_amount_usdt":amount_string(official),"discount_percent":discount_percent,"amount_usdt":amount_string(expected_net),"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()})
         referral=c.execute("SELECT * FROM referrals WHERE referred_telegram_id=? AND status='pending'",(int(req["telegram_id"]),)).fetchone()
         if referral is not None:
             for beneficiary in (int(referral["referrer_telegram_id"]),int(referral["referred_telegram_id"])):
@@ -487,7 +487,7 @@ def confirm_payment(owner_telegram_id,payment_request_id):
                 c.execute("INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code,discount_percent) VALUES(?,?,?,20)",
                     (int(referral["id"]),beneficiary,reward_code))
             c.execute("UPDATE referrals SET status='rewarded',rewarded_at_utc=? WHERE id=? AND status='pending'",(now.isoformat(),int(referral["id"])))
-            log_action(c,owner,"referral_rewards_issued","referral",referral["id"],{"beneficiaries":[int(referral["referrer_telegram_id"]),int(referral["referred_telegram_id"])],"discount_percent":20})
+            log_action(c,owner,"referral_rewards_issued","referral",referral["id"],{"discount_percent":20,"reward_count":2})
     return {"success":True,"payment_request_id":rid,"subscription_id":sid,"telegram_id":int(req["telegram_id"]),"package_code":package,"starts_at_utc":start.isoformat(),"ends_at_utc":end.isoformat()}
 
 def reject_payment(admin_telegram_id,payment_request_id,reason):
