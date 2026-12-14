@@ -78,5 +78,66 @@ class TradeOutboxTests(unittest.TestCase):
         self.assertTrue(trade_outbox.mark_uncertain(row["id"], claimed[0]["claim_token"], "network result unknown", db_path=self.db))
 
 
+    def add_admin(self, telegram_id, role="owner", active=1):
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO admins(telegram_id,role,is_active) VALUES(?,?,?)",
+                (telegram_id, role, active),
+            )
+
+    def make_uncertain(self, key="uncertain-owner"):
+        row = trade_outbox.enqueue_notification(
+            idempotency_key=key, channel_type="vip",
+            notification_type="entry", message_text="original entry", db_path=self.db,
+        )
+        claimed = trade_outbox.claim_notifications(db_path=self.db)[0]
+        self.assertTrue(trade_outbox.mark_uncertain(
+            row["id"], claimed["claim_token"], "response lost", db_path=self.db
+        ))
+        return row
+
+    def test_only_active_owner_can_resolve_uncertain_as_sent(self):
+        row = self.make_uncertain()
+        self.add_admin(222, role="support")
+        with self.assertRaises(PermissionError):
+            trade_outbox.resolve_uncertain_as_sent(222, row["id"], 777, db_path=self.db)
+        self.add_admin(111)
+        updated = trade_outbox.resolve_uncertain_as_sent(111, row["id"], 777, db_path=self.db)
+        self.assertEqual(updated["status"], "sent")
+        self.assertEqual(updated["telegram_message_id"], 777)
+        with admin_database.connect(self.db) as conn:
+            audit = conn.execute(
+                "SELECT action FROM admin_logs WHERE target_id=?", (str(row["id"]),)
+            ).fetchone()
+        self.assertEqual(audit["action"], "uncertain_notification_confirmed_sent")
+
+    def test_owner_must_explicitly_confirm_not_sent_before_retry(self):
+        row = self.make_uncertain("uncertain-retry")
+        self.add_admin(111)
+        with self.assertRaises(PermissionError):
+            trade_outbox.authorize_uncertain_retry(
+                111, row["id"], "maybe", "checked channel", db_path=self.db
+            )
+        updated = trade_outbox.authorize_uncertain_retry(
+            111, row["id"], "I_CONFIRMED_NOT_SENT", "Manually checked VIP channel",
+            db_path=self.db,
+        )
+        self.assertEqual(updated["status"], "retryable")
+        self.assertIn("Owner-authorized retry", updated["last_error"])
+
+    def test_owner_cannot_reconcile_non_uncertain_notification(self):
+        row = trade_outbox.enqueue_notification(
+            idempotency_key="still-pending", channel_type="vip",
+            notification_type="tp1", message_text="TP1", db_path=self.db,
+        )
+        self.add_admin(111)
+        with self.assertRaises(ValueError):
+            trade_outbox.resolve_uncertain_as_sent(111, row["id"], 888, db_path=self.db)
+        with self.assertRaises(ValueError):
+            trade_outbox.authorize_uncertain_retry(
+                111, row["id"], "I_CONFIRMED_NOT_SENT", "not sent", db_path=self.db
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
