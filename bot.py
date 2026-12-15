@@ -827,6 +827,7 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
                 sent = await send_result_message(
                     app.bot, chat_id=channel, text=message,
                     reply_to_message_id=original_message_id,
+                    reply_parameters_factory=ReplyParameters,
                 )
                 if sent is None:
                     logging.error(
@@ -893,6 +894,7 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
             vip_result = await send_result_message(
                 app.bot, chat_id=VIP_CHANNEL, text=message,
                 reply_to_message_id=vip_entry_id,
+                reply_parameters_factory=ReplyParameters,
             )
             if vip_result is None:
                 logging.error(
