@@ -216,6 +216,37 @@ def _build_plan(conn, instant: datetime) -> dict:
         else:
             payment_review_candidates.append(payment_id)
 
+    # Profile minimization is limited to non-operational display fields.
+    # Telegram IDs and all financial/referral/VIP relationships remain intact.
+    profile_cutoff = _iso(_subtract_months(instant, 6))
+    profile_candidates = []
+    for user in conn.execute(
+        "SELECT u.telegram_id, COALESCE(MAX(s.ends_at_utc),u.created_at) AS last_service_end "
+        "FROM users u LEFT JOIN subscriptions s ON s.telegram_id=u.telegram_id "
+        "GROUP BY u.telegram_id ORDER BY u.telegram_id"
+    ).fetchall():
+        user_id = int(user["telegram_id"])
+        if user["last_service_end"] > profile_cutoff or _is_held(conn, "user", user_id):
+            continue
+        active_subscription = conn.execute(
+            "SELECT 1 FROM subscriptions WHERE telegram_id=? AND status='active' "
+            "AND ends_at_utc>? LIMIT 1", (user_id, _iso(instant))
+        ).fetchone()
+        unresolved_payment = conn.execute(
+            "SELECT 1 FROM payment_requests WHERE telegram_id=? "
+            "AND status IN ('pending','needs_review','verified_waiting_owner') LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        unresolved_vip = conn.execute(
+            "SELECT 1 FROM vip_memberships WHERE telegram_id=? "
+            "AND (status IN ('pending_invite','joined','manual_review') OR invite_link IS NOT NULL) "
+            "UNION ALL SELECT 1 FROM vip_membership_actions WHERE telegram_id=? "
+            "AND status IN ('pending','sending','link_created','retryable','uncertain','dead') LIMIT 1",
+            (user_id, user_id),
+        ).fetchone()
+        if not active_subscription and not unresolved_payment and not unresolved_vip:
+            profile_candidates.append(user_id)
+
     trade_candidates = []
     trade_blocked_by_outbox = []
     for row in conn.execute(
@@ -252,6 +283,8 @@ def _build_plan(conn, instant: datetime) -> dict:
         "no_txid_payment_request_review_ids": payment_review_candidates,
         "payment_requests_retained_pending_references": payment_review_blocked_by_references,
         "payment_request_review_only": "no payment request is deleted or anonymized by this plan",
+        "minimize_customer_profile_ids": profile_candidates,
+        "customer_profile_action": "clear username/first_name/last_name only; preserve Telegram ID and all FK/financial history",
         "audit_logs": "retained: hash-chain checkpoint/segmented-chain design is not implemented",
         "payment_requests": "retained: payment evidence and statutory retention mapping require separate verified workflow",
         "customer_profiles": "retained: foreign-key-safe anonymization workflow is not implemented",
@@ -273,6 +306,7 @@ def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
             "trades_blocked_by_outbox_metadata": len(plan["trades_retained_pending_outbox_metadata"]),
             "no_txid_payment_requests_for_owner_review": len(plan["no_txid_payment_request_review_ids"]),
             "payment_requests_blocked_by_references": len(plan["payment_requests_retained_pending_references"]),
+            "customer_profiles_for_minimization": len(plan["minimize_customer_profile_ids"]),
         }
         conn.execute(
             "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
@@ -340,6 +374,35 @@ def apply_test_retention(*, db_path: str, environment: str,
             )
             deleted_metadata += cur.rowcount
 
+        minimized_profiles = 0
+        for user_id in plan["minimize_customer_profile_ids"]:
+            if _is_held(conn, "user", user_id):
+                continue
+            active_subscription = conn.execute(
+                "SELECT 1 FROM subscriptions WHERE telegram_id=? AND status='active' "
+                "AND ends_at_utc>? LIMIT 1", (user_id, _iso(instant))
+            ).fetchone()
+            unresolved_payment = conn.execute(
+                "SELECT 1 FROM payment_requests WHERE telegram_id=? "
+                "AND status IN ('pending','needs_review','verified_waiting_owner') LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            unresolved_vip = conn.execute(
+                "SELECT 1 FROM vip_memberships WHERE telegram_id=? "
+                "AND (status IN ('pending_invite','joined','manual_review') OR invite_link IS NOT NULL) "
+                "UNION ALL SELECT 1 FROM vip_membership_actions WHERE telegram_id=? "
+                "AND status IN ('pending','sending','link_created','retryable','uncertain','dead') LIMIT 1",
+                (user_id, user_id),
+            ).fetchone()
+            if active_subscription or unresolved_payment or unresolved_vip:
+                continue
+            cur = conn.execute(
+                "UPDATE users SET username=NULL,first_name=NULL,last_name=NULL,updated_at=? "
+                "WHERE telegram_id=?",
+                (_iso(instant), user_id),
+            )
+            minimized_profiles += cur.rowcount
+
         deleted_trades = 0
         for trade_id in plan["delete_closed_trade_ids"]:
             # Recheck the state and dependencies under the same write transaction.
@@ -365,6 +428,7 @@ def apply_test_retention(*, db_path: str, environment: str,
             "outbox_message_text_erased": erased_text,
             "outbox_metadata_deleted": deleted_metadata,
             "closed_trades_deleted": deleted_trades,
+            "customer_profiles_minimized": minimized_profiles,
         }
         conn.execute(
             "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
