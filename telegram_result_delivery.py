@@ -32,7 +32,7 @@ async def send_result_message(
     if reply_to_message_id is not None:
         if reply_parameters_factory is None:
             raise ValueError("reply_parameters_factory is required for reply sends")
-        kwargs["reply_parameters"] = reply_parameters_factory(reply_to_message_id)
+        kwargs["reply_parameters"] = reply_parameters_factory(message_id=reply_to_message_id)
     try:
         return await bot.send_message(**kwargs)
     except Exception as exc:
