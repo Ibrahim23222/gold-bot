@@ -37,6 +37,10 @@ The branch has passing automated tests, but it is **not production-ready**. A co
 - For the isolated test-only 14–30 day trial, use disposable test data and a verified test-service backup/rollback path. Before production cutover, establish encrypted off-host backup with independent key custody and perform an isolated restore drill. Existing SQLite backups are plaintext/local; FadeHost daily backups remain deferred.
 - Confirm the startup connectivity notice remains opt-in. `GOLD_AI_SEND_STARTUP_NOTICE=1` sends the existing message during a deliberate check; normal restarts do not post it.
 
+## Owner setup guide
+
+Use `docs/operations/FADEHOST_PRIVATE_TEST_SERVICE_SETUP.md` to create the isolated test service and inject only the test bot token and test-channel configuration. The guide does not change the production app. The 14-day clock remains stopped until the owner completes the start criteria and records approval.
+
 ## Trial sequence
 
 1. Private test service, trading disabled: validate startup, storage, feed timestamps, 200-candle continuity, reconnect behavior, and owner console.
