@@ -3,12 +3,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from telegram.error import RetryAfter
 
 import admin_database
 import trade_delivery
 import trade_runtime
 import trade_outbox
+
+
+class RetryAfter(Exception):
+    pass
 
 
 class FakeBot:
