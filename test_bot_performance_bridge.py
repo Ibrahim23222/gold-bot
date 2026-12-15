@@ -100,6 +100,27 @@ class LivePerformanceBridgeTests(unittest.TestCase):
             {"channel_type": "vip", "entry_message_id": 501, "entry_published": 1}
         ])
 
+    def test_active_trade_reconciliation_rejects_orphan_ledger_trade(self):
+        trade_id = bot_performance_bridge.record_signal(
+            self.signal(), "2026-12-15T06:12:00+00:00"
+        )
+        with self.assertRaisesRegex(RuntimeError, "no active JSON trade"):
+            bot_performance_bridge.assert_active_trade_reconciles(None)
+        bot_performance_bridge.assert_active_trade_reconciles({
+            "ledger_trade_id": trade_id
+        })
+
+    def test_active_trade_reconciliation_rejects_legacy_or_mismatched_state(self):
+        with self.assertRaisesRegex(RuntimeError, "no verified"):
+            bot_performance_bridge.assert_active_trade_reconciles({"entry": 2001.0})
+        trade_id = bot_performance_bridge.record_signal(
+            self.signal(), "2026-12-15T06:13:00+00:00"
+        )
+        with self.assertRaisesRegex(RuntimeError, "do not match"):
+            bot_performance_bridge.assert_active_trade_reconciles({
+                "ledger_trade_id": trade_id + 1
+            })
+
     def test_history_access_requires_an_active_owner(self):
         self.assertFalse(bot_performance_bridge.is_active_owner(90001))
         with admin_database.connect(self.db) as conn:
