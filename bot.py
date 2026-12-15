@@ -839,6 +839,16 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
             except PersistenceError:
                 raise
             except Exception as exc:
+                # Telegram BadRequest is a definitive rejection, not an
+                # ambiguous delivery. Do not trip the process-wide trading
+                # circuit breaker for an explicitly rejected test result.
+                if is_bad_request(exc):
+                    logging.error(
+                        "Telegram explicitly rejected trade result; "
+                        "channel_type=%s; continuing trade finalization",
+                        channel_type,
+                    )
+                    continue
                 logging.error(
                     "Trade result delivery failed; outcome uncertain; error_type=%s",
                     type(exc).__name__,
