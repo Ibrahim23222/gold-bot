@@ -270,12 +270,13 @@ def load_historical_candles():
         key=lambda candle: candle["time"]
     )
 
+    closed_candle_count = len(historical)
     historical = historical[-200:]
 
     if len(historical) != 200:
         raise RuntimeError(
             "BiQuote historical candle count validation failed; "
-            f"received_bars={len(bars)} closed_candles={len(historical)} "
+            f"received_bars={len(bars)} closed_candles={closed_candle_count} "
             "required_closed_candles=200"
         )
 
@@ -287,7 +288,9 @@ def load_historical_candles():
     ]
     duplicate_count = len(parsed_times) - len(set(parsed_times))
     duplicate_samples = []
+    gap_count = 0
     gap_samples = []
+    irregular_count = 0
     irregular_samples = []
     for previous, current in zip(parsed_times, parsed_times[1:]):
         delta = current - previous
@@ -297,26 +300,28 @@ def load_historical_candles():
                     f"{previous.isoformat()}->{current.isoformat()}"
                 )
         elif delta > timedelta(minutes=1):
+            gap_count += 1
             if len(gap_samples) < 5:
                 gap_samples.append(
                     f"{previous.isoformat()}->{current.isoformat()} "
                     f"delta_seconds={int(delta.total_seconds())}"
                 )
         else:
+            irregular_count += 1
             if len(irregular_samples) < 5:
                 irregular_samples.append(
                     f"{previous.isoformat()}->{current.isoformat()} "
                     f"delta_seconds={int(delta.total_seconds())}"
                 )
 
-    if duplicate_count or gap_samples or irregular_samples:
+    if duplicate_count or gap_count or irregular_count:
         raise RuntimeError(
             "BiQuote historical candle continuity validation failed; "
-            f"received_bars={len(bars)} closed_candles={len(historical)} "
+            f"received_bars={len(bars)} closed_candles={closed_candle_count} selected_candles={len(historical)} "
             f"duplicate_timestamps={duplicate_count} "
             f"duplicate_samples={duplicate_samples} "
-            f"gaps_sampled={len(gap_samples)} "
-            f"other_irregular_intervals_sampled={len(irregular_samples)} "
+            f"gap_intervals={gap_count} "
+            f"other_irregular_intervals={irregular_count} "
             f"gap_samples={gap_samples} "
             f"irregular_samples={irregular_samples}"
         )
