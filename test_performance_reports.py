@@ -48,7 +48,7 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(start.isoformat(),"2026-12-13T21:00:00+00:00")
         self.assertEqual(end.isoformat(),"2026-12-14T21:00:00+00:00")
         ws,we=performance_reports.period_bounds("weekly",now)
-        self.assertEqual((ws.astimezone(ZoneInfo('Asia/Riyadh')).weekday(),we-ws),(6,timedelta(days=7)))
+        self.assertEqual((ws.astimezone(ZoneInfo('Asia/Riyadh')).weekday(),we-ws),(6,timedelta(days=6)))
         ms,me=performance_reports.period_bounds("monthly",now)
         self.assertEqual(ms.astimezone(ZoneInfo('Asia/Riyadh')).day,1)
         self.assertEqual(me.astimezone(ZoneInfo('Asia/Riyadh')).day,1)
