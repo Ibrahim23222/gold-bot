@@ -894,8 +894,8 @@ async def check_active_trade(app, price):
             break
 
         target_message = (
-            "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\\n"
-            f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\\n"
+            "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\n"
+            f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\n"
             f"السعر الحالي: {price:.2f}"
         )
         ledger_event = None
@@ -919,8 +919,8 @@ async def check_active_trade(app, price):
             trade["protection_stage"] = 1
 
             protection_message = (
-                "🛡️ تم تفعيل حماية الصفقة بعد TP1.\\n"
-                "وقف الحماية انتقل إلى نقطة الدخول.\\n"
+                "🛡️ تم تفعيل حماية الصفقة بعد TP1.\n"
+                "وقف الحماية انتقل إلى نقطة الدخول.\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
             ledger_event = None
@@ -947,8 +947,8 @@ async def check_active_trade(app, price):
             trade["protection_stage"] = 2
 
             protection_message = (
-                "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\\n"
-                "وقف الحماية انتقل إلى TP1.\\n"
+                "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\n"
+                "وقف الحماية انتقل إلى TP1.\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
             ledger_event = None
@@ -973,8 +973,8 @@ async def check_active_trade(app, price):
     if trade["next_target"] == 3:
 
         completion_message = (
-            "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\\n"
-            "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\\n"
+            "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
+            "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\n"
             "اكتملت متابعة الصفقة بنجاح."
         )
         ledger_final = None
