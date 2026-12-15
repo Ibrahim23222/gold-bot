@@ -261,7 +261,9 @@ class BotPersistenceFailureTests(unittest.TestCase):
         # Public delivery must not proceed; the saved pending state is quarantined.
         self.assertEqual(app.bot.send_message.await_count, 1)
         self.assertIsNotNone(bot.active_trade)
-        self.assertEqual(bot.active_trade["entry_delivery_status"], "pending")
+        # In-memory state reflects the uncertain VIP acknowledgement; the
+        # last durable snapshot remains pending and the failure marker blocks restart.
+        self.assertEqual(bot.active_trade["entry_delivery_status"], "vip_sent")
         self.assertTrue(bot.PERSISTENCE_GUARD.failed)
         self.assertTrue(failure_marker_path(str(self.state_path)).exists())
         persisted = __import__("json").loads(self.state_path.read_text(encoding="utf-8"))
