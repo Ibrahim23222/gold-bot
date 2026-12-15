@@ -6,6 +6,7 @@ produces a normalized preview for human review before any migration.
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import math
 from datetime import date, datetime
@@ -191,8 +192,12 @@ def validate_legacy_state(state: Any) -> dict:
 
 def inspect_state_file(path: str | Path) -> dict:
     source = Path(path)
-    with source.open("r", encoding="utf-8") as handle:
-        raw = json.load(handle)
+    raw_bytes = source.read_bytes()
+    try:
+        raw = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Legacy state file is not valid UTF-8 JSON") from exc
     result = validate_legacy_state(raw)
     result["source_path"] = str(source)
+    result["source_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
     return result
