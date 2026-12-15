@@ -26,8 +26,8 @@ class OwnerConsoleRuntimeTests(unittest.TestCase):
     def test_enabled_returns_owner_id_in_test_mode(self):
         self.assertEqual(resolve_owner_console_config({
             "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
-            "GOLD_AI_OWNER_TELEGRAM_ID": "121206099",
-        }, "test"), 121206099)
+            "GOLD_AI_OWNER_TELEGRAM_ID": "123456789",
+        }, "test"), 123456789)
 
 
 if __name__ == "__main__":
