@@ -91,7 +91,7 @@ class AmbiguousTelegramDeliveryTests(unittest.TestCase):
         self.assertEqual(sender.await_count, 2)
 
     def test_trade_result_accepted_then_client_error_stops_other_channel(self):
-        bot.active_trade = {"message_ids": {}}
+        bot.active_trade = {"message_ids": {str(bot.VIP_CHANNEL): 101}}
         accepted = {"count": 0}
         async def accepted_but_response_lost(**kwargs):
             accepted["count"] += 1
