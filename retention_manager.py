@@ -247,6 +247,29 @@ def _build_plan(conn, instant: datetime) -> dict:
         if not active_subscription and not unresolved_payment and not unresolved_vip:
             profile_candidates.append(user_id)
 
+    # Expired Telegram invite URLs are bearer credentials. Clear only local
+    # copies after Telegram's explicit expiry time, and only after the
+    # membership/action is in a resolved state. Never call Telegram here.
+    expired_membership_invites = []
+    for row in conn.execute(
+        "SELECT telegram_id,invite_expires_at_utc,status FROM vip_memberships "
+        "WHERE invite_link IS NOT NULL AND invite_expires_at_utc IS NOT NULL "
+        "AND invite_expires_at_utc<=? AND status IN ('joined','removed')",
+        (_iso(instant),),
+    ).fetchall():
+        if not _is_held(conn, "vip_membership", row["telegram_id"]):
+            expired_membership_invites.append(int(row["telegram_id"]))
+
+    expired_vip_action_invites = []
+    for row in conn.execute(
+        "SELECT id,telegram_id,invite_expires_at_utc,status FROM vip_membership_actions "
+        "WHERE invite_link IS NOT NULL AND invite_expires_at_utc IS NOT NULL "
+        "AND invite_expires_at_utc<=? AND status='done'",
+        (_iso(instant),),
+    ).fetchall():
+        if not _is_held(conn, "vip_membership_action", row["id"]):
+            expired_vip_action_invites.append(int(row["id"]))
+
     trade_candidates = []
     trade_blocked_by_outbox = []
     for row in conn.execute(
@@ -284,6 +307,9 @@ def _build_plan(conn, instant: datetime) -> dict:
         "payment_requests_retained_pending_references": payment_review_blocked_by_references,
         "payment_request_review_only": "no payment request is deleted or anonymized by this plan",
         "minimize_customer_profile_ids": profile_candidates,
+        "clear_expired_vip_membership_invite_ids": expired_membership_invites,
+        "clear_expired_vip_action_invite_ids": expired_vip_action_invites,
+        "vip_invite_action": "clear only expired local bearer URLs; no Telegram API call and no membership deletion",
         "customer_profile_action": "clear username/first_name/last_name only; preserve Telegram ID and all FK/financial history",
         "audit_logs": "retained: hash-chain checkpoint/segmented-chain design is not implemented",
         "payment_requests": "retained: payment evidence and statutory retention mapping require separate verified workflow",
@@ -307,6 +333,8 @@ def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
             "no_txid_payment_requests_for_owner_review": len(plan["no_txid_payment_request_review_ids"]),
             "payment_requests_blocked_by_references": len(plan["payment_requests_retained_pending_references"]),
             "customer_profiles_for_minimization": len(plan["minimize_customer_profile_ids"]),
+            "expired_vip_membership_invites_to_clear": len(plan["clear_expired_vip_membership_invite_ids"]),
+            "expired_vip_action_invites_to_clear": len(plan["clear_expired_vip_action_invite_ids"]),
         }
         conn.execute(
             "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
@@ -403,6 +431,33 @@ def apply_test_retention(*, db_path: str, environment: str,
             )
             minimized_profiles += cur.rowcount
 
+        cleared_vip_invites = 0
+        for telegram_id in plan["clear_expired_vip_membership_invite_ids"]:
+            if _is_held(conn, "vip_membership", telegram_id):
+                continue
+            cur = conn.execute(
+                "UPDATE vip_memberships SET invite_link=NULL,updated_at_utc=? "
+                "WHERE telegram_id=? AND invite_link IS NOT NULL "
+                "AND invite_expires_at_utc IS NOT NULL AND invite_expires_at_utc<=? "
+                "AND status IN ('joined','removed')",
+                (_iso(instant), telegram_id, _iso(instant)),
+            )
+            cleared_vip_invites += cur.rowcount
+        for action_id in plan["clear_expired_vip_action_invite_ids"]:
+            row = conn.execute(
+                "SELECT telegram_id FROM vip_membership_actions WHERE id=?",
+                (action_id,),
+            ).fetchone()
+            if row is None or _is_held(conn, "vip_membership_action", action_id):
+                continue
+            cur = conn.execute(
+                "UPDATE vip_membership_actions SET invite_link=NULL "
+                "WHERE id=? AND status='done' AND invite_link IS NOT NULL "
+                "AND invite_expires_at_utc IS NOT NULL AND invite_expires_at_utc<=?",
+                (action_id, _iso(instant)),
+            )
+            cleared_vip_invites += cur.rowcount
+
         deleted_trades = 0
         for trade_id in plan["delete_closed_trade_ids"]:
             # Recheck the state and dependencies under the same write transaction.
@@ -429,6 +484,7 @@ def apply_test_retention(*, db_path: str, environment: str,
             "outbox_metadata_deleted": deleted_metadata,
             "closed_trades_deleted": deleted_trades,
             "customer_profiles_minimized": minimized_profiles,
+            "expired_vip_invite_urls_cleared": cleared_vip_invites,
         }
         conn.execute(
             "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
