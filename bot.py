@@ -12,6 +12,7 @@ import hashlib
 from datetime import datetime, timezone, timedelta, date
 
 from telegram import Update, ReplyParameters
+from telegram_result_delivery import send_result_message
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -816,18 +817,23 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
             )
         deliveries.append((channel_type, message_id))
 
-    # Preserve the existing reply-based publication in both channels.
+    # A Telegram BadRequest is an explicit rejection, not an ambiguous send.
+    # Retry once without reply metadata (the common invalid-reply case). If
+    # Telegram rejects that too, record the trade result and continue closing it.
     if public_entry_id is not None:
         for channel_type, channel in (("vip", VIP_CHANNEL), ("public", PUBLIC_CHANNEL)):
             original_message_id = message_ids.get(channel, message_ids.get(str(channel)))
             try:
-                if original_message_id is not None:
-                    sent = await app.bot.send_message(
-                        chat_id=channel, text=message,
-                        reply_parameters=ReplyParameters(message_id=original_message_id),
+                sent = await send_result_message(
+                    app.bot, chat_id=channel, text=message,
+                    reply_to_message_id=original_message_id,
+                )
+                if sent is None:
+                    logging.error(
+                        "Telegram explicitly rejected final result; channel_type=%s",
+                        channel_type,
                     )
-                else:
-                    sent = await app.bot.send_message(chat_id=channel, text=message)
+                    continue
                 record_delivery(channel_type, sent)
             except PersistenceError:
                 raise
@@ -884,11 +890,27 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
         events[forward_key] = {"status": "in_flight"}
         save_state()
         try:
-            vip_result = await app.bot.send_message(
-                chat_id=VIP_CHANNEL, text=message,
-                reply_parameters=ReplyParameters(message_id=vip_entry_id),
+            vip_result = await send_result_message(
+                app.bot, chat_id=VIP_CHANNEL, text=message,
+                reply_to_message_id=vip_entry_id,
             )
-            record_delivery("vip", vip_result)
+            if vip_result is None:
+                logging.error(
+                    "VIP result was explicitly rejected; attempting a standalone public result"
+                )
+                public_result = await send_result_message(
+                    app.bot, chat_id=PUBLIC_CHANNEL, text=message,
+                )
+                if public_result is not None:
+                    record_delivery("public", public_result)
+                else:
+                    logging.error("Telegram explicitly rejected standalone public final result")
+                events[forward_key] = {"status": "completed_without_vip"}
+                save_state()
+                # Continue to the common ledger finalization below.
+                vip_result = None
+            else:
+                record_delivery("vip", vip_result)
         except PersistenceError:
             raise
         except Exception as exc:
@@ -898,32 +920,53 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
             )
             halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
-        events[forward_key] = {
-            "status": "vip_sent",
-            "vip_result_message_id": vip_result.message_id,
-        }
-        save_state()
-        try:
-            forwarded = await app.bot.forward_message(
-                chat_id=PUBLIC_CHANNEL, from_chat_id=VIP_CHANNEL,
-                message_id=vip_result.message_id,
-            )
-            record_delivery("public", forwarded)
-        except PersistenceError:
-            raise
-        except Exception as exc:
-            logging.error(
-                "Public result forward failed; outcome uncertain; error_type=%s",
-                type(exc).__name__,
-            )
-            halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
+        if vip_result is not None:
+            events[forward_key] = {
+                "status": "vip_sent",
+                "vip_result_message_id": vip_result.message_id,
+            }
+            save_state()
+            try:
+                forwarded = await app.bot.forward_message(
+                    chat_id=PUBLIC_CHANNEL, from_chat_id=VIP_CHANNEL,
+                    message_id=vip_result.message_id,
+                )
+                record_delivery("public", forwarded)
+            except PersistenceError:
+                raise
+            except Exception as exc:
+                # Telegram's explicit rejection means the forward did not
+                # happen; try one standalone public result. Network failures
+                # remain ambiguous and still trip the fail-closed guard.
+                from telegram.error import BadRequest
+                if isinstance(exc, BadRequest):
+                    try:
+                        public_result = await send_result_message(
+                            app.bot, chat_id=PUBLIC_CHANNEL, text=message,
+                        )
+                        if public_result is not None:
+                            record_delivery("public", public_result)
+                        else:
+                            logging.error("Telegram rejected standalone public final result")
+                    except Exception as fallback_exc:
+                        logging.error(
+                            "Standalone public result delivery failed; outcome uncertain; "
+                            "error_type=%s", type(fallback_exc).__name__,
+                        )
+                        halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, fallback_exc)
+                else:
+                    logging.error(
+                        "Public result forward failed; outcome uncertain; error_type=%s",
+                        type(exc).__name__,
+                    )
+                    halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
-        events[forward_key] = {
-            "status": "completed",
-            "vip_result_message_id": vip_result.message_id,
-            "public_forward_message_id": forwarded.message_id,
-        }
-        save_state()
+            events[forward_key] = {
+                "status": "completed",
+                "vip_result_message_id": vip_result.message_id,
+                "public_forward_message_id": getattr(locals().get("forwarded"), "message_id", None),
+            }
+            save_state()
 
     if trade_id is not None and ledger_final:
         _ledger_call(
