@@ -22,6 +22,16 @@ import admin_panel as panel
 
 
 class AdminPanel412SecurityTests(unittest.TestCase):
+    def test_optional_profile_fields_are_bounded_and_reject_controls(self):
+        self.assertIsNone(panel.optional_profile_text(None, "username"))
+        self.assertIsNone(panel.optional_profile_text("   ", "username"))
+        self.assertEqual(panel.optional_profile_text(" trader_1 ", "username"), "trader_1")
+        self.assertEqual(panel.optional_profile_text("متداول", "first_name"), "متداول")
+        for value in (123, "x" * 65, "name\nmalicious", "name\x00hidden"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    panel.optional_profile_text(value, "profile field")
+
     def test_secret_configuration_and_comparison(self):
         secret = "TEST_ONLY_TRON_INTEGRATION_SECRET_123456789"
         old = os.environ.get(panel.TRON_INTEGRATION_SECRET_ENV)
