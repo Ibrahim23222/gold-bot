@@ -32,6 +32,7 @@ class EncryptedBackupTests(unittest.TestCase):
         self.assertEqual(encrypted_path.read_bytes()[:len(encrypted_backup.MAGIC)], encrypted_backup.MAGIC)
         self.assertEqual(os.stat(encrypted_path).st_mode & 0o777, 0o600)
         self.assertFalse(list((self.root / "backups").glob("*.sqlite3")))
+        self.assertFalse(list((self.root / "backups").glob(".gae-stage-*")))
         target = str(self.root / "restored.sqlite3")
         restored = encrypted_backup.restore_encrypted_backup(
             backup_path=str(encrypted_path), target_path=target, key=self.key
@@ -40,6 +41,32 @@ class EncryptedBackupTests(unittest.TestCase):
         with sqlite3.connect(target) as conn:
             row = conn.execute("SELECT username FROM users WHERE telegram_id=4321").fetchone()
         self.assertEqual(row[0], "encrypted-test")
+
+
+    def test_staging_is_removed_when_encryption_fails(self):
+        backup_dir = self.root / "backups"
+        with patch.object(encrypted_backup.AESGCM, "encrypt", side_effect=RuntimeError("simulated encryption failure")):
+            with self.assertRaisesRegex(RuntimeError, "simulated encryption failure"):
+                encrypted_backup.create_encrypted_backup(
+                    source_path=self.source, backup_dir=str(backup_dir), key=self.key
+                )
+        self.assertEqual(list(backup_dir.iterdir()), [])
+
+    def test_backup_can_be_restored_from_independent_directory(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source, backup_dir=str(self.root / "original"), key=self.key
+        )
+        independent_dir = self.root / "independent-copy"
+        independent_dir.mkdir()
+        copied_backup = independent_dir / Path(backup["path"]).name
+        copied_backup.write_bytes(Path(backup["path"]).read_bytes())
+
+        target = self.root / "isolated-restore" / "restored.sqlite3"
+        restored = encrypted_backup.restore_encrypted_backup(
+            backup_path=str(copied_backup), target_path=str(target), key=self.key
+        )
+        self.assertEqual(restored["integrity"], "ok")
+        self.assertEqual(restored["schema_version"], admin_database.SCHEMA_VERSION)
 
     def test_wrong_key_and_tampering_are_rejected(self):
         backup = encrypted_backup.create_encrypted_backup(
