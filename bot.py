@@ -1177,12 +1177,8 @@ async def post_init(app):
     if os.getenv("GOLD_AI_SEND_STARTUP_NOTICE") == "1":
         await test_channels(app)
 
-    app.bot_data["market_task"] = asyncio.create_task(
-        monitor_market_data(app)
-    )
-
-    # The owner console and its payment/VIP/report workers are opt-in and
-    # hard-restricted to the isolated test channel mode.
+    # Activate the isolated admin surface before starting market monitoring.
+    # Any configuration/owner mismatch therefore aborts startup before feed work.
     try:
         admin_task = activate_owner_console(app)
     except Exception:
@@ -1190,6 +1186,10 @@ async def post_init(app):
         raise
     if admin_task is not None:
         app.bot_data["admin_maintenance_task"] = admin_task
+
+    app.bot_data["market_task"] = asyncio.create_task(
+        monitor_market_data(app)
+    )
 
 
 async def post_shutdown(app):
