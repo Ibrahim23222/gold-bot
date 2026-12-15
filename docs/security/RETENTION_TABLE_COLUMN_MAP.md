@@ -77,5 +77,5 @@ The current backup helper previously pruned older plaintext backup files accordi
 
 - Profile-minimization dry-run and test-apply now fail closed if an active hold exists on the user or any linked subscription, payment request, VIP membership/action, discount redemption/code, referral code/referral, referral reward, or referral reward redemption.
 - Referral reward checks cover both the referrer and referred customer through the referral relationship, not only the reward beneficiary.
-- Added regression tests for subscription, VIP action, and referral-code holds. The current code/test head passed **328 unit tests on Python 3.10, 3.11, and 3.12** (GitHub Actions run 49431092351).
+- Added regression tests for subscription, VIP action, and referral-code holds. The current code/test head `fcbd07d35422ae54bc920313f7b345817fad5fdb` passed **334 unit tests on Python 3.10, 3.11, and 3.12** (GitHub Actions run 49432659599).
 - This remains test-only. No customer profile was changed in a real database; no scheduler or production invocation exists.
