@@ -12,7 +12,7 @@ import hashlib
 from datetime import datetime, timezone, timedelta, date
 
 from telegram import Update, ReplyParameters
-from telegram_result_delivery import send_result_message
+from telegram_result_delivery import is_bad_request, send_result_message
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -942,8 +942,7 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
                 # Telegram's explicit rejection means the forward did not
                 # happen; try one standalone public result. Network failures
                 # remain ambiguous and still trip the fail-closed guard.
-                from telegram.error import BadRequest
-                if isinstance(exc, BadRequest):
+                if is_bad_request(exc):
                     try:
                         public_result = await send_result_message(
                             app.bot, chat_id=PUBLIC_CHANNEL, text=message,
