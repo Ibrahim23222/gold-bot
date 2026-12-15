@@ -117,11 +117,11 @@ def save_state():
 
 
 def halt_on_ambiguous_telegram_delivery(channel, cause):
-    """Fail closed when Telegram may have accepted a send but its response was lost.
+    """Fail closed when a transport error leaves Telegram acceptance uncertain.
 
-    The legacy JSON path cannot atomically commit Telegram delivery and trade state.
-    Treat every send exception conservatively as uncertain; never continue to the
-    next channel or advance lifecycle state in this process.
+    Explicit Telegram BadRequest rejections are handled by the result-delivery
+    fallback. Other send exceptions may follow an accepted request whose response
+    was lost, so never replay or advance lifecycle state automatically.
     """
     error = PersistenceError(
         "Telegram delivery outcome is uncertain; "
@@ -926,12 +926,14 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
                 "vip_result_message_id": vip_result.message_id,
             }
             save_state()
+            public_result_id = None
             try:
                 forwarded = await app.bot.forward_message(
                     chat_id=PUBLIC_CHANNEL, from_chat_id=VIP_CHANNEL,
                     message_id=vip_result.message_id,
                 )
                 record_delivery("public", forwarded)
+                public_result_id = forwarded.message_id
             except PersistenceError:
                 raise
             except Exception as exc:
@@ -946,6 +948,7 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
                         )
                         if public_result is not None:
                             record_delivery("public", public_result)
+                            public_result_id = public_result.message_id
                         else:
                             logging.error("Telegram rejected standalone public final result")
                     except Exception as fallback_exc:
@@ -962,9 +965,9 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
                     halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
             events[forward_key] = {
-                "status": "completed",
+                "status": "completed" if public_result_id is not None else "public_rejected",
                 "vip_result_message_id": vip_result.message_id,
-                "public_forward_message_id": getattr(locals().get("forwarded"), "message_id", None),
+                "public_forward_message_id": public_result_id,
             }
             save_state()
 
