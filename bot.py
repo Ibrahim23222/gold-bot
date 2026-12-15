@@ -137,6 +137,28 @@ def halt_on_ambiguous_telegram_delivery(channel, cause):
     logging.critical("Trading halted after ambiguous Telegram delivery; owner reconciliation required")
     raise error from cause
 
+def _ledger_call(function, *args, **kwargs):
+    """Fail closed if a durable performance-ledger write cannot be confirmed."""
+    try:
+        return function(*args, **kwargs)
+    except PersistenceError:
+        raise
+    except Exception as exc:
+        error = PersistenceError(
+            "Performance ledger write failed; owner reconciliation is required"
+        )
+        PERSISTENCE_GUARD.trip(error)
+        try:
+            write_failure_marker(STATE_FILE, str(error))
+        except PersistenceError:
+            logging.critical("Could not persist performance-ledger failure marker")
+        logging.critical(
+            "Trading halted after performance-ledger failure; error_type=%s",
+            type(exc).__name__,
+        )
+        raise error from exc
+
+
 def load_state():
 
     global active_trade
@@ -637,7 +659,7 @@ async def publish_signal(app, result, candle_time, live_price):
         save_state()
 
     message = format_signal(result)
-    ledger_trade_id = bot_performance_bridge.record_signal(result, candle_time)
+    ledger_trade_id = _ledger_call(bot_performance_bridge.record_signal, result, candle_time)
 
     # Persist the trade before the first Telegram request. Interrupted publication
     # is blocked on next startup until owner reconciliation.
@@ -660,7 +682,8 @@ async def publish_signal(app, result, candle_time, live_price):
     try:
         sent_message = await app.bot.send_message(chat_id=VIP_CHANNEL, text=message)
         active_trade["message_ids"][str(VIP_CHANNEL)] = sent_message.message_id
-        bot_performance_bridge.record_publication(
+        _ledger_call(
+            bot_performance_bridge.record_publication,
             ledger_trade_id, "vip", sent_message.message_id, message
         )
         active_trade["entry_delivery_status"] = "vip_sent"
@@ -676,7 +699,8 @@ async def publish_signal(app, result, candle_time, live_price):
         try:
             sent_message = await app.bot.send_message(chat_id=PUBLIC_CHANNEL, text=message)
             active_trade["message_ids"][str(PUBLIC_CHANNEL)] = sent_message.message_id
-            bot_performance_bridge.record_publication(
+            _ledger_call(
+                bot_performance_bridge.record_publication,
                 ledger_trade_id, "public", sent_message.message_id, message
             )
             PUBLIC_SIGNALS_SENT += 1
@@ -737,7 +761,8 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
                  hashlib.sha256(message.encode("utf-8")).hexdigest()
         )
         if ledger_event:
-            bot_performance_bridge.record_event(
+            _ledger_call(
+                bot_performance_bridge.record_event,
                 trade_id=trade_id,
                 event_key=event_key,
                 event_type=ledger_event["event_type"],
@@ -748,7 +773,8 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
     def record_delivery(channel_type, sent_message):
         message_id = getattr(sent_message, "message_id", None)
         if trade_id is not None:
-            bot_performance_bridge.record_notification_sent(
+            _ledger_call(
+                bot_performance_bridge.record_notification_sent,
                 trade_id=trade_id,
                 channel_type=channel_type,
                 notification_type=notification_type,
@@ -798,6 +824,21 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
         event = events.get(forward_key)
         if isinstance(event, dict) and event.get("status") == "completed":
             logging.info("Public result already forwarded; duplicate suppressed")
+            if trade_id is not None and ledger_final:
+                _ledger_call(
+                    bot_performance_bridge.finalize_trade,
+                    trade_id=trade_id,
+                    outcome=ledger_final["outcome"],
+                    realized_pnl_usd=ledger_final["realized_pnl_usd"],
+                    close_price=ledger_final["close_price"],
+                    close_reason=ledger_final["close_reason"],
+                    message_text=message,
+                    event_key=ledger_final["event_key"],
+                    deliveries=[
+                        ("vip", event["vip_result_message_id"]),
+                        ("public", event["public_forward_message_id"]),
+                    ],
+                )
             return
         if event is not None:
             error = PersistenceError("Public result forwarding requires owner reconciliation")
@@ -853,7 +894,8 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
         save_state()
 
     if trade_id is not None and ledger_final:
-        bot_performance_bridge.finalize_trade(
+        _ledger_call(
+            bot_performance_bridge.finalize_trade,
             trade_id=trade_id,
             outcome=ledger_final["outcome"],
             realized_pnl_usd=ledger_final["realized_pnl_usd"],
