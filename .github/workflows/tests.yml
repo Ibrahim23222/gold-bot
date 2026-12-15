@@ -9,6 +9,7 @@ on:
       - main
       - codex/gold-ai-elite-integration
       - codex/gold-ai-elite-operational-state
+      - codex/gold-ai-elite-report-corrections
   pull_request:
     branches:
       - main
