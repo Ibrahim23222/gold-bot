@@ -177,3 +177,19 @@ The earlier descriptive tables in sections 1–5 are background architecture and
 - Plaintext staging is created only in a private temporary directory with restrictive permissions and is removed on normal completion. Filesystem deletion is not guaranteed secure erasure on SSD, copy-on-write, or managed storage; use encrypted persistent volumes and host-level controls as an additional layer.
 - The first implementation has a 256 MiB database size limit because the authenticated-encryption operation currently buffers the database in memory. Increase only after a streaming design and memory/load tests.
 - This module is not connected to bot startup, a scheduler, retention pruning, or any production path. Existing plaintext backup helpers remain unchanged for compatibility. Do not enable production use until the external key custody, off-host destination, upload verification, key recovery/rotation procedure, and isolated restore drill are implemented and approved.
+
+
+## 9. Provider-neutral storage boundary (development only)
+
+- `backup_storage.py` defines a provider-neutral contract for storing, retrieving, listing, and deleting already-encrypted backup objects. It contains no network client, cloud SDK, account credentials, or bot startup integration.
+- `LocalDirectoryBackupStore` is a local-only contract-test adapter. It accepts only the current encrypted-backup envelope marker, validates regular non-symlink files, calculates a SHA-256 ciphertext checksum, uses restrictive local permissions, and publishes copies atomically without overwriting existing objects.
+- The local adapter is not off-host storage, disaster recovery, immutable storage, or a production destination. A future provider adapter must implement the same contract and separately demonstrate private access, TLS, least privilege, create-only/version-safe writes, retention controls, independent credentials, and recovery from a separate operator identity.
+- Tests cover ciphertext-only transfer, checksum preservation, restore after download, plaintext/wrong-format rejection, path traversal and symlink rejection, no-overwrite behavior, and deletion/listing.
+- No storage adapter is called by the bot, scheduler, or encrypted-backup creation path. No files are uploaded and no provider account is configured.
+
+## 10. Independent key custody runbook
+
+- `docs/security/BACKUP_KEY_CUSTODY_RUNBOOK.md` records the operator procedure for independent key custody, recovery, incident handling, and the prerequisites for key rotation.
+- The current encrypted envelope has no key identifier and accepts one static environment key. Key rotation and a multi-key recovery keyring are not implemented; replacing the environment key would make older backups unreadable.
+- Before production use, a versioned envelope with a non-secret key ID, a controlled old/new keyring, and restore tests for every retained key are required. The key itself must remain in an independent secret vault/offline vault and never in source, SQLite, logs, backup storage, or this repository.
+- All provider selection, external upload, key configuration, scheduling, pruning, and production use remain explicitly deferred. No cost-bearing service was enabled by this development change.
