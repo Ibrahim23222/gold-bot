@@ -105,6 +105,21 @@ def migrate_legacy_state_file(
                         "SELECT id FROM trades WHERE signal_key=?",
                         (f"XAUUSD:{candle_utc}",),
                     ).fetchone()
+                if legacy_trade is not None:
+                    if existing_trade is None:
+                        raise RuntimeError("Previously imported active trade is missing; migration state is inconsistent")
+                    runtime = conn.execute(
+                        "SELECT 1 FROM trade_runtime_state WHERE trade_id=?",
+                        (existing_trade["id"],),
+                    ).fetchone()
+                    if runtime is None:
+                        raise RuntimeError("Previously imported trade runtime state is missing")
+                    imported_forward_count = conn.execute(
+                        "SELECT COUNT(*) FROM trade_forward_events WHERE trade_id=?",
+                        (existing_trade["id"],),
+                    ).fetchone()[0]
+                    if imported_forward_count != len(legacy_trade["public_forward_events"]):
+                        raise RuntimeError("Previously imported public-forward history is incomplete")
                 return {
                     "status": "already_imported",
                     "source_sha256": expected_sha256,
