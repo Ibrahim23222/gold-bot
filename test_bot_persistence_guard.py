@@ -565,7 +565,7 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(monitor.await_count, 3)
         analyze.assert_not_called()
 
-    def test_active_trade_monitoring_continues_while_entry_analysis_is_paused(self):
+    def test_active_trade_monitoring_continues_while_history_is_discarded(self):
         self._seed_history()
         bot.MARKET_GAP_GUARD.observe({
             "missing_minutes": 2,
@@ -578,7 +578,8 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 asyncio.run(bot.process_price(tick, None))
         monitor.assert_awaited_once_with(None, 2000.0)
         analyze.assert_not_called()
-        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
+        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(bot.CANDLES, [])
 
     def test_out_of_order_tick_is_ignored_before_trade_monitoring(self):
         self._seed_history()
