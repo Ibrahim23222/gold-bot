@@ -679,7 +679,7 @@ class PublicResultForwardingTests(BotPersistenceFailureTests):
             "next_target": 0,
             "protection_stage": 0,
             "message_ids": {str(bot.VIP_CHANNEL): 101},
-            "public_forward_events": {"event": {"status": "in_flight"}},
+            "public_forward_events": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"status": "in_flight"}},
         }
         bot.save_state()
         bot.active_trade = None
