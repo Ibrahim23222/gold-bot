@@ -54,17 +54,32 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(me.astimezone(ZoneInfo('Asia/Riyadh')).day,1)
 
     def test_tp1_be_counts_as_win_and_channel_scope_is_respected(self):
-        self.add_closed("win","TP1_BE",10,"2026-12-14T10:00:00+00:00","vip")
+        self.add_closed("win","TP1_BE",0,"2026-12-14T10:00:00+00:00","vip")
         self.add_closed("loss","SL",-10,"2026-12-14T11:00:00+00:00","vip")
         self.add_closed("public-win","TP2",15,"2026-12-14T12:00:00+00:00","public")
         now=datetime(2026,12,14,15,0,tzinfo=timezone.utc)
         vip=performance_reports.aggregate_report(channel_type="vip",period_type="daily",now=now,db_path=self.db)
         public=performance_reports.aggregate_report(channel_type="public",period_type="daily",now=now,db_path=self.db)
         self.assertEqual((vip["total_trades"],vip["winning_trades"],vip["losing_trades"]),(2,1,1))
+        self.assertEqual(vip["profit_points"],100)
+        self.assertEqual(vip["loss_points"],100)
         self.assertEqual(vip["net_points"],0)
         self.assertEqual(public["total_trades"],1)
-        self.assertEqual(public["net_points"],15)
+        self.assertEqual(public["profit_points"],150)
+        self.assertEqual(public["net_points"],150)
 
+
+
+    def test_dollar_to_point_conversion_for_tp1_tp2_and_tp3(self):
+        self.add_closed("tp1-zero-exit","TP1_BE",0,"2026-12-14T10:00:00+00:00")
+        self.add_closed("tp2-dollar","TP2",15,"2026-12-14T11:00:00+00:00")
+        self.add_closed("tp3-dollar","TP3",20,"2026-12-14T12:00:00+00:00")
+        report=performance_reports.aggregate_report(
+            channel_type="vip",period_type="daily",
+            now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
+        self.assertEqual(report["winning_trades"],3)
+        self.assertEqual(report["profit_points"],450)
+        self.assertEqual(report["net_points"],450)
 
     def test_public_report_counts_result_without_public_entry_publication(self):
         trade=trade_ledger.create_trade(
@@ -87,7 +102,7 @@ class PerformanceReportTests(unittest.TestCase):
             now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
         self.assertEqual(report["total_trades"],1)
         self.assertEqual(report["winning_trades"],1)
-        self.assertEqual(report["net_points"],15)
+        self.assertEqual(report["net_points"],150)
 
     def test_report_save_and_sent_marker_are_idempotent(self):
         self.add_closed("report-win","TP1_BE",10,"2026-12-14T10:00:00+00:00")
