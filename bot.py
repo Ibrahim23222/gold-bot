@@ -189,6 +189,7 @@ def load_state():
         )
 
     active_trade = preview["active_trade"]
+    bot_performance_bridge.assert_active_trade_reconciles(active_trade)
     if active_trade is not None and active_trade.get("ledger_trade_id") is not None:
         ledger_row = bot_performance_bridge.trade_status(active_trade["ledger_trade_id"])
         if ledger_row is None or ledger_row.get("status") != "open":
