@@ -144,6 +144,16 @@ class PublicForwardEventStateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_legacy_state(self.state)
 
+    def test_live_ledger_trade_id_is_preserved_and_validated(self):
+        self.state["active_trade"]["ledger_trade_id"] = 42
+        preview = validate_legacy_state(self.state)
+        self.assertEqual(preview["active_trade"]["ledger_trade_id"], 42)
+
+    def test_invalid_live_ledger_trade_id_fails_closed(self):
+        self.state["active_trade"]["ledger_trade_id"] = True
+        with self.assertRaises(ValueError):
+            validate_legacy_state(self.state)
+
     def test_invalid_public_forward_event_is_rejected(self):
         self.state["active_trade"]["public_forward_events"] = {
             self.event_key: {"status": "completed", "vip_result_message_id": 0,

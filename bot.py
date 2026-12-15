@@ -20,6 +20,8 @@ from telegram.ext import (
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from owner_console_runtime import activate_owner_console
+import bot_performance_bridge
+import report_scheduler
 from analysis_engine import analyze_gold
 from biquote_history import fetch_biquote_ohlc_backfill
 from market_candles import MinuteCandleBuilder
@@ -136,6 +138,28 @@ def halt_on_ambiguous_telegram_delivery(channel, cause):
     logging.critical("Trading halted after ambiguous Telegram delivery; owner reconciliation required")
     raise error from cause
 
+def _ledger_call(function, *args, **kwargs):
+    """Fail closed if a durable performance-ledger write cannot be confirmed."""
+    try:
+        return function(*args, **kwargs)
+    except PersistenceError:
+        raise
+    except Exception as exc:
+        error = PersistenceError(
+            "Performance ledger write failed; owner reconciliation is required"
+        )
+        PERSISTENCE_GUARD.trip(error)
+        try:
+            write_failure_marker(STATE_FILE, str(error))
+        except PersistenceError:
+            logging.critical("Could not persist performance-ledger failure marker")
+        logging.critical(
+            "Trading halted after performance-ledger failure; error_type=%s",
+            type(exc).__name__,
+        )
+        raise error from exc
+
+
 def load_state():
 
     global active_trade
@@ -165,6 +189,16 @@ def load_state():
         )
 
     active_trade = preview["active_trade"]
+    bot_performance_bridge.assert_active_trade_reconciles(active_trade)
+    if active_trade is not None and active_trade.get("ledger_trade_id") is not None:
+        ledger_row = bot_performance_bridge.trade_status(active_trade["ledger_trade_id"])
+        if ledger_row is None or ledger_row.get("status") != "open":
+            logging.critical(
+                "Startup blocked: active JSON trade and performance ledger do not reconcile."
+            )
+            raise RuntimeError(
+                "GOLD AI ELITE startup blocked: active trade ledger reconciliation is required."
+            )
     if active_trade is not None:
         if active_trade.get("entry_delivery_status", "completed") != "completed":
             logging.critical("Startup blocked: interrupted entry publication requires owner reconciliation")
@@ -447,6 +481,101 @@ async def test_channels(app):
             )
 
 
+async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner-only paginated full signal, lifecycle, and Telegram delivery history."""
+    user = getattr(update, "effective_user", None)
+    chat = getattr(update, "effective_chat", None)
+    message = getattr(update, "effective_message", None)
+    if (
+        user is None or chat is None or message is None
+        or getattr(chat, "type", None) != "private"
+        or not bot_performance_bridge.is_active_owner(user.id)
+    ):
+        return
+
+    before_id = None
+    try:
+        if context.args:
+            before_id = int(context.args[0])
+            if before_id <= 0:
+                raise ValueError
+    except (TypeError, ValueError):
+        await message.reply_text("الاستخدام: /history أو /history <رقم_الصفقة_الأقدم>")
+        return
+
+    rows = bot_performance_bridge.list_trade_history(limit=5, before_id=before_id)
+    if not rows:
+        await message.reply_text("لا توجد صفقات مسجلة في هذا الجزء من السجل.")
+        return
+
+    labels = {
+        "TP1_BE": "TP1 ثم حماية الدخول",
+        "TP2": "TP2",
+        "TP3": "TP3",
+        "SL": "وقف الخسارة",
+        "EARLY_EXIT": "خروج مبكر",
+        "FRIDAY_PROTECTION": "حماية الجمعة",
+        "NEWS_PROTECTION": "حماية الأخبار",
+        "CANCELLED_MAINTENANCE": "إلغاء صيانة — مستبعدة من الإحصائيات",
+    }
+    await message.reply_text("📚 سجل إشارات ونتائج GOLD AI ELITE — الأحدث أولاً")
+    for trade in rows:
+        opened = datetime.fromisoformat(
+            trade["opened_at_utc"].replace("Z", "+00:00")
+        ).astimezone(SAUDI_TZ)
+        outcome_code = trade.get("final_outcome")
+        outcome = labels.get(
+            outcome_code, "مفتوحة" if trade["status"] == "open" else str(outcome_code)
+        )
+        pnl = trade.get("points")
+        pnl_text = "—" if pnl is None else f"{float(pnl):+.2f} دولار"
+        if outcome_code == "TP1_BE":
+            report_points_text = "+100 نقطة (سياسة TP1 ثم BE)"
+        elif outcome_code == "CANCELLED_MAINTENANCE":
+            report_points_text = "مستبعدة من الإحصائيات"
+        elif pnl is None:
+            report_points_text = "—"
+        else:
+            report_points_text = f"{int(round(float(pnl) * 10)):+d} نقطة"
+
+        section = [
+            f"#{trade['id']} | {trade['direction']} | {opened:%Y-%m-%d %H:%M} بتوقيت السعودية",
+            f"منطقة الدخول: {float(trade['entry_low']):.2f} – {float(trade['entry_high']):.2f}",
+            f"الدخول المرجعي: {float(trade['reference_entry']):.2f}",
+            f"وقف الخسارة: {float(trade['stop_loss']):.2f}",
+            f"الأهداف: TP1 {float(trade['tp1']):.2f} | TP2 {float(trade['tp2']):.2f} | TP3 {float(trade['tp3']):.2f}",
+            f"سعر الإغلاق المسجل: {trade.get('close_price') if trade.get('close_price') is not None else '—'}",
+            f"الحالة: {trade['status']} | النتيجة: {outcome}",
+            f"المحصلة الفعلية: {pnl_text} | نقاط الإحصائيات: {report_points_text}",
+            "الأحداث:",
+        ]
+        if trade["events"]:
+            for event in trade["events"]:
+                event_price = "—" if event.get("price") is None else f"{float(event['price']):.2f}"
+                event_points = "—" if event.get("points") is None else f"{float(event['points']):+g}"
+                section.append(
+                    f"- {event['event_type']} | السعر {event_price} | النقاط {event_points}"
+                )
+        else:
+            section.append("- لا توجد أحداث مسجلة.")
+        section.append("رسائل Telegram المسجلة:")
+        if trade["notifications"]:
+            for item in trade["notifications"]:
+                section.append(
+                    f"[{item['channel_type']} / {item['notification_type']} / "
+                    f"{item['status']} / msg {item['telegram_message_id'] or '—'}]"
+                )
+                section.append(item["message_text"])
+        else:
+            section.append("- لا توجد رسائل مسجلة.")
+        payload = "\n".join(section)
+        for offset in range(0, len(payload), 3500):
+            await message.reply_text(payload[offset:offset + 3500])
+
+    next_cursor = rows[-1]["id"]
+    await message.reply_text(f"للسجلات الأقدم: /history {next_cursor}")
+
+
 # ==========================================
 # SIGNAL MESSAGE
 # ==========================================
@@ -562,6 +691,7 @@ async def publish_signal(app, result, candle_time, live_price):
         save_state()
 
     message = format_signal(result)
+    ledger_trade_id = _ledger_call(bot_performance_bridge.record_signal, result, candle_time)
 
     # Persist the trade before the first Telegram request. Interrupted publication
     # is blocked on next startup until owner reconciliation.
@@ -576,6 +706,7 @@ async def publish_signal(app, result, candle_time, live_price):
         "protection_stage": 0,
         "message_ids": {},
         "entry_delivery_status": "pending",
+        "ledger_trade_id": ledger_trade_id,
     }
     last_signal_candle = candle_time
     save_state()
@@ -583,6 +714,10 @@ async def publish_signal(app, result, candle_time, live_price):
     try:
         sent_message = await app.bot.send_message(chat_id=VIP_CHANNEL, text=message)
         active_trade["message_ids"][str(VIP_CHANNEL)] = sent_message.message_id
+        _ledger_call(
+            bot_performance_bridge.record_publication,
+            ledger_trade_id, "vip", sent_message.message_id, message
+        )
         active_trade["entry_delivery_status"] = "vip_sent"
         save_state()
         print("Signal sent to VIP", flush=True)
@@ -596,6 +731,10 @@ async def publish_signal(app, result, candle_time, live_price):
         try:
             sent_message = await app.bot.send_message(chat_id=PUBLIC_CHANNEL, text=message)
             active_trade["message_ids"][str(PUBLIC_CHANNEL)] = sent_message.message_id
+            _ledger_call(
+                bot_performance_bridge.record_publication,
+                ledger_trade_id, "public", sent_message.message_id, message
+            )
             PUBLIC_SIGNALS_SENT += 1
             active_trade["entry_delivery_status"] = "public_sent"
             save_state()
@@ -632,109 +771,174 @@ async def publish_signal(app, result, candle_time, live_price):
 # OTHERWISE SEND STANDALONE RESULT
 # ==========================================
 
-async def send_trade_alert(app, message):
+async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None):
 
     if active_trade is None:
         return
 
-    message_ids = active_trade.get("message_ids", {})
+    trade = active_trade
+    trade_id = trade.get("ledger_trade_id")
+    message_ids = trade.get("message_ids", {})
     vip_entry_id = message_ids.get(VIP_CHANNEL, message_ids.get(str(VIP_CHANNEL)))
     public_entry_id = message_ids.get(PUBLIC_CHANNEL, message_ids.get(str(PUBLIC_CHANNEL)))
+    deliveries = []
+    notification_type = "final_result" if ledger_final else "trade_update"
+    event_key = None
 
-    # If the public channel already received this trade's entry, preserve the
-    # existing reply-based result delivery in both channels.
+    if trade_id is not None:
+        event_key = (
+            ledger_event.get("event_key") if ledger_event
+            else ledger_final.get("event_key") if ledger_final
+            else "trade:" + str(trade_id) + ":message:" +
+                 hashlib.sha256(message.encode("utf-8")).hexdigest()
+        )
+        if ledger_event:
+            _ledger_call(
+                bot_performance_bridge.record_event,
+                trade_id=trade_id,
+                event_key=event_key,
+                event_type=ledger_event["event_type"],
+                price=ledger_event["price"],
+                points=ledger_event.get("points", 0),
+            )
+
+    def record_delivery(channel_type, sent_message):
+        message_id = getattr(sent_message, "message_id", None)
+        if trade_id is not None:
+            _ledger_call(
+                bot_performance_bridge.record_notification_sent,
+                trade_id=trade_id,
+                channel_type=channel_type,
+                notification_type=notification_type,
+                event_key=f"{event_key}:{channel_type}",
+                message_text=message,
+                message_id=message_id,
+            )
+        deliveries.append((channel_type, message_id))
+
+    # Preserve the existing reply-based publication in both channels.
     if public_entry_id is not None:
-        for channel in (VIP_CHANNEL, PUBLIC_CHANNEL):
+        for channel_type, channel in (("vip", VIP_CHANNEL), ("public", PUBLIC_CHANNEL)):
             original_message_id = message_ids.get(channel, message_ids.get(str(channel)))
             try:
                 if original_message_id is not None:
-                    await app.bot.send_message(
-                        chat_id=channel,
-                        text=message,
+                    sent = await app.bot.send_message(
+                        chat_id=channel, text=message,
                         reply_parameters=ReplyParameters(message_id=original_message_id),
                     )
                 else:
-                    await app.bot.send_message(chat_id=channel, text=message)
+                    sent = await app.bot.send_message(chat_id=channel, text=message)
+                record_delivery(channel_type, sent)
+            except PersistenceError:
+                raise
             except Exception as exc:
                 logging.error(
                     "Trade result delivery failed; outcome uncertain; error_type=%s",
                     type(exc).__name__,
                 )
                 halt_on_ambiguous_telegram_delivery(channel, exc)
-        return
+    else:
+        # Public entry was withheld by the daily quota: send VIP then forward
+        # that exact accepted Telegram message to the public channel.
+        if vip_entry_id is None:
+            error = PersistenceError("VIP entry reference is missing for public result forwarding")
+            PERSISTENCE_GUARD.trip(error)
+            try:
+                write_failure_marker(STATE_FILE, str(error))
+            except PersistenceError:
+                logging.critical("Could not persist missing VIP reference marker")
+            raise error
 
-    # The public entry was intentionally withheld by the daily quota.
-    # Publish the result once to VIP, then forward that exact Telegram message.
-    # Persist an in-flight marker before network I/O. Any interrupted attempt
-    # blocks startup for owner reconciliation instead of risking duplicates.
-    if vip_entry_id is None:
-        error = PersistenceError("VIP entry reference is missing for public result forwarding")
-        PERSISTENCE_GUARD.trip(error)
+        forward_key = hashlib.sha256(
+            f"{vip_entry_id}|{message}".encode("utf-8")
+        ).hexdigest()
+        events = trade.setdefault("public_forward_events", {})
+        event = events.get(forward_key)
+        if isinstance(event, dict) and event.get("status") == "completed":
+            logging.info("Public result already forwarded; duplicate suppressed")
+            if trade_id is not None and ledger_final:
+                _ledger_call(
+                    bot_performance_bridge.finalize_trade,
+                    trade_id=trade_id,
+                    outcome=ledger_final["outcome"],
+                    realized_pnl_usd=ledger_final["realized_pnl_usd"],
+                    close_price=ledger_final["close_price"],
+                    close_reason=ledger_final["close_reason"],
+                    message_text=message,
+                    event_key=ledger_final["event_key"],
+                    deliveries=[
+                        ("vip", event["vip_result_message_id"]),
+                        ("public", event["public_forward_message_id"]),
+                    ],
+                )
+            return
+        if event is not None:
+            error = PersistenceError("Public result forwarding requires owner reconciliation")
+            PERSISTENCE_GUARD.trip(error)
+            try:
+                write_failure_marker(STATE_FILE, str(error))
+            except PersistenceError:
+                logging.critical("Could not persist public-forward reconciliation marker")
+            raise error
+
+        events[forward_key] = {"status": "in_flight"}
+        save_state()
         try:
-            write_failure_marker(STATE_FILE, str(error))
+            vip_result = await app.bot.send_message(
+                chat_id=VIP_CHANNEL, text=message,
+                reply_parameters=ReplyParameters(message_id=vip_entry_id),
+            )
+            record_delivery("vip", vip_result)
         except PersistenceError:
-            logging.critical("Could not persist missing VIP reference marker")
-        raise error
+            raise
+        except Exception as exc:
+            logging.error(
+                "VIP result delivery failed; outcome uncertain; error_type=%s",
+                type(exc).__name__,
+            )
+            halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
-    event_key = hashlib.sha256(
-        f"{vip_entry_id}|{message}".encode("utf-8")
-    ).hexdigest()
-    events = active_trade.setdefault("public_forward_events", {})
-    event = events.get(event_key)
-
-    if isinstance(event, dict) and event.get("status") == "completed":
-        logging.info("Public result already forwarded; duplicate suppressed")
-        return
-    if event is not None:
-        error = PersistenceError("Public result forwarding requires owner reconciliation")
-        PERSISTENCE_GUARD.trip(error)
+        events[forward_key] = {
+            "status": "vip_sent",
+            "vip_result_message_id": vip_result.message_id,
+        }
+        save_state()
         try:
-            write_failure_marker(STATE_FILE, str(error))
+            forwarded = await app.bot.forward_message(
+                chat_id=PUBLIC_CHANNEL, from_chat_id=VIP_CHANNEL,
+                message_id=vip_result.message_id,
+            )
+            record_delivery("public", forwarded)
         except PersistenceError:
-            logging.critical("Could not persist public-forward reconciliation marker")
-        raise error
+            raise
+        except Exception as exc:
+            logging.error(
+                "Public result forward failed; outcome uncertain; error_type=%s",
+                type(exc).__name__,
+            )
+            halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
-    events[event_key] = {"status": "in_flight"}
-    save_state()
+        events[forward_key] = {
+            "status": "completed",
+            "vip_result_message_id": vip_result.message_id,
+            "public_forward_message_id": forwarded.message_id,
+        }
+        save_state()
 
-    try:
-        vip_result = await app.bot.send_message(
-            chat_id=VIP_CHANNEL,
-            text=message,
-            reply_parameters=ReplyParameters(message_id=vip_entry_id),
+    if trade_id is not None and ledger_final:
+        _ledger_call(
+            bot_performance_bridge.finalize_trade,
+            trade_id=trade_id,
+            outcome=ledger_final["outcome"],
+            realized_pnl_usd=ledger_final["realized_pnl_usd"],
+            close_price=ledger_final["close_price"],
+            close_reason=ledger_final["close_reason"],
+            message_text=message,
+            event_key=ledger_final["event_key"],
+            deliveries=deliveries,
         )
-    except Exception as exc:
-        logging.error(
-            "VIP result delivery failed; outcome uncertain; error_type=%s",
-            type(exc).__name__,
-        )
-        halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
-    events[event_key] = {
-        "status": "vip_sent",
-        "vip_result_message_id": vip_result.message_id,
-    }
-    save_state()
 
-    try:
-        forwarded = await app.bot.forward_message(
-            chat_id=PUBLIC_CHANNEL,
-            from_chat_id=VIP_CHANNEL,
-            message_id=vip_result.message_id,
-        )
-    except Exception as exc:
-        logging.error(
-            "Public result forward failed; outcome uncertain; error_type=%s",
-            type(exc).__name__,
-        )
-        halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
-
-    events[event_key] = {
-        "status": "completed",
-        "vip_result_message_id": vip_result.message_id,
-        "public_forward_message_id": forwarded.message_id,
-    }
-    save_state()
 # ==========================================
 # TRADE MANAGEMENT & PROFIT PROTECTION
 # ==========================================
@@ -793,10 +997,24 @@ async def check_active_trade(app, price):
                 flush=True
             )
 
-        await send_trade_alert(
-            app,
-            message
-        )
+        ledger_final = None
+        if trade.get("ledger_trade_id") is not None:
+            if trade["protection_stage"] == 0:
+                outcome, reason, close_price = "SL", "STOP_LOSS", current_stop
+            elif trade["protection_stage"] == 1:
+                outcome, reason, close_price = "TP1_BE", "TP1_BE_PROTECTED", trade["entry"]
+            else:
+                outcome, reason, close_price = "EARLY_EXIT", "EARLY_EXIT", current_stop
+            direction_sign = 1 if direction == "BUY" else -1
+            ledger_final = {
+                "outcome": outcome,
+                "realized_pnl_usd": (close_price - trade["entry"]) * direction_sign,
+                "close_price": close_price,
+                "close_reason": reason,
+                "event_key": f"trade:{trade['ledger_trade_id']}:final:{outcome}",
+            }
+
+        await send_trade_alert(app, message, ledger_final=ledger_final)
 
         active_trade = None
 
@@ -823,12 +1041,20 @@ async def check_active_trade(app, price):
         if not reached:
             break
 
-        await send_trade_alert(
-            app,
+        target_message = (
             "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\n"
             f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\n"
             f"السعر الحالي: {price:.2f}"
         )
+        ledger_event = None
+        if trade.get("ledger_trade_id") is not None:
+            ledger_event = {
+                "event_key": f"trade:{trade['ledger_trade_id']}:target:{index + 1}",
+                "event_type": f"tp{index + 1}_reached",
+                "price": price,
+                "points": (100, 150, 200)[index],
+            }
+        await send_trade_alert(app, target_message, ledger_event=ledger_event)
 
         trade["next_target"] += 1
 
@@ -840,12 +1066,20 @@ async def check_active_trade(app, price):
 
             trade["protection_stage"] = 1
 
-            await send_trade_alert(
-                app,
+            protection_message = (
                 "🛡️ تم تفعيل حماية الصفقة بعد TP1.\n"
                 "وقف الحماية انتقل إلى نقطة الدخول.\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
+            ledger_event = None
+            if trade.get("ledger_trade_id") is not None:
+                ledger_event = {
+                    "event_key": f"trade:{trade['ledger_trade_id']}:protection:1",
+                    "event_type": "protection_activated",
+                    "price": trade["current_stop"],
+                    "points": 0,
+                }
+            await send_trade_alert(app, protection_message, ledger_event=ledger_event)
 
             print(
                 "Protection activated at break-even",
@@ -860,12 +1094,20 @@ async def check_active_trade(app, price):
 
             trade["protection_stage"] = 2
 
-            await send_trade_alert(
-                app,
+            protection_message = (
                 "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\n"
                 "وقف الحماية انتقل إلى TP1.\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
+            ledger_event = None
+            if trade.get("ledger_trade_id") is not None:
+                ledger_event = {
+                    "event_key": f"trade:{trade['ledger_trade_id']}:protection:2",
+                    "event_type": "protection_activated",
+                    "price": trade["current_stop"],
+                    "points": 100,
+                }
+            await send_trade_alert(app, protection_message, ledger_event=ledger_event)
 
             print(
                 "Protection moved to TP1",
@@ -878,12 +1120,23 @@ async def check_active_trade(app, price):
 
     if trade["next_target"] == 3:
 
-        await send_trade_alert(
-            app,
+        completion_message = (
             "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
             "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\n"
             "اكتملت متابعة الصفقة بنجاح."
         )
+        ledger_final = None
+        if trade.get("ledger_trade_id") is not None:
+            close_price = targets[2]
+            direction_sign = 1 if direction == "BUY" else -1
+            ledger_final = {
+                "outcome": "TP3",
+                "realized_pnl_usd": (close_price - trade["entry"]) * direction_sign,
+                "close_price": close_price,
+                "close_reason": "TP3_REACHED",
+                "event_key": f"trade:{trade['ledger_trade_id']}:final:TP3",
+            }
+        await send_trade_alert(app, completion_message, ledger_final=ledger_final)
 
         print(
             "All targets reached",
@@ -1170,6 +1423,23 @@ async def monitor_market_data(app):
 # APPLICATION STARTUP
 # ==========================================
 
+async def performance_report_loop(app):
+    """Run the idempotent Saudi-time report scheduler once per minute."""
+    while True:
+        try:
+            result = await report_scheduler.run_report_cycle(app.bot, limit=6)
+            if result["scheduled"] or any(result["deliveries"].values()):
+                logging.info("Performance report cycle completed: %s", result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.exception(
+                "Performance report cycle failed; error_type=%s",
+                type(exc).__name__,
+            )
+        await asyncio.sleep(60)
+
+
 async def post_init(app):
 
     # Avoid publishing duplicate connectivity notices on every automatic restart.
@@ -1177,8 +1447,8 @@ async def post_init(app):
     if os.getenv("GOLD_AI_SEND_STARTUP_NOTICE") == "1":
         await test_channels(app)
 
-    # Activate the isolated admin surface before starting market monitoring.
-    # Any configuration/owner mismatch therefore aborts startup before feed work.
+    # Keep owner controls opt-in and test-only; abort before feed startup on
+    # invalid owner configuration or database/bootstrap state.
     try:
         admin_task = activate_owner_console(app)
     except Exception:
@@ -1186,7 +1456,12 @@ async def post_init(app):
         raise
     if admin_task is not None:
         app.bot_data["admin_maintenance_task"] = admin_task
-
+    else:
+        # The owner maintenance worker already runs the same idempotent report
+        # cycle; avoid starting a duplicate scheduler when that worker is active.
+        app.bot_data["report_task"] = asyncio.create_task(
+            performance_report_loop(app)
+        )
     app.bot_data["market_task"] = asyncio.create_task(
         monitor_market_data(app)
     )
@@ -1199,13 +1474,13 @@ async def post_shutdown(app):
     )
 
     if task:
-
         task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
-        await asyncio.gather(
-            task,
-            return_exceptions=True
-        )
+    report_task = app.bot_data.get("report_task")
+    if report_task:
+        report_task.cancel()
+        await asyncio.gather(report_task, return_exceptions=True)
 
     admin_task = app.bot_data.get("admin_maintenance_task")
     if admin_task:
@@ -1249,6 +1524,8 @@ def main():
             "BOT_TOKEN is missing"
         )
 
+    bot_performance_bridge.initialize()
+    logging.info("Persistent performance ledger initialized.")
     load_state()
 
     app = (
@@ -1266,6 +1543,10 @@ def main():
 
     app.add_handler(
         CommandHandler("start", start)
+    )
+
+    app.add_handler(
+        CommandHandler("history", history)
     )
 
     print(

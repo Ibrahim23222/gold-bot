@@ -13,7 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-OPTIONAL_TRADE_KEYS = {"public_forward_events", "entry_delivery_status"}
+OPTIONAL_TRADE_KEYS = {"public_forward_events", "entry_delivery_status", "ledger_trade_id"}
 
 REQUIRED_TRADE_KEYS = (
     "direction", "entry", "entry_zone", "stop_loss", "current_stop",
@@ -114,6 +114,14 @@ def validate_legacy_state(state: Any) -> dict:
                 raise ValueError("Telegram message IDs must be positive integers")
             normalized_ids[channel] = message_id
 
+        ledger_trade_id = trade.get("ledger_trade_id")
+        if ledger_trade_id is not None and (
+            isinstance(ledger_trade_id, bool)
+            or not isinstance(ledger_trade_id, int)
+            or ledger_trade_id <= 0
+        ):
+            raise ValueError("ledger_trade_id must be a positive integer when present")
+
         entry_delivery_status = trade.get("entry_delivery_status", "completed")
         if entry_delivery_status not in {"pending", "vip_sent", "public_sent", "completed"}:
             raise ValueError("Invalid entry delivery status")
@@ -159,6 +167,7 @@ def validate_legacy_state(state: Any) -> dict:
             "message_ids": normalized_ids,
             "public_forward_events": normalized_forward_events,
             "entry_delivery_status": entry_delivery_status,
+            **({"ledger_trade_id": ledger_trade_id} if ledger_trade_id is not None else {}),
         }
 
     last_candle = state["last_signal_candle"]

@@ -3,6 +3,7 @@ import asyncio
 from contextlib import redirect_stdout
 from io import StringIO
 import importlib
+import os
 import sys
 import tempfile
 import types
@@ -33,6 +34,9 @@ bot = _import_bot()
 class AmbiguousTelegramDeliveryTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.old_db_path = os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+        os.environ["GOLD_AI_ADMIN_DB_PATH"] = str(Path(self.tmp.name) / "admin.sqlite3")
+        bot.bot_performance_bridge.initialize()
         self.old = (bot.STATE_FILE, bot.PERSISTENCE_GUARD, bot.active_trade,
                     bot.last_signal_candle, bot.PUBLIC_SIGNALS_SENT, bot.PUBLIC_SIGNALS_DATE)
         bot.STATE_FILE = str(Path(self.tmp.name) / "state.json")
@@ -45,6 +49,10 @@ class AmbiguousTelegramDeliveryTests(unittest.TestCase):
     def tearDown(self):
         (bot.STATE_FILE, bot.PERSISTENCE_GUARD, bot.active_trade,
          bot.last_signal_candle, bot.PUBLIC_SIGNALS_SENT, bot.PUBLIC_SIGNALS_DATE) = self.old
+        if self.old_db_path is None:
+            os.environ.pop("GOLD_AI_ADMIN_DB_PATH", None)
+        else:
+            os.environ["GOLD_AI_ADMIN_DB_PATH"] = self.old_db_path
         self.tmp.cleanup()
         sys.modules.pop("bot", None)
 
