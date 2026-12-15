@@ -176,11 +176,11 @@ def _has_related_profile_hold(conn, telegram_id: int) -> bool:
         ("discount_redemption", "SELECT id FROM discount_redemptions WHERE telegram_id=?"),
         ("referral_code", "SELECT id FROM referral_codes WHERE referrer_telegram_id=?"),
         ("referral", "SELECT id FROM referrals WHERE referrer_telegram_id=? OR referred_telegram_id=?"),
-        ("referral_reward", "SELECT id FROM referral_rewards WHERE beneficiary_telegram_id=?"),
-        ("referral_reward_redemption", "SELECT id FROM referral_reward_redemptions WHERE beneficiary_telegram_id=?"),
+        ("referral_reward", "SELECT rr.id FROM referral_rewards rr JOIN referrals r ON r.id=rr.referral_id WHERE rr.beneficiary_telegram_id=? OR r.referrer_telegram_id=? OR r.referred_telegram_id=?"),
+        ("referral_reward_redemption", "SELECT rrr.id FROM referral_reward_redemptions rrr JOIN referral_rewards rr ON rr.id=rrr.referral_reward_id JOIN referrals r ON r.id=rr.referral_id WHERE rrr.beneficiary_telegram_id=? OR r.referrer_telegram_id=? OR r.referred_telegram_id=?"),
     )
     for scope, query in linked_queries:
-        params = (telegram_id, telegram_id) if " OR " in query else (telegram_id,)
+        params = (telegram_id, telegram_id, telegram_id) if query.count("?") == 3 else ((telegram_id, telegram_id) if " OR " in query else (telegram_id,))
         for row in conn.execute(query, params).fetchall():
             if _is_held(conn, scope, row[0]):
                 return True
