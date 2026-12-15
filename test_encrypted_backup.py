@@ -1,0 +1,83 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import admin_database
+import encrypted_backup
+
+
+class EncryptedBackupTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.source = str(self.root / "source.sqlite3")
+        admin_database.init_db(self.source)
+        self.key = encrypted_backup.generate_key()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_encrypted_backup_round_trip(self):
+        with admin_database.connect(self.source) as conn:
+            conn.execute("INSERT INTO users(telegram_id,username) VALUES(4321,'encrypted-test')")
+        result = encrypted_backup.create_encrypted_backup(
+            source_path=self.source, backup_dir=str(self.root / "backups"), key=self.key
+        )
+        self.assertTrue(result["encrypted"])
+        self.assertEqual(result["algorithm"], "AES-256-GCM")
+        encrypted_path = Path(result["path"])
+        self.assertEqual(encrypted_path.read_bytes()[:len(encrypted_backup.MAGIC)], encrypted_backup.MAGIC)
+        self.assertEqual(os.stat(encrypted_path).st_mode & 0o777, 0o600)
+        self.assertFalse(list((self.root / "backups").glob("*.sqlite3")))
+        target = str(self.root / "restored.sqlite3")
+        restored = encrypted_backup.restore_encrypted_backup(
+            backup_path=str(encrypted_path), target_path=target, key=self.key
+        )
+        self.assertEqual(restored["integrity"], "ok")
+        with sqlite3.connect(target) as conn:
+            row = conn.execute("SELECT username FROM users WHERE telegram_id=4321").fetchone()
+        self.assertEqual(row[0], "encrypted-test")
+
+    def test_wrong_key_and_tampering_are_rejected(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source, backup_dir=str(self.root / "backups"), key=self.key
+        )
+        with self.assertRaisesRegex(ValueError, "authentication failed"):
+            encrypted_backup.restore_encrypted_backup(
+                backup_path=backup["path"], target_path=str(self.root / "wrong.sqlite3"),
+                key=encrypted_backup.generate_key(),
+            )
+        data = bytearray(Path(backup["path"]).read_bytes())
+        data[-1] ^= 1
+        Path(backup["path"]).write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "authentication failed"):
+            encrypted_backup.restore_encrypted_backup(
+                backup_path=backup["path"], target_path=str(self.root / "tampered.sqlite3"),
+                key=self.key,
+            )
+
+    def test_key_is_required_and_must_be_32_bytes(self):
+        with self.assertRaises(RuntimeError):
+            encrypted_backup._load_key("")
+        with self.assertRaises(ValueError):
+            encrypted_backup._load_key("not-a-valid-key")
+        with self.assertRaises(ValueError):
+            encrypted_backup._load_key("YQ==")
+
+    def test_restore_does_not_overwrite_without_explicit_flag(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source, backup_dir=str(self.root / "backups"), key=self.key
+        )
+        target = self.root / "existing.sqlite3"
+        target.write_bytes(b"preserve")
+        with self.assertRaises(FileExistsError):
+            encrypted_backup.restore_encrypted_backup(
+                backup_path=backup["path"], target_path=str(target), key=self.key
+            )
+        self.assertEqual(target.read_bytes(), b"preserve")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
