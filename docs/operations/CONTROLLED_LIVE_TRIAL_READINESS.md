@@ -1,10 +1,10 @@
 # GOLD AI ELITE — Controlled Live-Trial Readiness
 
-Status: preparation checklist only. This document does not authorize merge, deployment, live-channel canary, or trading activation.
+Status: preparation checklist only. This document does not authorize merge, deployment, live-channel canary, or trading activation. The 14–30 day clock has NOT started.
 
 ## Current decision
 
-The branch has passing automated tests, but it is **not production-ready**. A controlled trial must begin in a private test bot/channel first. Do not route paid/public/VIP signals through this branch until all blocking checks below are evidenced and the owner approves the cutover.
+The branch has passing automated tests, but it is **not production-ready**. A controlled trial must begin on a separately deployed non-production service with the dedicated test bot and isolated test channels. Do not route paid/public/VIP production signals through this branch until all blocking checks below are evidenced and the owner separately approves production cutover.
 
 ## Trial duration and release rule
 
@@ -16,11 +16,11 @@ The branch has passing automated tests, but it is **not production-ready**. A co
 
 ## Owner actions required
 
-1. **Actual trade state:** Export a review-only sanitized copy of `/data/gold_ai_state.json` from FadeHost using the documented `sanitize_state_review.py` command. Keep the original untouched. Share only the sanitized output; do not share the bot token or raw state.
-2. **Private test Telegram environment:** Create/use a separate test bot and private test channels (not @GoldAIElite or the VIP production group). Add the bot with only the permissions required for sending and reading join requests during the relevant tests. Supply the test bot token only through the hosting secret manager, never in chat or GitHub files.
-3. **FadeHost evidence:** Confirm the actual persistent mount path, file ownership/mode, restart behavior, and whether a host-level HOLD/NO-START mechanism can block every automatic/manual/deploy restart path. The in-process `GOLD_AI_START_HOLD` is not a substitute.
-4. **Payment test evidence:** Use a dedicated test wallet/low-value controlled transaction only after the test TRON provider credentials and receiving address are configured privately. Verify wrong network, wrong token contract, wrong receiver, wrong amount, duplicate TXID, pending/unconfirmed transaction, and owner confirmation. Do not use customer funds for testing.
-5. **Operational acceptance:** Confirm the owner can access the private owner console and can reconcile uncertain payment, VIP invite, report, and trade notification states.
+1. **Actual production trade state (production cutover gate, not needed to start an isolated test-only service):** Before any production migration/cutover, create a review-only sanitized copy of `/data/gold_ai_state.json` using the documented `sanitize_state_review.py` command. Keep the original untouched. Never share the raw state, bot token, or customer/payment identifiers. The sanitized artifact has not yet been created or validated.
+2. **Test Telegram environment — partially complete:** The dedicated test bot `@GoldAIElite_Test_Bot` and separate test public channel `@tesr2322` plus a private VIP test group exist. Bot admin permissions were verified. GitHub Actions successfully tested outbound delivery to both channels and inbound updates from private, public-test, and VIP-test contexts. This does not prove the test token is configured in FadeHost, and it does not complete trade-lifecycle/payment/VIP end-to-end drills. For the 14–30 day trial, keep all traffic on non-production test destinations; never add production channels or customer groups.
+3. **FadeHost test-service evidence — blocking:** Create/use a separate non-production FadeHost service (do not overwrite the production app), configure only test credentials through its secret manager, and confirm persistent mount path, file ownership/mode, restart behavior, and whether a host-level HOLD/NO-START mechanism blocks every automatic/manual/deploy restart path. The in-process `GOLD_AI_START_HOLD` is not a substitute. No FadeHost settings or services have been changed by this review.
+4. **Payment test evidence — blocking:** Use a dedicated test wallet/provider environment and a controlled low-value test transaction only after credentials and receiving address are configured privately. Verify wrong network, wrong token contract, wrong receiver, wrong amount, duplicate TXID, pending/unconfirmed transaction, and owner confirmation. Do not use customer funds or production wallet credentials.
+5. **Operational acceptance — blocking:** Confirm the owner can access the isolated test owner console and can reconcile uncertain payment, VIP invite, report, and trade notification states. These modules are not yet integrated into the live trading bot.
 
 ## Engineering gates before a live-channel trial
 
@@ -30,7 +30,7 @@ The branch has passing automated tests, but it is **not production-ready**. A co
 - The development-branch `bot.py` now uses provider UTC timestamps, `MinuteCandleBuilder`, and `MarketGapGuard`; unresolved startup/reconnect gaps pause new-entry analysis without synthetic candles, while valid ticks continue monitoring an open trade. This code integration is covered by unit tests, but actual BiQuote payload/session semantics and FadeHost reconnect/restart behavior still require private end-to-end validation. Automatic historical backfill remains disconnected and disabled pending source-provenance verification. Do not generate signals across an unresolved gap.
 - Complete real Telegram end-to-end tests for entry, TP1, break-even protection, TP2, TP3, SL, public quota, VIP-only entry/public result, ambiguous send, restart recovery, and owner reconciliation.
 - Complete private payment/VIP/report end-to-end tests. These modules remain isolated from `bot.py`.
-- Establish encrypted off-host backup and perform a restore drill. Existing SQLite backups are plaintext/local; the optional FadeHost daily backup service has been deferred by owner decision.
+- For the isolated test-only 14–30 day trial, use disposable test data and a verified test-service backup/rollback path. Before production cutover, establish encrypted off-host backup with independent key custody and perform an isolated restore drill. Existing SQLite backups are plaintext/local; FadeHost daily backups remain deferred.
 - Confirm the startup connectivity notice remains opt-in. `GOLD_AI_SEND_STARTUP_NOTICE=1` sends the existing message during a deliberate check; normal restarts do not post it.
 
 ## Trial sequence
@@ -47,4 +47,23 @@ Any missing/invalid state, active-trade mismatch, market-data gap, persistence e
 
 ## Current repository boundary
 
-All work remains on `codex/gold-ai-elite-integration`. PR #1 stays draft/open/unmerged. No change is made to `main`, FadeHost, production environment variables, production channels, production wallet, or the live bot by this checklist.
+All work remains on `codex/gold-ai-elite-integration`. PR #1 stays draft/open/unmerged. No change is made to `main`, FadeHost, production environment variables, production channels, production wallet, or the live bot by this checklist. The GitHub `main` branch was observed as not protected at the latest review; branch-protection enforcement remains an owner-side security action because this workflow cannot change repository administration settings.
+
+
+## Verified evidence and current trial gate — 2026-12-15
+
+### Already completed
+- Dedicated Telegram test bot and separate test destinations created by the owner; bot admin access verified.
+- Outbound test messages delivered to both test channels and confirmed received by the owner.
+- Inbound private-message, public test-channel, and VIP test-channel updates received and acknowledged by the isolated Telegram test workflow.
+- GitHub Actions unit suite: 328 tests passed on Python 3.10, 3.11, and 3.12 at code/test head `36eeb912565c695d059d8739533a10dc037fc608`.
+
+### Still blocking the 14-day clock
+- A separate non-production FadeHost service has not been configured or evidenced; the test bot token has not been verified in that service's secret manager.
+- No end-to-end test has yet exercised real market feed startup/reconnect and full trade lifecycle on that service.
+- The external host-level HOLD/NO-START and rollback behavior are unproven.
+- Test TRON provider/wallet setup and payment/VIP/report owner-console drills remain outstanding.
+- The 14-day clock must start only after these private-test prerequisites and monitoring are recorded. If an unsafe state or critical failure occurs, pause and restart the affected validation window; do not count calendar time while the service is not actually under test.
+
+### Explicit distinction
+The private 14–30 day engineering trial is not customer-facing production trading and must not use customer funds or production Telegram channels. Passing it is necessary evidence, not automatic permission to merge, deploy to production, accept payments, or begin paid signals.
