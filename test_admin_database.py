@@ -189,7 +189,7 @@ class AdminDatabaseTests(unittest.TestCase):
                 hashes = conn.execute(
                     "SELECT previous_hash,audit_hash FROM admin_logs WHERE id=1"
                 ).fetchone()
-            self.assertEqual(version, 11)
+            self.assertEqual(version, 12)
             self.assertEqual(hashes[0], admin_database.AUDIT_GENESIS_HASH)
             self.assertEqual(len(hashes[1]), 64)
 
