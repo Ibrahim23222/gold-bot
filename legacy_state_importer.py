@@ -12,7 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-OPTIONAL_TRADE_KEYS = {"public_forward_events"}
+OPTIONAL_TRADE_KEYS = {"public_forward_events", "entry_delivery_status"}
 
 REQUIRED_TRADE_KEYS = (
     "direction", "entry", "entry_zone", "stop_loss", "current_stop",
@@ -113,6 +113,10 @@ def validate_legacy_state(state: Any) -> dict:
                 raise ValueError("Telegram message IDs must be positive integers")
             normalized_ids[channel] = message_id
 
+        entry_delivery_status = trade.get("entry_delivery_status", "completed")
+        if entry_delivery_status not in {"pending", "vip_sent", "public_sent", "completed"}:
+            raise ValueError("Invalid entry delivery status")
+
         forward_events = trade.get("public_forward_events", {})
         if not isinstance(forward_events, dict) or len(forward_events) > 1000:
             raise ValueError("public_forward_events must be an object with at most 1000 events")
@@ -153,6 +157,7 @@ def validate_legacy_state(state: Any) -> dict:
             "next_target": next_target, "protection_stage": protection,
             "message_ids": normalized_ids,
             "public_forward_events": normalized_forward_events,
+            "entry_delivery_status": entry_delivery_status,
         }
 
     last_candle = state["last_signal_candle"]
