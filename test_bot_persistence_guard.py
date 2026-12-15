@@ -445,15 +445,48 @@ class BotPersistenceFailureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "align to a UTC minute"):
                 bot.load_historical_candles()
 
-    def test_historical_loader_rejects_missing_minute(self):
+    def test_historical_loader_backfills_missing_minute_with_verified_provider_bar(self):
+        bars = self._valid_history_bars()
+        missing = bars.pop(100)
+        extra = self._valid_history_bars()[-1].copy()
+        extra["openTime"] = "2026-12-14T13:20:00Z"
+        bars.append(extra)
+        backfill = [{
+            "open_time_utc": missing["openTime"],
+            "open": missing["open"], "high": missing["high"],
+            "low": missing["low"], "close": missing["close"],
+        }]
+        with self._mock_biquote_history(bars):
+            with mock.patch.object(bot, "fetch_biquote_ohlc_backfill", return_value=backfill) as fetch:
+                candles = bot.load_historical_candles()
+        self.assertEqual(len(candles), 200)
+        self.assertEqual(
+            datetime.fromisoformat(candles[-1]["time"]) - datetime.fromisoformat(candles[0]["time"]),
+            timedelta(minutes=199),
+        )
+        fetch.assert_called_once()
+
+    def test_historical_loader_rejects_gap_when_backfill_is_unavailable(self):
         bars = self._valid_history_bars()
         bars.pop(100)
         extra = self._valid_history_bars()[-1].copy()
         extra["openTime"] = "2026-12-14T13:20:00Z"
         bars.append(extra)
         with self._mock_biquote_history(bars):
-            with self.assertRaisesRegex(RuntimeError, "not unique and contiguous"):
-                bot.load_historical_candles()
+            with mock.patch.object(
+                bot, "fetch_biquote_ohlc_backfill",
+                side_effect=RuntimeError("provider backfill unavailable"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "gap backfill failed"):
+                    bot.load_historical_candles()
+
+    def test_history_failure_falls_back_to_empty_live_collection(self):
+        with mock.patch.object(
+            bot, "load_historical_candles",
+            side_effect=RuntimeError("history gap"),
+        ):
+            with self.assertLogs(level="ERROR"):
+                self.assertEqual(bot.load_historical_candles_or_empty(), [])
 
     def test_historical_loader_rejects_missing_or_ambiguous_closed_state(self):
         for bad_value in (None, "false", 0, 1):
@@ -529,39 +562,31 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:01:00Z")
         self.assertFalse(bot.MARKET_GAP_GUARD.paused)
 
-    def test_startup_history_to_live_gap_pauses_signal_generation(self):
+    def test_startup_history_to_live_gap_discards_stale_baseline(self):
         self._seed_history()
         tick = self._live_tick("2026-12-14T10:03:10Z")
         with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
             with mock.patch.object(bot, "analyze_gold") as analyze:
                 asyncio.run(bot.process_price(tick, None))
-        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
-        self.assertEqual(bot.MARKET_GAP_GUARD.pending_gap, {
-            "gap_from_utc": "2026-12-14T10:01:00+00:00",
-            "gap_to_utc": "2026-12-14T10:03:00+00:00",
-        })
+        self.assertEqual(bot.CANDLES, [])
+        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:03:00Z")
         monitor.assert_awaited_once_with(None, 2000.0)
         analyze.assert_not_called()
 
-    def test_reconnect_gap_does_not_create_synthetic_candles_or_analyze(self):
+    def test_reconnect_gap_discards_pre_gap_candles_and_restarts_live_window(self):
         self._seed_history()
         first = self._live_tick("2026-12-14T10:01:10Z")
         gap_tick = self._live_tick("2026-12-14T10:04:10Z", mid=2002.0)
-        second_gap_tick = self._live_tick("2026-12-14T10:07:10Z", mid=2003.0)
+        next_tick = self._live_tick("2026-12-14T10:05:10Z", mid=2003.0)
         with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
             with mock.patch.object(bot, "analyze_gold") as analyze:
                 asyncio.run(bot.process_price(first, None))
                 asyncio.run(bot.process_price(gap_tick, None))
-                # A second, different gap must not raise or replace the
-                # original unresolved interval.
-                asyncio.run(bot.process_price(second_gap_tick, None))
-        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
-        self.assertEqual(bot.MARKET_GAP_GUARD.pending_gap, {
-            "gap_from_utc": "2026-12-14T10:02:00+00:00",
-            "gap_to_utc": "2026-12-14T10:04:00+00:00",
-        })
-        self.assertEqual(len(bot.CANDLES), 1)
-        self.assertEqual(bot.CANDLES[0]["time"], "2026-12-14T10:00:00Z")
+                asyncio.run(bot.process_price(next_tick, None))
+        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(bot.CANDLES, [])
+        self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:05:00Z")
         self.assertEqual(monitor.await_count, 3)
         analyze.assert_not_called()
 
