@@ -10,6 +10,7 @@ on:
       - codex/gold-ai-elite-integration
       - codex/gold-ai-elite-operational-state
       - codex/gold-ai-elite-report-corrections
+      - codex/gold-ai-elite-state-migration
   pull_request:
     branches:
       - main
