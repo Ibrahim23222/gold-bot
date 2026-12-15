@@ -274,19 +274,52 @@ def load_historical_candles():
 
     if len(historical) != 200:
         raise RuntimeError(
-            f"Expected 200 closed candles, got {len(historical)}"
+            "BiQuote historical candle count validation failed; "
+            f"received_bars={len(bars)} closed_candles={len(historical)} "
+            "required_closed_candles=200"
         )
 
-    # Never calculate signals from duplicate or discontinuous historical minutes.
+    # Keep the fail-closed continuity rule, but report enough bounded,
+    # non-sensitive timestamp diagnostics to identify provider defects.
     parsed_times = [
         datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
         for candle in historical
     ]
+    duplicate_count = len(parsed_times) - len(set(parsed_times))
+    duplicate_samples = []
+    gap_samples = []
+    irregular_samples = []
     for previous, current in zip(parsed_times, parsed_times[1:]):
-        if current - previous != timedelta(minutes=1):
-            raise RuntimeError(
-                "BiQuote historical candles are not unique and contiguous at one-minute intervals"
-            )
+        delta = current - previous
+        if delta == timedelta(minutes=0):
+            if len(duplicate_samples) < 5:
+                duplicate_samples.append(
+                    f"{previous.isoformat()}->{current.isoformat()}"
+                )
+        elif delta > timedelta(minutes=1):
+            if len(gap_samples) < 5:
+                gap_samples.append(
+                    f"{previous.isoformat()}->{current.isoformat()} "
+                    f"delta_seconds={int(delta.total_seconds())}"
+                )
+        else:
+            if len(irregular_samples) < 5:
+                irregular_samples.append(
+                    f"{previous.isoformat()}->{current.isoformat()} "
+                    f"delta_seconds={int(delta.total_seconds())}"
+                )
+
+    if duplicate_count or gap_samples or irregular_samples:
+        raise RuntimeError(
+            "BiQuote historical candle continuity validation failed; "
+            f"received_bars={len(bars)} closed_candles={len(historical)} "
+            f"duplicate_timestamps={duplicate_count} "
+            f"duplicate_samples={duplicate_samples} "
+            f"gaps_sampled={len(gap_samples)} "
+            f"other_irregular_intervals_sampled={len(irregular_samples)} "
+            f"gap_samples={gap_samples} "
+            f"irregular_samples={irregular_samples}"
+        )
 
     return historical
 
