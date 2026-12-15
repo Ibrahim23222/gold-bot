@@ -19,6 +19,7 @@ from telegram.ext import (
 )
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
+from owner_console_runtime import activate_owner_console
 from analysis_engine import analyze_gold
 from biquote_history import fetch_biquote_ohlc_backfill
 from market_candles import MinuteCandleBuilder
@@ -1176,6 +1177,16 @@ async def post_init(app):
     if os.getenv("GOLD_AI_SEND_STARTUP_NOTICE") == "1":
         await test_channels(app)
 
+    # Activate the isolated admin surface before starting market monitoring.
+    # Any configuration/owner mismatch therefore aborts startup before feed work.
+    try:
+        admin_task = activate_owner_console(app)
+    except Exception:
+        logging.exception("Owner console activation failed; refusing partial activation")
+        raise
+    if admin_task is not None:
+        app.bot_data["admin_maintenance_task"] = admin_task
+
     app.bot_data["market_task"] = asyncio.create_task(
         monitor_market_data(app)
     )
@@ -1195,6 +1206,11 @@ async def post_shutdown(app):
             task,
             return_exceptions=True
         )
+
+    admin_task = app.bot_data.get("admin_maintenance_task")
+    if admin_task:
+        admin_task.cancel()
+        await asyncio.gather(admin_task, return_exceptions=True)
 
     if not PERSISTENCE_GUARD.failed:
         try:
