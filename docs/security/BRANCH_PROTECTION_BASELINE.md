@@ -4,7 +4,7 @@ Status: recommendations only. Repository settings have not been changed by this 
 
 ## Current finding
 
-The current verification is inconclusive. The rulesets listing returned an empty list, but the legacy branch-protection endpoint for `main` returned HTTP 403 due to integration permissions. This does not prove that legacy protection is disabled. The connected GitHub actions available to this workflow do not expose a reliable branch-protection read/write operation, so the owner must verify both branches manually in repository Settings.
+The latest repository API check reported `main.protected = false`, and the repository rulesets endpoint returned an empty list. The legacy branch-protection detail endpoint is not accessible to the connected integration (HTTP 403). Together, the available evidence indicates no active ruleset and no branch protection flag on `main`; the exact settings still require owner verification in GitHub Settings. The connected GitHub actions available to this workflow do not expose a branch-protection write operation, so this control cannot be enabled from this workflow.
 
 ## Recommended rules for `main`
 
@@ -33,3 +33,11 @@ The current verification is inconclusive. The rulesets listing returned an empty
 6. Do not use the merge button or deploy to FadeHost as part of this verification.
 
 Branch protection is a repository-level control. Workflow YAML permissions such as `contents: read` do not enable branch protection.
+
+
+## Latest verification — 2026-12-15
+
+- `GET /branches/main` returned `protected: false`.
+- `GET /rulesets` returned an empty list.
+- Branch-protection detail read returned HTTP 403 for the connected integration; no write action is available here.
+- **Owner action remains open:** create and verify a ruleset targeting `main` using the checklist above. Do not merge PR #1 or deploy as part of this action.
