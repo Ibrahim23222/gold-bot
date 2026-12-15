@@ -377,6 +377,31 @@ class RetentionManagerTests(unittest.TestCase):
         self.assertEqual(actions[1]["status"],"uncertain")
         self.assertEqual(actions[1]["invite_link"],"https://t.me/+uncertain")
 
+    def test_expired_discount_codes_are_deactivated_not_deleted_and_holds_apply(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO discount_codes(code,discount_percent,ends_at_utc,is_active) "
+                "VALUES('EXPIRED10',10,'2026-12-01T00:00:00+00:00',1),"
+                "('HELD10',10,'2026-12-01T00:00:00+00:00',1)"
+            )
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="discount_code", scope_id=2,
+            reason_code="legal_request", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertEqual(plan["deactivate_discount_code_ids"], [1])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["discount_codes_deactivated"], 1)
+        with admin_database.connect(self.db) as conn:
+            rows = conn.execute(
+                "SELECT code,is_active FROM discount_codes ORDER BY id"
+            ).fetchall()
+        self.assertEqual([(r["code"],r["is_active"]) for r in rows],
+                         [("EXPIRED10",0),("HELD10",1)])
+
     def test_production_path_and_missing_confirmation_are_blocked(self):
         with self.assertRaises(PermissionError):
             retention_manager.apply_test_retention(
