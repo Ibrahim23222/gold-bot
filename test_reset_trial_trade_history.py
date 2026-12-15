@@ -94,6 +94,43 @@ class TrialTradeResetTests(unittest.TestCase):
         self.assertEqual(self.state.read_text(encoding="utf-8"), original)
         self.assertTrue(self.marker.exists())
 
+    def test_missing_database_backup_aborts_without_mutation(self):
+        original_state = self.state.read_text(encoding="utf-8")
+        missing_database = self.root / "missing.sqlite3"
+
+        with self.assertRaisesRegex(RuntimeError, "Required state/database backup"):
+            reset_trial_trade_history(
+                state_path=self.state,
+                db_path=missing_database,
+                backup_root=self.backups,
+                confirmation=CONFIRMATION,
+            )
+
+        self.assertEqual(self.state.read_text(encoding="utf-8"), original_state)
+        self.assertTrue(self.marker.exists())
+        with sqlite3.connect(self.database) as conn:
+            self.assertEqual(
+                conn.execute("SELECT status FROM trades WHERE id=7").fetchone()[0],
+                "open",
+            )
+
+    def test_missing_state_backup_aborts_without_mutation(self):
+        missing_state = self.root / "missing-state.json"
+
+        with self.assertRaisesRegex(RuntimeError, "Required state/database backup"):
+            reset_trial_trade_history(
+                state_path=missing_state,
+                db_path=self.database,
+                backup_root=self.backups,
+                confirmation=CONFIRMATION,
+            )
+
+        with sqlite3.connect(self.database) as conn:
+            self.assertEqual(
+                conn.execute("SELECT status FROM trades WHERE id=7").fetchone()[0],
+                "open",
+            )
+
     def test_cancels_only_open_trades_and_preserves_history_and_reports(self):
         result = reset_trial_trade_history(
             state_path=self.state,
