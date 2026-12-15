@@ -100,6 +100,15 @@ class LivePerformanceBridgeTests(unittest.TestCase):
             {"channel_type": "vip", "entry_message_id": 501, "entry_published": 1}
         ])
 
+    def test_history_access_requires_an_active_owner(self):
+        self.assertFalse(bot_performance_bridge.is_active_owner(90001))
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO admins(telegram_id,role,is_active) VALUES(90001,'owner',1)"
+            )
+        self.assertTrue(bot_performance_bridge.is_active_owner(90001))
+        self.assertFalse(bot_performance_bridge.is_active_owner(90002))
+
     def test_conflicting_duplicate_delivery_is_rejected(self):
         trade_id = bot_performance_bridge.record_signal(
             self.signal(), "2026-12-15T06:10:00+00:00"
