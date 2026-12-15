@@ -118,6 +118,10 @@ class BotPersistenceFailureTests(unittest.TestCase):
             "next_target": 1,
             "protection_stage": 1,
             "message_ids": {"-100vip": 101, "-100public": 202},
+            "ledger_trade_id": bot.bot_performance_bridge.record_signal({
+                "signal": "BUY", "entry": 2001.0, "entry_zone": [2000.0, 2002.0],
+                "stop_loss": 1991.0, "take_profit": [2011.0, 2016.0, 2021.0],
+            }, "2026-12-14T10:00:00+00:00"),
         }
         bot.last_signal_candle = "2026-12-14T10:00:00+00:00"
         bot.PUBLIC_SIGNALS_SENT = 2
@@ -694,6 +698,10 @@ class PublicResultForwardingTests(BotPersistenceFailureTests):
             "next_target": 0,
             "protection_stage": 0,
             "message_ids": {str(bot.VIP_CHANNEL): 101},
+            "ledger_trade_id": bot.bot_performance_bridge.record_signal({
+                "signal": "BUY", "entry": 2001.0, "entry_zone": [2000.0, 2002.0],
+                "stop_loss": 1991.0, "take_profit": [2011.0, 2016.0, 2021.0],
+            }, "2026-12-14T10:01:00+00:00"),
             "public_forward_events": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"status": "in_flight"}},
         }
         bot.save_state()
