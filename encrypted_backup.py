@@ -156,7 +156,10 @@ def restore_encrypted_backup(*, backup_path: str, target_path: str,
             raise ValueError("Encrypted backup key ID is invalid") from exc
         if not isinstance(keyring, Mapping) or key_id not in keyring:
             raise ValueError("Required backup key ID is unavailable")
-        key_bytes = _load_key(keyring[key_id])
+        key_material = keyring[key_id]
+        if not isinstance(key_material, str) or not key_material.strip():
+            raise ValueError("Required backup key material is unavailable")
+        key_bytes = _load_key(key_material)
         header = envelope[:nonce_start]
         key_version = 2
     elif envelope.startswith(MAGIC):
