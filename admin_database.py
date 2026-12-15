@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 AUDIT_GENESIS_HASH = "0" * 64
 
 
@@ -287,6 +287,16 @@ CREATE TABLE IF NOT EXISTS trades (
 
 CREATE INDEX IF NOT EXISTS idx_trades_status_opened
     ON trades(status, opened_at_utc);
+
+CREATE TABLE IF NOT EXISTS trade_runtime_state (
+    trade_id INTEGER PRIMARY KEY REFERENCES trades(id) ON DELETE RESTRICT,
+    current_stop REAL NOT NULL CHECK (current_stop > 0),
+    next_target INTEGER NOT NULL DEFAULT 0 CHECK (next_target BETWEEN 0 AND 2),
+    protection_stage INTEGER NOT NULL DEFAULT 0 CHECK (protection_stage BETWEEN 0 AND 2),
+    message_ids_json TEXT NOT NULL DEFAULT '{}',
+    updated_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK (next_target = protection_stage)
+);
 
 CREATE TABLE IF NOT EXISTS trade_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
