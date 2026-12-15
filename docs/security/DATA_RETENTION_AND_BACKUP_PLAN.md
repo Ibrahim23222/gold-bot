@@ -190,6 +190,6 @@ The earlier descriptive tables in sections 1–5 are background architecture and
 ## 10. Independent key custody runbook
 
 - `docs/security/BACKUP_KEY_CUSTODY_RUNBOOK.md` records the operator procedure for independent key custody, recovery, incident handling, and the prerequisites for key rotation.
-- The current encrypted envelope has no key identifier and accepts one static environment key. Key rotation and a multi-key recovery keyring are not implemented; replacing the environment key would make older backups unreadable.
+- Envelope v2 now embeds a non-secret key ID authenticated as AES-GCM additional data, and restore accepts a caller-supplied keyring mapping key IDs to base64 keys. Legacy v1 backups remain restorable with the existing single-key environment variable. This provides the code path for controlled multi-key recovery, but no vault integration, keyring secret injection, automatic rotation, or key retirement process is active; old keys must be retained until every dependent backup expires or is re-encrypted.
 - Before production use, a versioned envelope with a non-secret key ID, a controlled old/new keyring, and restore tests for every retained key are required. The key itself must remain in an independent secret vault/offline vault and never in source, SQLite, logs, backup storage, or this repository.
 - All provider selection, external upload, key configuration, scheduling, pruning, and production use remain explicitly deferred. No cost-bearing service was enabled by this development change.

@@ -81,5 +81,25 @@ class BackupStorageContractTests(unittest.TestCase):
         self.assertEqual(self.store.list(), [])
 
 
+    def test_storage_adapter_accepts_version_two_envelope(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source_db,
+            backup_dir=str(self.root / "encrypted-v2"),
+            key=self.key,
+            key_id="key-2026-01",
+        )
+        stored = self.store.put(backup["path"], Path(backup["path"]).name)
+        downloaded = self.store.get(
+            stored.name, str(self.root / "download-v2" / stored.name)
+        )
+        restored = encrypted_backup.restore_encrypted_backup(
+            backup_path=str(self.root / "download-v2" / stored.name),
+            target_path=str(self.root / "restored-v2.sqlite3"),
+            keyring={"key-2026-01": self.key},
+        )
+        self.assertEqual(downloaded.sha256, stored.sha256)
+        self.assertEqual(restored["envelope_version"], 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

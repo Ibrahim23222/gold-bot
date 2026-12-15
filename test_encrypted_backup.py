@@ -183,5 +183,83 @@ class EncryptedBackupTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"preserve")
 
 
+    def test_version_two_key_id_backup_round_trip(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source,
+            backup_dir=str(self.root / "versioned"),
+            key=self.key,
+            key_id="key-2026-01",
+        )
+        self.assertEqual(backup["envelope_version"], 2)
+        self.assertEqual(backup["key_id"], "key-2026-01")
+        self.assertTrue(Path(backup["path"]).read_bytes().startswith(encrypted_backup.MAGIC_V2))
+        restored = encrypted_backup.restore_encrypted_backup(
+            backup_path=backup["path"],
+            target_path=str(self.root / "versioned-restore.sqlite3"),
+            keyring={"key-2026-01": self.key},
+        )
+        self.assertEqual(restored["envelope_version"], 2)
+        self.assertEqual(restored["key_id"], "key-2026-01")
+        self.assertEqual(restored["integrity"], "ok")
+
+    def test_version_two_requires_matching_key_id_in_keyring(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source,
+            backup_dir=str(self.root / "versioned"),
+            key=self.key,
+            key_id="key-2026-01",
+        )
+        with self.assertRaisesRegex(ValueError, "key ID is unavailable"):
+            encrypted_backup.restore_encrypted_backup(
+                backup_path=backup["path"],
+                target_path=str(self.root / "missing-key.sqlite3"),
+                keyring={},
+            )
+
+    def test_version_two_authenticates_key_id_header(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source,
+            backup_dir=str(self.root / "versioned"),
+            key=self.key,
+            key_id="key-2026-01",
+        )
+        data = bytearray(Path(backup["path"]).read_bytes())
+        key_id_start = len(encrypted_backup.MAGIC_V2) + 1
+        data[key_id_start:key_id_start + len("key-2026-01")] = b"key-2026-02"
+        tampered = self.root / "tampered-key-id.sqlite3.aesgcm"
+        tampered.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "authentication failed"):
+            encrypted_backup.restore_encrypted_backup(
+                backup_path=str(tampered),
+                target_path=str(self.root / "tampered-key-id.sqlite3"),
+                keyring={"key-2026-02": self.key},
+            )
+
+    def test_invalid_key_id_is_rejected_before_backup_creation(self):
+        with self.assertRaisesRegex(ValueError, "key ID is invalid"):
+            encrypted_backup.create_encrypted_backup(
+                source_path=self.source,
+                backup_dir=str(self.root / "invalid-key-id"),
+                key=self.key,
+                key_id="../secret",
+            )
+
+
+    def test_version_two_rejects_empty_key_material_even_if_legacy_env_exists(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source,
+            backup_dir=str(self.root / "versioned"),
+            key=self.key,
+            key_id="key-2026-01",
+        )
+        with patch.dict(os.environ, {encrypted_backup.KEY_ENV: self.key}):
+            with self.assertRaisesRegex(ValueError, "key material is unavailable"):
+                encrypted_backup.restore_encrypted_backup(
+                    backup_path=backup["path"],
+                    target_path=str(self.root / "empty-key.sqlite3"),
+                    keyring={"key-2026-01": None},
+                )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

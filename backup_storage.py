@@ -15,7 +15,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
-from encrypted_backup import MAGIC
+from encrypted_backup import MAGIC, MAGIC_V2
 
 
 _OBJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,179}\.sqlite3\.aesgcm$")
@@ -67,7 +67,8 @@ def _validate_encrypted_file(path: Path) -> tuple[int, str]:
         raise ValueError("Encrypted backup is too small")
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        if handle.read(len(MAGIC)) != MAGIC:
+        marker = handle.read(len(MAGIC))
+        if marker not in {MAGIC, MAGIC_V2}:
             raise ValueError("Only GOLD AI ELITE encrypted backups may be stored")
         handle.seek(0)
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):

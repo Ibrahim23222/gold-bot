@@ -15,7 +15,7 @@ Status: design/runbook only. No key has been generated for a deployed environmen
 1. Select the backup destination and verify that its account, region, access controls, retention, versioning, and deletion behavior meet the approved requirements. This selection is deferred until the owner chooses a provider and accepts its cost.
 2. Generate a fresh 32-byte key in a trusted operator-controlled environment. Do not generate it on a shared host or in application startup.
 3. Store the key and a human-readable key version/creation record in the independent secret vault. Never store the key version record with customer data or the backup object if it reveals secret material; a non-secret key identifier is acceptable.
-4. Configure the application secret only after the destination and restore procedure are ready. The current implementation reads one static `GOLD_AI_BACKUP_ENCRYPTION_KEY`; it does not yet support per-backup data keys, wrapped-key envelopes, or key rotation.
+4. Configure the application secret only after the destination and restore procedure are ready. The implementation now supports a version-2 envelope with a non-secret key ID and a caller-supplied keyring mapping key IDs to base64 keys. Version 1 remains readable with the legacy `GOLD_AI_BACKUP_ENCRYPTION_KEY`. The code does not fetch keys from a vault, wrap per-backup data keys, or rotate keys automatically; the application/operator must supply the correct keyring from an independent secret vault.
 5. Create an encrypted backup, upload only the ciphertext, then download it into an isolated recovery environment.
 6. Verify ciphertext SHA-256, decrypt with the independently recovered key, run SQLite integrity and foreign-key checks, confirm schema compatibility, and reconcile application-level records before declaring recovery successful.
 7. Record the drill result, key identifier, backup identifier, schema version, and operator approvals. Never record the key itself.
@@ -30,7 +30,7 @@ Status: design/runbook only. No key has been generated for a deployed environmen
 
 ## Rotation requirement before production
 
-The current envelope format has no explicit key identifier and the current code accepts one key. Before production rotation is enabled, introduce a versioned envelope that identifies a non-secret key ID, support a controlled keyring for old and new keys, test restoration of backups encrypted under every retained key, and document retirement only after the retention window and recovery obligations are satisfied. Keep old keys until every backup that depends on them has expired or been safely re-encrypted.
+Version 2 now carries a non-secret key ID authenticated as AES-GCM additional data. The restore API accepts a controlled keyring, while version 1 remains compatible with the legacy single-key path. This enables an operator-controlled transition between key IDs, but it is not an automatic rotation service. Before production rotation, test restoration of backups encrypted under every retained key, define how the application securely receives the keyring, and document retirement only after the retention window and recovery obligations are satisfied. Keep old keys until every backup that depends on them has expired or been safely re-encrypted.
 
 ## Current decision
 
