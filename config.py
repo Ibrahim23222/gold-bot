@@ -30,8 +30,12 @@ elif CHANNEL_MODE == "test":
             "Test channel mode requires both test destinations; "
             "refusing production-channel fallback."
         )
-    if PUBLIC_CHANNEL == PRODUCTION_PUBLIC_CHANNEL or VIP_CHANNEL == PRODUCTION_VIP_CHANNEL:
-        raise RuntimeError("Test channel mode cannot target a known production channel.")
+    production_destinations = {PRODUCTION_PUBLIC_CHANNEL, PRODUCTION_VIP_CHANNEL}
+    test_destinations = {PUBLIC_CHANNEL, VIP_CHANNEL}
+    if test_destinations & production_destinations:
+        raise RuntimeError("Test channel mode cannot target any known production channel.")
+    if PUBLIC_CHANNEL == VIP_CHANNEL:
+        raise RuntimeError("Test public and VIP destinations must be different.")
 else:
     raise RuntimeError("GOLD_AI_CHANNEL_MODE must be either 'production' or 'test'.")
 
