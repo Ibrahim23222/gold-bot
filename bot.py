@@ -299,6 +299,8 @@ def load_historical_candles():
                 duplicate_samples.append(
                     f"{previous.isoformat()}->{current.isoformat()}"
                 )
+        elif delta == timedelta(minutes=1):
+            continue
         elif delta > timedelta(minutes=1):
             gap_count += 1
             if len(gap_samples) < 5:
@@ -316,7 +318,7 @@ def load_historical_candles():
 
     if duplicate_count or gap_count or irregular_count:
         raise RuntimeError(
-            "BiQuote historical candle continuity validation failed; "
+            "BiQuote historical candles are not unique and contiguous; "
             f"received_bars={len(bars)} closed_candles={closed_candle_count} selected_candles={len(historical)} "
             f"duplicate_timestamps={duplicate_count} "
             f"duplicate_samples={duplicate_samples} "
