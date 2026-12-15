@@ -173,15 +173,25 @@ def _has_related_profile_hold(conn, telegram_id: int) -> bool:
         ("subscription", "SELECT id FROM subscriptions WHERE telegram_id=?"),
         ("payment_request", "SELECT id FROM payment_requests WHERE telegram_id=?"),
         ("vip_membership_action", "SELECT id FROM vip_membership_actions WHERE telegram_id=?"),
+        ("discount_redemption", "SELECT id FROM discount_redemptions WHERE telegram_id=?"),
+        ("referral_code", "SELECT id FROM referral_codes WHERE referrer_telegram_id=?"),
+        ("referral", "SELECT id FROM referrals WHERE referrer_telegram_id=? OR referred_telegram_id=?"),
+        ("referral_reward", "SELECT id FROM referral_rewards WHERE beneficiary_telegram_id=?"),
+        ("referral_reward_redemption", "SELECT id FROM referral_reward_redemptions WHERE beneficiary_telegram_id=?"),
     )
     for scope, query in linked_queries:
-        for row in conn.execute(query, (telegram_id,)).fetchall():
+        params = (telegram_id, telegram_id) if " OR " in query else (telegram_id,)
+        for row in conn.execute(query, params).fetchall():
             if _is_held(conn, scope, row[0]):
                 return True
+            if scope == "discount_redemption":
+                code = conn.execute(
+                    "SELECT discount_code_id FROM discount_redemptions WHERE id=?", (row[0],)
+                ).fetchone()
+                if code and _is_held(conn, "discount_code", code[0]):
+                    return True
     # Membership holds are keyed by the member Telegram ID in this schema.
-    if _is_held(conn, "vip_membership", telegram_id):
-        return True
-    return False
+    return _is_held(conn, "vip_membership", telegram_id)
 
 
 def _build_plan(conn, instant: datetime) -> dict:
