@@ -53,7 +53,7 @@ class AdminDatabaseTests(unittest.TestCase):
                 self.assertIn("referral_reward_id", columns)
                 self.assertIn("monthly", report_sql)
                 self.assertEqual(old_report[0], 7)
-                self.assertEqual(version, 13)
+                self.assertEqual(version, 14)
                 conn.execute("INSERT INTO performance_reports(channel_type,period_type,period_start_utc,period_end_utc) VALUES('vip','monthly','2026-12-01','2026-12-31')")
                 conn.commit()
 
@@ -73,7 +73,7 @@ class AdminDatabaseTests(unittest.TestCase):
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(version, 13)
+            self.assertEqual(version, 14)
             self.assertIn("trade_events", names)
 
     def test_v11_migration_adds_payment_resolution_timestamp(self):
@@ -90,7 +90,26 @@ class AdminDatabaseTests(unittest.TestCase):
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(payment_requests)")}
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
             self.assertIn("resolved_at_utc", columns)
-            self.assertEqual(version, 13)
+            self.assertEqual(version, 14)
+
+
+    def test_v13_migration_adds_legacy_runtime_state_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "v13.sqlite3")
+            admin_database.init_db(path)
+            with sqlite3.connect(path) as conn:
+                conn.execute("UPDATE schema_meta SET value='13' WHERE key='schema_version'")
+                conn.execute("PRAGMA user_version=13")
+                conn.commit()
+            admin_database.init_db(path)
+            with sqlite3.connect(path) as conn:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                names = {row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+            self.assertEqual(version, 14)
+            self.assertIn("bot_runtime_state", names)
+            self.assertIn("trade_forward_events", names)
 
     def test_audit_hash_chain_detects_edits_and_refuses_append_after_latest_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,7 +208,7 @@ class AdminDatabaseTests(unittest.TestCase):
                 hashes = conn.execute(
                     "SELECT previous_hash,audit_hash FROM admin_logs WHERE id=1"
                 ).fetchone()
-            self.assertEqual(version, 13)
+            self.assertEqual(version, 14)
             self.assertEqual(hashes[0], admin_database.AUDIT_GENESIS_HASH)
             self.assertEqual(len(hashes[1]), 64)
 
