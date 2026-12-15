@@ -241,6 +241,94 @@ class RetentionManagerTests(unittest.TestCase):
         self.assertNotIn(txid_request_id, plan["no_txid_payment_request_review_ids"])
         self.assertNotIn(held_request_id, plan["no_txid_payment_request_review_ids"])
 
+    def test_legacy_hold_scope_table_migrates_without_losing_active_holds(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("DROP INDEX IF EXISTS idx_retention_active_hold")
+            conn.execute("DROP TABLE IF EXISTS retention_holds")
+            conn.execute("""CREATE TABLE retention_holds (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope_type TEXT NOT NULL CHECK(scope_type IN
+                    ('global','trade','trade_notification','payment_request','user','admin_log')),
+                scope_id TEXT,
+                reason_code TEXT NOT NULL CHECK(reason_code IN
+                    ('dispute','investigation','legal_request','regulatory_duty','fraud_review','owner_review')),
+                created_by INTEGER NOT NULL, created_at_utc TEXT NOT NULL,
+                released_by INTEGER, released_at_utc TEXT,
+                CHECK ((scope_type='global' AND scope_id IS NULL) OR
+                       (scope_type!='global' AND scope_id IS NOT NULL))
+            )""")
+            conn.execute(
+                "INSERT INTO retention_holds(scope_type,scope_id,reason_code,created_by,created_at_utc) "
+                "VALUES('user','7001','legal_request',111,'2026-01-01T00:00:00+00:00')"
+            )
+        new_hold = retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="subscription", scope_id=88,
+            reason_code="investigation", db_path=self.db, now=self.now,
+        )
+        with admin_database.connect(self.db) as conn:
+            rows = conn.execute(
+                "SELECT id,scope_type,scope_id FROM retention_holds ORDER BY id"
+            ).fetchall()
+        self.assertEqual([(r["scope_type"],r["scope_id"]) for r in rows],
+                         [("user","7001"),("subscription","88")])
+        self.assertEqual(rows[1]["id"], new_hold)
+
+    def test_old_customer_profile_is_minimized_without_deleting_account(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO users(telegram_id,username,first_name,last_name,created_at,updated_at) "
+                "VALUES(7001,'old_handle','Old','Customer','2025-01-01T00:00:00+00:00',"
+                "'2025-01-01T00:00:00+00:00')"
+            )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertIn(7001, plan["minimize_customer_profile_ids"])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["customer_profiles_minimized"], 1)
+        with admin_database.connect(self.db) as conn:
+            row = conn.execute(
+                "SELECT telegram_id,username,first_name,last_name FROM users WHERE telegram_id=7001"
+            ).fetchone()
+        self.assertEqual(row["telegram_id"],7001)
+        self.assertIsNone(row["username"])
+        self.assertIsNone(row["first_name"])
+        self.assertIsNone(row["last_name"])
+
+    def test_customer_profile_minimization_respects_service_payment_vip_and_holds(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id,username,created_at) VALUES"
+                         "(7002,'active_sub','2025-01-01T00:00:00+00:00'),"
+                         "(7003,'pending_pay','2025-01-01T00:00:00+00:00'),"
+                         "(7004,'vip_user','2025-01-01T00:00:00+00:00'),"
+                         "(7005,'held_user','2025-01-01T00:00:00+00:00')")
+            conn.execute(
+                "INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) "
+                "VALUES(7002,'monthly','2026-12-01T00:00:00+00:00','2027-01-01T00:00:00+00:00','active')"
+            )
+            conn.execute(
+                "INSERT INTO payment_requests(telegram_id,package_code,expected_amount_usdt,status) "
+                "VALUES(7003,'monthly','50','needs_review')"
+            )
+            conn.execute(
+                "INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) "
+                "VALUES(7004,'monthly','2025-01-01T00:00:00+00:00','2025-02-01T00:00:00+00:00','expired')"
+            )
+            conn.execute(
+                "INSERT INTO vip_memberships(telegram_id,subscription_id,status) "
+                "VALUES(7004,1,'joined')"
+            )
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="user", scope_id=7005,
+            reason_code="legal_request", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(7002, plan["minimize_customer_profile_ids"])
+        self.assertNotIn(7003, plan["minimize_customer_profile_ids"])
+        self.assertNotIn(7004, plan["minimize_customer_profile_ids"])
+        self.assertNotIn(7005, plan["minimize_customer_profile_ids"])
+
     def test_production_path_and_missing_confirmation_are_blocked(self):
         with self.assertRaises(PermissionError):
             retention_manager.apply_test_retention(
