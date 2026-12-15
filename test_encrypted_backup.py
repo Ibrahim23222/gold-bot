@@ -53,6 +53,8 @@ class EncryptedBackupTests(unittest.TestCase):
         self.assertEqual(list(backup_dir.iterdir()), [])
 
     def test_backup_can_be_restored_from_independent_directory(self):
+        with admin_database.connect(self.source) as conn:
+            conn.execute("INSERT INTO users(telegram_id,username) VALUES(9876,'independent-restore')")
         backup = encrypted_backup.create_encrypted_backup(
             source_path=self.source, backup_dir=str(self.root / "original"), key=self.key
         )
@@ -67,6 +69,48 @@ class EncryptedBackupTests(unittest.TestCase):
         )
         self.assertEqual(restored["integrity"], "ok")
         self.assertEqual(restored["schema_version"], admin_database.SCHEMA_VERSION)
+        with admin_database.connect(str(target)) as conn:
+            row = conn.execute("SELECT username FROM users WHERE telegram_id=9876").fetchone()
+        self.assertEqual(row[0], "independent-restore")
+
+    def test_restore_staging_is_removed_after_success(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source, backup_dir=str(self.root / "backups"), key=self.key
+        )
+        observed = {}
+        original_restore = encrypted_backup.database_backup.restore_backup
+
+        def capture_restore(**kwargs):
+            staged_path = Path(kwargs["backup_path"])
+            observed["directory"] = staged_path.parent
+            return original_restore(**kwargs)
+
+        with patch("encrypted_backup.database_backup.restore_backup", side_effect=capture_restore):
+            encrypted_backup.restore_encrypted_backup(
+                backup_path=backup["path"], target_path=str(self.root / "restored.sqlite3"),
+                key=self.key,
+            )
+        self.assertIn("directory", observed)
+        self.assertFalse(observed["directory"].exists())
+
+    def test_restore_staging_is_removed_after_restore_failure(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source, backup_dir=str(self.root / "backups"), key=self.key
+        )
+        observed = {}
+
+        def fail_restore(**kwargs):
+            observed["directory"] = Path(kwargs["backup_path"]).parent
+            raise RuntimeError("simulated restore failure")
+
+        with patch("encrypted_backup.database_backup.restore_backup", side_effect=fail_restore):
+            with self.assertRaisesRegex(RuntimeError, "simulated restore failure"):
+                encrypted_backup.restore_encrypted_backup(
+                    backup_path=backup["path"], target_path=str(self.root / "restored.sqlite3"),
+                    key=self.key,
+                )
+        self.assertIn("directory", observed)
+        self.assertFalse(observed["directory"].exists())
 
     def test_wrong_key_and_tampering_are_rejected(self):
         backup = encrypted_backup.create_encrypted_backup(
