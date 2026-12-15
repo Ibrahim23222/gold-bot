@@ -145,6 +145,17 @@ def finalize_trade(*, trade_id: int, outcome: str, realized_pnl_usd: float,
         )
 
 
+def is_active_owner(telegram_id: int) -> bool:
+    if type(telegram_id) is not int or telegram_id <= 0:
+        return False
+    with admin_database.connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM admins WHERE telegram_id=? AND role='owner' AND is_active=1",
+            (telegram_id,),
+        ).fetchone()
+        return row is not None
+
+
 def trade_status(trade_id: int) -> Optional[dict]:
     with admin_database.connect() as conn:
         row = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
