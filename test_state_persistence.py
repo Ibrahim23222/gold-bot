@@ -89,8 +89,6 @@ class AtomicStatePersistenceTests(unittest.TestCase):
         self.assertEqual(list(Path(self.tmp.name).glob(".*.tmp")), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_dangling_failure_marker_symlink_still_blocks_startup(self):
@@ -98,3 +96,7 @@ if __name__ == "__main__":
         marker.symlink_to(Path(self.tmp.name) / "missing-marker-target")
         with self.assertRaises(PersistenceError):
             state_persistence.ensure_no_failure_marker(str(self.path))
+
+
+if __name__ == "__main__":
+    unittest.main()
