@@ -45,11 +45,21 @@ class EncryptedBackupTests(unittest.TestCase):
 
     def test_staging_is_removed_when_encryption_fails(self):
         backup_dir = self.root / "backups"
-        with patch.object(encrypted_backup.AESGCM, "encrypt", side_effect=RuntimeError("simulated encryption failure")):
+        observed = {}
+        original_create = encrypted_backup.database_backup.create_backup
+
+        def capture_create(**kwargs):
+            observed["directory"] = Path(kwargs["backup_dir"])
+            self.assertEqual(os.stat(observed["directory"]).st_mode & 0o777, 0o700)
+            return original_create(**kwargs)
+
+        with patch("encrypted_backup.database_backup.create_backup", side_effect=capture_create), patch.object(encrypted_backup.AESGCM, "encrypt", side_effect=RuntimeError("simulated encryption failure")):
             with self.assertRaisesRegex(RuntimeError, "simulated encryption failure"):
                 encrypted_backup.create_encrypted_backup(
                     source_path=self.source, backup_dir=str(backup_dir), key=self.key
                 )
+        self.assertIn("directory", observed)
+        self.assertFalse(observed["directory"].exists())
         self.assertEqual(list(backup_dir.iterdir()), [])
 
     def test_backup_can_be_restored_from_independent_directory(self):
@@ -83,6 +93,8 @@ class EncryptedBackupTests(unittest.TestCase):
         def capture_restore(**kwargs):
             staged_path = Path(kwargs["backup_path"])
             observed["directory"] = staged_path.parent
+            self.assertEqual(os.stat(observed["directory"]).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(staged_path).st_mode & 0o777, 0o600)
             return original_restore(**kwargs)
 
         with patch("encrypted_backup.database_backup.restore_backup", side_effect=capture_restore):
@@ -101,6 +113,8 @@ class EncryptedBackupTests(unittest.TestCase):
 
         def fail_restore(**kwargs):
             observed["directory"] = Path(kwargs["backup_path"]).parent
+            self.assertEqual(os.stat(observed["directory"]).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(Path(kwargs["backup_path"])).st_mode & 0o777, 0o600)
             raise RuntimeError("simulated restore failure")
 
         with patch("encrypted_backup.database_backup.restore_backup", side_effect=fail_restore):
