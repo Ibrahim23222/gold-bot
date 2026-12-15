@@ -46,7 +46,7 @@ class BackupStorageContractTests(unittest.TestCase):
 
     def test_put_refuses_plaintext_and_wrong_format(self):
         plaintext = self.root / "plain.sqlite3.aesgcm"
-        plaintext.write_bytes(b"not encrypted sqlite data")
+        plaintext.write_bytes(b"X" * (len(encrypted_backup.MAGIC) + 29))
         with self.assertRaisesRegex(ValueError, "Only GOLD AI ELITE encrypted"):
             self.store.put(str(plaintext), plaintext.name)
 
