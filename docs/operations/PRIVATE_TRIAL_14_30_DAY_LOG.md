@@ -10,7 +10,7 @@ Do not mark Day 1 until every applicable item is verified and recorded:
 
 - [ ] Separate non-production FadeHost service exists; production app and /data remain untouched.
 - [ ] Test bot token is configured only in the test service secret manager as BOT_TOKEN; token is not present in GitHub files, workflow inputs, logs, or chat.
-- [ ] Set GOLD_AI_CHANNEL_MODE=test, GOLD_AI_TEST_PUBLIC_CHANNEL=@tesr2322, and GOLD_AI_TEST_VIP_CHANNEL=-1005671788645 on the test service only. The app must refuse test startup if either destination is missing or a known production channel is selected.
+- [ ] The development branch defaults to the isolated test destinations. Explicitly set GOLD_AI_CHANNEL_MODE=test, GOLD_AI_TEST_PUBLIC_CHANNEL=@tesr2322, and GOLD_AI_TEST_VIP_CHANNEL=-1005671788645 on the test service. The app must refuse test startup if a known production channel is selected. Production channels require the explicit production mode and must never be set on the test service.
 - [ ] Test bot identity and permissions verified; public test destination and private VIP test destination are correct.
 - [ ] Test-only configuration prevents any message or invite from reaching production public/VIP channels.
 - [ ] Market feed credentials are test-approved and do not place real orders or use customer funds.
