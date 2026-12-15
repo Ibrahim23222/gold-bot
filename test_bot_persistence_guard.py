@@ -144,6 +144,59 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(bot.PUBLIC_SIGNALS_DATE, date(2026, 12, 14))
 
 
+    def test_live_bot_signal_target_and_tp1_be_flow_reaches_public_vip_reports(self):
+        from datetime import datetime, timezone
+        import performance_reports
+
+        next_message_id = {"value": 1000}
+
+        def accepted_message(**kwargs):
+            next_message_id["value"] += 1
+            return SimpleNamespace(message_id=next_message_id["value"])
+
+        app = SimpleNamespace(bot=SimpleNamespace(
+            send_message=mock.AsyncMock(side_effect=accepted_message),
+            forward_message=mock.AsyncMock(side_effect=accepted_message),
+        ))
+        result = {
+            "signal": "BUY",
+            "entry": 2001.0,
+            "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0,
+            "take_profit": [2011.0, 2016.0, 2021.0],
+            "rsi": 55,
+            "atr": 2.0,
+        }
+        asyncio.run(bot.publish_signal(
+            app, result, "2026-12-15T07:00:00+00:00", 2001.0
+        ))
+        trade_id = bot.active_trade["ledger_trade_id"]
+
+        asyncio.run(bot.check_active_trade(app, 2011.0))
+        self.assertEqual(bot.active_trade["protection_stage"], 1)
+        asyncio.run(bot.check_active_trade(app, 2001.0))
+        self.assertIsNone(bot.active_trade)
+
+        history = bot.bot_performance_bridge.list_trade_history(limit=10)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["id"], trade_id)
+        self.assertEqual(history[0]["final_outcome"], "TP1_BE")
+        final_deliveries = [
+            row for row in history[0]["notifications"]
+            if row["notification_type"] == "final_result"
+        ]
+        self.assertEqual({row["channel_type"] for row in final_deliveries}, {"vip", "public"})
+        self.assertTrue(all(row["status"] == "sent" for row in final_deliveries))
+
+        report = performance_reports.aggregate_report(
+            channel_type="public", period_type="daily",
+            now=datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(report["total_trades"], 1)
+        self.assertEqual(report["winning_trades"], 1)
+        self.assertEqual(report["profit_points"], 100)
+        self.assertEqual(report["net_points"], 100)
+
     def test_persistence_failure_logs_do_not_include_exception_details(self):
         secret_detail = "SENSITIVE_FILESYSTEM_PATH_OR_TOKEN"
         with self.assertLogs(level="CRITICAL") as captured:
