@@ -134,7 +134,7 @@ class TrialTradeResetTests(unittest.TestCase):
                 "sent",
             )
             for table in ("users", "payment_requests", "subscriptions", "admin_logs"):
-                self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM "{table}"").fetchone()[0], 1)
+                self.assertEqual(conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0], 1)
 
         backup_dir = Path(result["backup_directory"])
         self.assertTrue((backup_dir / "gold_ai_state.json.bak").is_file())
