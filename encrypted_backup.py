@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import secrets
 import tempfile
 from pathlib import Path
+from typing import Mapping
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import database_backup
 
-MAGIC = b"GAE-AESGCM\x01"
+MAGIC = b"GAE-AESGCM\x01"  # legacy envelope v1
+MAGIC_V2 = b"GAE-AESGCM\x02"  # key-ID envelope v2
+KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 NONCE_BYTES = 12
 KEY_ENV = "GOLD_AI_BACKUP_ENCRYPTION_KEY"
 MAX_BACKUP_BYTES = 256 * 1024 * 1024
@@ -40,6 +44,12 @@ def _load_key(key: str | None = None) -> bytes:
     return decoded
 
 
+def _validate_key_id(key_id: str) -> bytes:
+    if not isinstance(key_id, str) or not KEY_ID_PATTERN.fullmatch(key_id):
+        raise ValueError("Backup key ID is invalid")
+    return key_id.encode("ascii")
+
+
 def _private_dir(path: Path) -> None:
     if path.exists() and path.is_symlink():
         raise ValueError("Encrypted backup directory must not be a symbolic link")
@@ -50,9 +60,15 @@ def _private_dir(path: Path) -> None:
 
 
 def create_encrypted_backup(*, backup_dir: str, source_path: str | None = None,
-                            key: str | None = None) -> dict:
-    """Create an authenticated AES-256-GCM backup; plaintext staging is private and temporary."""
+                            key: str | None = None, key_id: str | None = None) -> dict:
+    """Create v1 (legacy) or key-ID v2 authenticated AES-256-GCM backup.
+
+    Supplying key_id opts into v2. The caller remains responsible for storing
+    the matching key in an independent vault and retaining it for recovery.
+    """
     key_bytes = _load_key(key)
+    key_id_bytes = _validate_key_id(key_id) if key_id is not None else None
+    header = MAGIC if key_id_bytes is None else MAGIC_V2 + bytes([len(key_id_bytes)]) + key_id_bytes
     directory = Path(backup_dir)
     _private_dir(directory)
     with tempfile.TemporaryDirectory(prefix=".gae-stage-", dir=str(directory)) as staging:
@@ -66,9 +82,9 @@ def create_encrypted_backup(*, backup_dir: str, source_path: str | None = None,
             raise ValueError("Database backup exceeds the configured encrypted-backup size limit")
         payload = plain_path.read_bytes()
         nonce = secrets.token_bytes(NONCE_BYTES)
-        ciphertext = AESGCM(key_bytes).encrypt(nonce, payload, MAGIC)
+        ciphertext = AESGCM(key_bytes).encrypt(nonce, payload, header)
         destination = directory / f"{plain_path.stem}.sqlite3.aesgcm"
-        envelope = MAGIC + nonce + ciphertext
+        envelope = header + nonce + ciphertext
         fd, temp_name = tempfile.mkstemp(prefix=".gae-encrypted-", suffix=".tmp", dir=str(directory))
         try:
             os.fchmod(fd, 0o600)
@@ -95,6 +111,8 @@ def create_encrypted_backup(*, backup_dir: str, source_path: str | None = None,
         "path": str(destination),
         "encrypted": True,
         "algorithm": "AES-256-GCM",
+        "envelope_version": 2 if key_id_bytes is not None else 1,
+        **({"key_id": key_id} if key_id is not None else {}),
         "size_bytes": destination.stat().st_size,
         "schema_version": plain["schema_version"],
         "integrity": "ok_before_encryption",
@@ -104,23 +122,56 @@ def create_encrypted_backup(*, backup_dir: str, source_path: str | None = None,
 
 def restore_encrypted_backup(*, backup_path: str, target_path: str,
                              key: str | None = None,
+                             keyring: Mapping[str, str] | None = None,
                              allow_overwrite: bool = False) -> dict:
-    """Authenticate/decrypt into private temporary staging, then use validated SQLite restore."""
-    key_bytes = _load_key(key)
+    """Authenticate/decrypt v1 or key-ID v2 backups into private staging.
+
+    v1 uses the legacy single key. v2 requires a mapping of non-secret key IDs
+    to base64 keys supplied by the caller from an independent secret vault.
+    """
     source = Path(backup_path)
     if source.is_symlink() or not source.is_file():
         raise ValueError("Encrypted backup must be a regular, non-symlink file")
     size = source.stat().st_size
-    if size <= len(MAGIC) + NONCE_BYTES + 16 or size > MAX_BACKUP_BYTES + len(MAGIC) + NONCE_BYTES + 16:
+    max_overhead = len(MAGIC_V2) + 1 + 64 + NONCE_BYTES + 16
+    if size <= len(MAGIC) + NONCE_BYTES + 16 or size > MAX_BACKUP_BYTES + max_overhead:
         raise ValueError("Encrypted backup size is invalid")
     envelope = source.read_bytes()
-    if not envelope.startswith(MAGIC):
+
+    if envelope.startswith(MAGIC_V2):
+        offset = len(MAGIC_V2)
+        if len(envelope) <= offset:
+            raise ValueError("Encrypted backup format is invalid")
+        key_id_length = envelope[offset]
+        if not 1 <= key_id_length <= 64:
+            raise ValueError("Encrypted backup key ID is invalid")
+        key_id_start = offset + 1
+        nonce_start = key_id_start + key_id_length
+        if len(envelope) <= nonce_start + NONCE_BYTES + 16:
+            raise ValueError("Encrypted backup format is invalid")
+        try:
+            key_id = envelope[key_id_start:nonce_start].decode("ascii")
+            _validate_key_id(key_id)
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError("Encrypted backup key ID is invalid") from exc
+        if not isinstance(keyring, Mapping) or key_id not in keyring:
+            raise ValueError("Required backup key ID is unavailable")
+        key_bytes = _load_key(keyring[key_id])
+        header = envelope[:nonce_start]
+        key_version = 2
+    elif envelope.startswith(MAGIC):
+        nonce_start = len(MAGIC)
+        key_bytes = _load_key(key)
+        header = MAGIC
+        key_id = None
+        key_version = 1
+    else:
         raise ValueError("Encrypted backup format is invalid")
-    nonce_start = len(MAGIC)
+
     nonce = envelope[nonce_start:nonce_start + NONCE_BYTES]
     ciphertext = envelope[nonce_start + NONCE_BYTES:]
     try:
-        plaintext = AESGCM(key_bytes).decrypt(nonce, ciphertext, MAGIC)
+        plaintext = AESGCM(key_bytes).decrypt(nonce, ciphertext, header)
     except Exception as exc:
         raise ValueError("Encrypted backup authentication failed") from exc
     with tempfile.TemporaryDirectory(prefix=".gae-restore-") as staging:
@@ -141,4 +192,6 @@ def restore_encrypted_backup(*, backup_path: str, target_path: str,
         "restored_from": str(source),
         "encrypted": True,
         "algorithm": "AES-256-GCM",
+        "envelope_version": key_version,
+        **({"key_id": key_id} if key_id is not None else {}),
     }
