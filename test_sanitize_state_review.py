@@ -20,6 +20,7 @@ class SanitizeStateReviewTests(unittest.TestCase):
                 "targets": [2011, 2016, 2021], "next_target": 0,
                 "protection_stage": 0,
                 "message_ids": {"-1001234567890": 98765, "-1009988776655": 87654},
+                "public_forward_events": {"a" * 64: {"status": "completed", "vip_result_message_id": 55555, "public_forward_message_id": 66666}},
             },
             "last_signal_candle": "2026-12-14T10:00:00Z",
             "public_signals_sent": 1,
@@ -38,9 +39,13 @@ class SanitizeStateReviewTests(unittest.TestCase):
         sanitized = json.loads(sanitized_text)
         self.assertTrue(result["review_only"])
         self.assertFalse(result["source_modified"])
-        self.assertEqual(result["redacted_message_id_entries"], 2)
+        self.assertEqual(result["redacted_message_id_entries"], 4)
         self.assertNotIn("-1001234567890", sanitized_text)
         self.assertNotIn("98765", sanitized_text)
+        self.assertNotIn("55555", sanitized_text)
+        self.assertNotIn("66666", sanitized_text)
+        event = next(iter(sanitized["active_trade"]["public_forward_events"].values()))
+        self.assertEqual(event, {"status": "completed", "vip_result_message_id": 1, "public_forward_message_id": 1})
         self.assertEqual(sanitized["active_trade"]["message_ids"],
                          {"channel_1": 1, "channel_2": 2})
         self.assertEqual(sanitized["active_trade"]["entry"], 2001.0)
