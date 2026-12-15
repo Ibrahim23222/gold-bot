@@ -62,6 +62,15 @@ class ChannelConfigTests(unittest.TestCase):
                 "GOLD_AI_TEST_VIP_CHANNEL": "-1005646982802",
             })
 
+    def test_crossed_production_destinations_are_rejected(self):
+        for public, vip in [("@tesr2322", "@GoldAIElite"), ("-1005646982802", "-1005671788645")]:
+            with self.assertRaises(RuntimeError):
+                self._load_with_env({"GOLD_AI_CHANNEL_MODE": "test", "GOLD_AI_TEST_PUBLIC_CHANNEL": public, "GOLD_AI_TEST_VIP_CHANNEL": vip})
+
+    def test_same_test_destination_is_rejected(self):
+        with self.assertRaises(RuntimeError):
+            self._load_with_env({"GOLD_AI_CHANNEL_MODE": "test", "GOLD_AI_TEST_PUBLIC_CHANNEL": "@tesr2322", "GOLD_AI_TEST_VIP_CHANNEL": "@tesr2322"})
+
     def test_invalid_channel_mode_fails_closed(self):
         with self.assertRaises(RuntimeError):
             self._load_with_env({"GOLD_AI_CHANNEL_MODE": "staging"})
