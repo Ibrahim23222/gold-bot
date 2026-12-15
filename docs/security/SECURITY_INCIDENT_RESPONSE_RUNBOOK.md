@@ -37,7 +37,7 @@ Activate this runbook when any trigger is credible; do not wait for proof of exf
 ## 4. Credential and access containment
 
 - **Telegram bot token:** Revoke/replace through BotFather; inject the replacement only through the host secret manager. Verify bot identity and channel permissions using the separate test environment before any production reconnection. Never put tokens in repository files, workflow inputs, chat, or logs.
-- **GitHub:** Revoke exposed personal access tokens/app credentials; review recent commits, workflow runs, repository collaborators, Actions permissions, and unexpected branch/PR changes. Keep `main) protected and do not merge unreviewed code.
+- **GitHub:** Revoke exposed personal access tokens/app credentials; review recent commits, workflow runs, repository collaborators, Actions permissions, and unexpected branch/PR changes. Keep `main` protected and do not merge unreviewed code.
 - **FadeHost:** Revoke exposed dashboard/API credentials with the provider; review access sessions and deployment/restart history. Verify whether a provider-level HOLD/NO-START control exists; do not assume an in-process environment variable blocks platform restarts.
 - **TRON/payment verification:** Disable or isolate the affected verifier/integration if its credential or trust configuration is suspect. Preserve TXID and reconciliation evidence. Never ask a customer to resend funds as an incident workaround.
 - **VIP invite links:** Treat invite URLs as bearer credentials. Revoke affected links using Telegram's supported administrative controls, verify membership/access, and issue replacements only after owner authorization. Do not expose invite URLs in incident records.
