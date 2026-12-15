@@ -83,7 +83,7 @@ class TradeDeliveryTests(unittest.TestCase):
         )
         self.assertEqual(
             forwards[0][1]["message_id"],
-            self.bot.next_message_id,
+            1002,
         )
         self.assertEqual(vip_final[1]["text"], "exact original final-result template")
         with admin_database.connect(self.db) as conn:
@@ -147,9 +147,15 @@ class TradeDeliveryTests(unittest.TestCase):
 
     def test_missing_vip_counterpart_quarantines_public_delivery(self):
         record = self.create_trade(public_allowed=False)
+        asyncio.run(trade_delivery.run_delivery_cycle(self.bot, limit=5, db_path=self.db))
+        self.close_trade(record["trade"]["id"])
         with admin_database.connect(self.db) as conn:
-            conn.execute("DELETE FROM trade_notifications WHERE channel_type='vip'")
-        claimed = trade_outbox.claim_notifications(limit=1, db_path=self.db)
+            conn.execute(
+                "DELETE FROM trade_notifications WHERE channel_type='vip' "
+                "AND notification_type='final_result'"
+            )
+        claimed = trade_outbox.claim_notifications(limit=5, db_path=self.db)
+        claimed = [row for row in claimed if row["notification_type"] == "final_result"]
         result = asyncio.run(trade_delivery.deliver_claimed_notification(
             self.bot, claimed[0], db_path=self.db
         ))
