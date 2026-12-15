@@ -46,6 +46,6 @@ async def send_result_message(
     try:
         return await bot.send_message(chat_id=chat_id, text=text)
     except Exception as exc:
-        if _is_bad_request(exc):
+        if is_bad_request(exc):
             return None
         raise
