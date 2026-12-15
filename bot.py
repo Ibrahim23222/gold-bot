@@ -839,6 +839,16 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
             except PersistenceError:
                 raise
             except Exception as exc:
+                # Telegram BadRequest is a definitive rejection, not an
+                # ambiguous delivery. Do not trip the process-wide trading
+                # circuit breaker for an explicitly rejected test result.
+                if is_bad_request(exc):
+                    logging.error(
+                        "Telegram explicitly rejected trade result; "
+                        "channel_type=%s; continuing trade finalization",
+                        channel_type,
+                    )
+                    continue
                 logging.error(
                     "Trade result delivery failed; outcome uncertain; error_type=%s",
                     type(exc).__name__,
@@ -1272,20 +1282,37 @@ async def process_price(data, app):
         return
 
     if result["missing_minutes"]:
-        # The builder has already started a real candle at this observed tick.
-        # Discard every pre-gap candle and restart the contiguous live window.
+        # Rebuild the analysis window from verified provider history instead
+        # of waiting 200 live minutes after every brief feed interruption.
         discarded = len(CANDLES)
-        CANDLES.clear()
-        MARKET_GAP_GUARD.reset_after_discarding_history()
-        logging.critical(
-            "MARKET FEED GAP: discarded %s prior candles; collecting a fresh "
-            "200-candle contiguous live window; missing_minutes=%s; "
-            "gap_from=%s; gap_to=%s; no synthetic candles generated",
-            discarded,
-            result["missing_minutes"],
-            result["gap_from_utc"],
-            result["gap_to_utc"],
-        )
+        try:
+            recovered = await asyncio.to_thread(load_historical_candles)
+            latest_recovered = _utc_minute_from_text(recovered[-1]["time"])
+            expected_latest = tick_minute - timedelta(minutes=1)
+            if latest_recovered != expected_latest:
+                raise RuntimeError(
+                    "BiQuote recovery history does not end at the last closed minute"
+                )
+            CANDLES.clear()
+            CANDLES.extend(recovered)
+            MARKET_GAP_GUARD.reset_after_discarding_history()
+            logging.warning(
+                "MARKET FEED GAP RECOVERED: loaded %s verified contiguous provider "
+                "candles; missing_minutes=%s; no synthetic candles generated",
+                len(CANDLES),
+                result["missing_minutes"],
+            )
+        except Exception as exc:
+            CANDLES.clear()
+            MARKET_GAP_GUARD.reset_after_discarding_history()
+            logging.critical(
+                "MARKET FEED GAP: recovery history unavailable or not aligned; "
+                "collecting a fresh 200-candle live window; discarded=%s; "
+                "missing_minutes=%s; error_type=%s",
+                discarded,
+                result["missing_minutes"],
+                type(exc).__name__,
+            )
         return
 
     if MARKET_GAP_GUARD.paused:
