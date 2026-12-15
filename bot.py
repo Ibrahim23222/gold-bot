@@ -702,11 +702,14 @@ async def send_trade_alert(app, message):
         for channel in (VIP_CHANNEL, PUBLIC_CHANNEL):
             original_message_id = message_ids.get(channel, message_ids.get(str(channel)))
             try:
-                await app.bot.send_message(
-                    chat_id=channel,
-                    text=message,
-                    reply_parameters=ReplyParameters(message_id=original_message_id),
-                )
+                if original_message_id is not None:
+                    await app.bot.send_message(
+                        chat_id=channel,
+                        text=message,
+                        reply_parameters=ReplyParameters(message_id=original_message_id),
+                    )
+                else:
+                    await app.bot.send_message(chat_id=channel, text=message)
             except Exception as exc:
                 logging.error(
                     "Trade result delivery failed; outcome uncertain; error_type=%s",
