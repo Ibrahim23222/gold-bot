@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 DEFAULT_DB_PATH = "/data/gold_ai_admin.sqlite3"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 AUDIT_GENESIS_HASH = "0" * 64
 
 
@@ -296,6 +296,31 @@ CREATE TABLE IF NOT EXISTS trade_runtime_state (
     message_ids_json TEXT NOT NULL DEFAULT '{}',
     updated_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     CHECK (next_target = protection_stage)
+);
+
+CREATE TABLE IF NOT EXISTS bot_runtime_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last_signal_candle TEXT,
+    public_signals_sent INTEGER NOT NULL DEFAULT 0
+        CHECK (public_signals_sent BETWEEN 0 AND 2),
+    public_signals_date TEXT,
+    legacy_state_sha256 TEXT UNIQUE,
+    migration_completed_at_utc TEXT NOT NULL,
+    CHECK (public_signals_sent = 0 OR public_signals_date IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS trade_forward_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE RESTRICT,
+    event_key TEXT NOT NULL UNIQUE CHECK (length(event_key) = 64),
+    status TEXT NOT NULL CHECK (status IN ('in_flight','vip_sent','completed')),
+    vip_result_message_id INTEGER,
+    public_forward_message_id INTEGER,
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL,
+    CHECK (status != 'vip_sent' OR vip_result_message_id IS NOT NULL),
+    CHECK (status != 'completed' OR
+        (vip_result_message_id IS NOT NULL AND public_forward_message_id IS NOT NULL))
 );
 
 CREATE TABLE IF NOT EXISTS trade_events (
