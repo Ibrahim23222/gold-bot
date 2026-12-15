@@ -183,5 +183,14 @@ class LegacyStateMigratorTests(unittest.TestCase):
         self.assertIsNone(state["last_signal_candle"])
 
 
+    def test_idempotent_replay_refuses_missing_runtime_state(self):
+        self.migrate()
+        with admin_database.connect(self.db) as conn:
+            trade_id = conn.execute("SELECT id FROM trades").fetchone()["id"]
+            conn.execute("DELETE FROM trade_runtime_state WHERE trade_id=?", (trade_id,))
+        with self.assertRaisesRegex(RuntimeError, "runtime state is missing"):
+            self.migrate()
+
+
 if __name__ == "__main__":
     unittest.main()
