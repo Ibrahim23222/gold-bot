@@ -75,8 +75,6 @@ class StartupGuardTests(unittest.TestCase):
             require_valid_startup_state(self.path, allow_missing=1)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_symlinked_state_file_blocks_even_when_target_is_valid(self):
@@ -90,3 +88,7 @@ if __name__ == "__main__":
         self.path.symlink_to(Path(self.tmp.name) / "missing-target.json")
         with self.assertRaises(StartupStateBlocked):
             require_valid_startup_state(self.path, allow_missing=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
