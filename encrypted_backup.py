@@ -76,7 +76,10 @@ def create_encrypted_backup(*, backup_dir: str, source_path: str | None = None,
                 handle.write(envelope)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp_name, destination)
+            # Hard-link publication is atomic and refuses to replace an existing backup.
+            # Both paths are in the same private directory/filesystem.
+            os.link(temp_name, destination)
+            os.unlink(temp_name)
             dir_fd = os.open(str(directory), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
             try:
                 os.fsync(dir_fd)
@@ -128,7 +131,14 @@ def restore_encrypted_backup(*, backup_path: str, target_path: str,
             handle.write(plaintext)
             handle.flush()
             os.fsync(handle.fileno())
-        return database_backup.restore_backup(
+        restored = database_backup.restore_backup(
             backup_path=str(staged), target_path=target_path,
             allow_overwrite=allow_overwrite,
         )
+    # The plaintext staging path is temporary and must not escape in returned metadata.
+    return {
+        **restored,
+        "restored_from": str(source),
+        "encrypted": True,
+        "algorithm": "AES-256-GCM",
+    }
