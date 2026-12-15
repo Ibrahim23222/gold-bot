@@ -165,6 +165,9 @@ def load_state():
 
     active_trade = preview["active_trade"]
     if active_trade is not None:
+        if active_trade.get("entry_delivery_status", "completed") != "completed":
+            logging.critical("Startup blocked: interrupted entry publication requires owner reconciliation")
+            raise RuntimeError("GOLD AI ELITE startup blocked: unresolved entry publication.")
         forward_events = active_trade.get("public_forward_events", {})
         if not isinstance(forward_events, dict):
             raise RuntimeError("GOLD AI ELITE startup blocked: invalid public-forward state.")
@@ -559,109 +562,50 @@ async def publish_signal(app, result, candle_time, live_price):
 
     message = format_signal(result)
 
-    message_ids = {}
-
-    # VIP CHANNEL
-    # VIP receives every new entry signal.
+    # Persist the trade before the first Telegram request. Interrupted publication
+    # is blocked on next startup until owner reconciliation.
+    active_trade = {
+        "direction": result["signal"],
+        "entry": float(result["entry"]),
+        "entry_zone": [float(result["entry_zone"][0]), float(result["entry_zone"][1])],
+        "stop_loss": float(result["stop_loss"]),
+        "current_stop": float(result["stop_loss"]),
+        "targets": [float(target) for target in result["take_profit"]],
+        "next_target": 0,
+        "protection_stage": 0,
+        "message_ids": {},
+        "entry_delivery_status": "pending",
+    }
+    last_signal_candle = candle_time
+    save_state()
 
     try:
-
-        sent_message = await app.bot.send_message(
-            chat_id=VIP_CHANNEL,
-            text=message
-        )
-
-        message_ids[VIP_CHANNEL] = sent_message.message_id
-
-        print(
-            "Signal sent to VIP",
-            flush=True
-        )
-
+        sent_message = await app.bot.send_message(chat_id=VIP_CHANNEL, text=message)
+        active_trade["message_ids"][str(VIP_CHANNEL)] = sent_message.message_id
+        active_trade["entry_delivery_status"] = "vip_sent"
+        save_state()
+        print("Signal sent to VIP", flush=True)
+    except PersistenceError:
+        raise
     except Exception as exc:
-
-        logging.error(
-            "VIP signal delivery failed; outcome uncertain; error_type=%s",
-            type(exc).__name__
-        )
+        logging.error("VIP signal delivery failed; outcome uncertain; error_type=%s", type(exc).__name__)
         halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
-    # PUBLIC CHANNEL
-    # Maximum two entry signals per Saudi calendar day.
-
     if PUBLIC_SIGNALS_SENT < 2:
-
         try:
-
-            sent_message = await app.bot.send_message(
-                chat_id=PUBLIC_CHANNEL,
-                text=message
-            )
-
-            message_ids[PUBLIC_CHANNEL] = sent_message.message_id
-
+            sent_message = await app.bot.send_message(chat_id=PUBLIC_CHANNEL, text=message)
+            active_trade["message_ids"][str(PUBLIC_CHANNEL)] = sent_message.message_id
             PUBLIC_SIGNALS_SENT += 1
-
+            active_trade["entry_delivery_status"] = "public_sent"
             save_state()
-
-            print(
-                f"Public signals today: {PUBLIC_SIGNALS_SENT}/2",
-                flush=True
-            )
-
+            print(f"Public signals today: {PUBLIC_SIGNALS_SENT}/2", flush=True)
         except PersistenceError:
-
             raise
-
         except Exception as exc:
-
-            logging.error(
-                "Public signal delivery failed; outcome uncertain; error_type=%s",
-                type(exc).__name__
-            )
+            logging.error("Public signal delivery failed; outcome uncertain; error_type=%s", type(exc).__name__)
             halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
-    if not message_ids:
-
-        print(
-            "Signal was not delivered to any channel",
-            flush=True
-        )
-
-        return
-
-    # INITIAL TRADE STATE
-    # All levels use the zone midpoint as reference entry.
-
-    active_trade = {
-
-        "direction": result["signal"],
-
-        "entry": float(result["entry"]),
-
-        "entry_zone": [
-            float(result["entry_zone"][0]),
-            float(result["entry_zone"][1])
-        ],
-
-        "stop_loss": float(result["stop_loss"]),
-
-        "current_stop": float(result["stop_loss"]),
-
-        "targets": [
-            float(target)
-            for target in result["take_profit"]
-        ],
-
-        "next_target": 0,
-
-        "protection_stage": 0,
-
-        "message_ids": message_ids
-    }
-
-    last_signal_candle = candle_time
-
+    active_trade["entry_delivery_status"] = "completed"
     save_state()
 
     print(
