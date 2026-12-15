@@ -94,8 +94,6 @@ class LegacyStateImporterTests(unittest.TestCase):
             validate_legacy_state(state)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class PublicForwardEventStateTests(unittest.TestCase):
@@ -138,6 +136,14 @@ class PublicForwardEventStateTests(unittest.TestCase):
             "in_flight",
         )
 
+    def test_entry_delivery_status_is_validated(self):
+        self.state["active_trade"]["entry_delivery_status"] = "pending"
+        result = validate_legacy_state(self.state)
+        self.assertEqual(result["active_trade"]["entry_delivery_status"], "pending")
+        self.state["active_trade"]["entry_delivery_status"] = "bad"
+        with self.assertRaises(ValueError):
+            validate_legacy_state(self.state)
+
     def test_invalid_public_forward_event_is_rejected(self):
         self.state["active_trade"]["public_forward_events"] = {
             self.event_key: {"status": "completed", "vip_result_message_id": 0,
@@ -145,3 +151,7 @@ class PublicForwardEventStateTests(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             validate_legacy_state(self.state)
+
+
+if __name__ == "__main__":
+    unittest.main()
