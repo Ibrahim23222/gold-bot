@@ -86,10 +86,15 @@ def aggregate_report(*, channel_type: str, period_type: str,
             raise ValueError(f"Stop-loss outcome has positive dollar P/L for trade {row['id']}")
         if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and realized_pnl_usd <= 0:
             raise ValueError(f"Profit-protection outcome is not profitable for trade {row['id']}")
-        # Outcome classification and realized performance are separate:
-        # TP1_BE is a win for win-rate purposes, but a true breakeven exit
-        # contributes 0 realized points to profit/loss/net totals.
-        gold_points = realized_pnl_usd * DOLLAR_TO_GOLD_POINTS
+        # Reaching TP1 locks in the user's minimum credited result:
+        # exactly $10-equivalent = 100 gold points, even if protection later
+        # closes the trade at entry. This is a reporting credit, not a claim
+        # that the final exit price itself realized $10 of cash P/L.
+        gold_points = (
+            10 * DOLLAR_TO_GOLD_POINTS
+            if outcome == "TP1_BE"
+            else realized_pnl_usd * DOLLAR_TO_GOLD_POINTS
+        )
         total += 1
         net += gold_points
         profit += max(gold_points, 0)
