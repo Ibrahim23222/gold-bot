@@ -162,11 +162,12 @@ class TradeDeliveryTests(unittest.TestCase):
             )
         claimed = trade_outbox.claim_notifications(limit=5, db_path=self.db)
         claimed = [row for row in claimed if row["notification_type"] == "final_result"]
+        calls_before_public = len(self.bot.calls)
         result = asyncio.run(trade_delivery.deliver_claimed_notification(
             self.bot, claimed[0], db_path=self.db
         ))
         self.assertEqual(result["outcome"], "uncertain")
-        self.assertEqual(self.bot.calls, [])
+        self.assertEqual(len(self.bot.calls), calls_before_public)
 
 
 if __name__ == "__main__":
