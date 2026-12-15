@@ -17,6 +17,7 @@ Do not mark Day 1 until every applicable item is verified and recorded:
 - [ ] Persistent storage path, ownership, permissions, and restart behavior verified on the test service.
 - [ ] Host-level HOLD/NO-START and rollback path tested for manual start, crash/auto-restart, redeploy, and host/control-plane restart. Application GOLD_AI_START_HOLD alone is insufficient.
 - [ ] Test database is disposable and isolated; backup/restore path verified for the test service.
+- [ ] If this is a brand-new test service with no state file, GOLD_AI_ALLOW_EMPTY_STATE=1 is set only for that isolated fresh test install; it is not set on production or a service with existing test state.
 - [ ] Monitoring and owner/operator availability confirmed.
 - [ ] Baseline build SHA, configuration fingerprint (no secrets), start timestamp in UTC, and operator recorded.
 
