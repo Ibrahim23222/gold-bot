@@ -51,7 +51,7 @@ def schedule_completed_reports(*, now: Optional[datetime]=None,
     # report and delivery rows are unique by channel/period.
     if local_time>=time(0,10):
         periods["daily"]=performance_reports.period_bounds("daily",instant-timedelta(days=1))
-    # Saturday 01:30 Saudi time: anchor the weekly report to Friday so the
+    # Saturday 00:10 Saudi time: anchor the weekly report to Friday so the
     # completed Sunday-Friday trading week is included, excluding Saturday.
     if local.weekday()==5 and local_time>=time(0,10):
         periods["weekly"]=performance_reports.period_bounds("weekly",instant-timedelta(days=1))
