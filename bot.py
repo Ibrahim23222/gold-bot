@@ -457,6 +457,71 @@ async def test_channels(app):
             )
 
 
+async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner-only private view of the durable signal and result history."""
+    user = getattr(update, "effective_user", None)
+    chat = getattr(update, "effective_chat", None)
+    message = getattr(update, "effective_message", None)
+    if (
+        user is None or chat is None or message is None
+        or getattr(chat, "type", None) != "private"
+        or not bot_performance_bridge.is_active_owner(user.id)
+    ):
+        return
+
+    before_id = None
+    try:
+        if context.args:
+            before_id = int(context.args[0])
+            if before_id <= 0:
+                raise ValueError
+    except (TypeError, ValueError):
+        await message.reply_text("الاستخدام: /history أو /history <رقم_الصفقة_الأقدم>")
+        return
+
+    rows = bot_performance_bridge.list_trade_history(limit=10, before_id=before_id)
+    if not rows:
+        await message.reply_text("لا توجد صفقات مسجلة في هذا الجزء من السجل.")
+        return
+
+    labels = {
+        "TP1_BE": "TP1 ثم حماية الدخول",
+        "TP2": "TP2",
+        "TP3": "TP3",
+        "SL": "وقف الخسارة",
+        "EARLY_EXIT": "خروج مبكر",
+        "FRIDAY_PROTECTION": "حماية الجمعة",
+        "NEWS_PROTECTION": "حماية الأخبار",
+        "CANCELLED_MAINTENANCE": "إلغاء صيانة",
+    }
+    sections = ["📚 سجل إشارات ونتائج GOLD AI ELITE"]
+    for trade in rows:
+        opened = datetime.fromisoformat(
+            trade["opened_at_utc"].replace("Z", "+00:00")
+        ).astimezone(SAUDI_TZ)
+        status = trade["status"]
+        outcome = labels.get(trade.get("final_outcome"), "مفتوحة" if status == "open" else str(trade.get("final_outcome")))
+        pnl = trade.get("points")
+        pnl_text = "—" if pnl is None else f"{float(pnl):+.2f} دولار"
+        events = ", ".join(event["event_type"] for event in trade["events"])
+        notices = ", ".join(
+            f"{item['channel_type']}:{item['notification_type']}#{item['telegram_message_id'] or '—'}"
+            for item in trade["notifications"]
+        )
+        sections.append(
+            f"\n#{trade['id']} | {trade['direction']} | {opened:%Y-%m-%d %H:%M} بتوقيت السعودية"
+            f"\nالدخول المرجعي: {float(trade['reference_entry']):.2f}"
+            f"\nالحالة: {outcome} | النتيجة المحققة: {pnl_text}"
+            f"\nالأحداث: {events or '—'}"
+            f"\nالإشعارات: {notices or '—'}"
+        )
+
+    next_cursor = rows[-1]["id"]
+    sections.append(f"\nللسجلات الأقدم: /history {next_cursor}")
+    output = "\n".join(sections)
+    await message.reply_text(output[:4000])
+
+
 # ==========================================
 # SIGNAL MESSAGE
 # ==========================================
@@ -1387,6 +1452,10 @@ def main():
 
     app.add_handler(
         CommandHandler("start", start)
+    )
+
+    app.add_handler(
+        CommandHandler("history", history)
     )
 
     print(
