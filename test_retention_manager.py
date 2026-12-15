@@ -421,6 +421,31 @@ class RetentionManagerTests(unittest.TestCase):
             )
 
 
+    def test_referral_reward_hold_blocks_both_referrer_and_referred_profiles(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id,created_at) VALUES(7203,'2025-01-01T00:00:00+00:00'),(7204,'2025-01-01T00:00:00+00:00')")
+            conn.execute(
+                "INSERT INTO referrals(referrer_telegram_id,referred_telegram_id,status) "
+                "VALUES(7203,7204,'rewarded')"
+            )
+            referral_id = conn.execute(
+                "SELECT id FROM referrals WHERE referrer_telegram_id=7203"
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO referral_rewards(referral_id,beneficiary_telegram_id,reward_code) "
+                "VALUES(?,7203,'REWARD7203')", (referral_id,)
+            )
+            reward_id = conn.execute(
+                "SELECT id FROM referral_rewards WHERE reward_code='REWARD7203'"
+            ).fetchone()[0]
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="referral_reward", scope_id=reward_id,
+            reason_code="dispute", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(7203, plan["minimize_customer_profile_ids"])
+        self.assertNotIn(7204, plan["minimize_customer_profile_ids"])
+
     def test_linked_referral_code_hold_blocks_profile_minimization(self):
         with admin_database.connect(self.db) as conn:
             conn.execute("INSERT INTO users(telegram_id,created_at) VALUES(7202,'2025-01-01T00:00:00+00:00')")
