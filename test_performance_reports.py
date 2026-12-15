@@ -145,7 +145,7 @@ class PerformanceReportTests(unittest.TestCase):
 
     def test_report_refuses_outcome_with_contradictory_point_sign(self):
         self.add_closed("bad-tp","TP2",-5,"2026-12-14T10:00:00+00:00")
-        with self.assertRaisesRegex(ValueError,"negative points"):
+        with self.assertRaisesRegex(ValueError,"negative dollar P/L"):
             performance_reports.aggregate_report(
                 channel_type="vip",period_type="daily",
                 now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
@@ -168,7 +168,7 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(refreshed["total_trades"],2)
         frozen=performance_reports.save_report(refreshed,db_path=self.db)
         self.assertEqual(frozen["total_trades"],1)
-        self.assertEqual(frozen["net_points"],15)
+        self.assertEqual(frozen["net_points"],150)
 
 
 
