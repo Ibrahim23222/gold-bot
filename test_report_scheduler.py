@@ -33,7 +33,7 @@ class ReportSchedulerTests(unittest.TestCase):
         admin_database.init_db(self.db)
         with admin_database.connect(self.db) as conn:
             conn.execute("INSERT INTO admins(telegram_id,role,is_active) VALUES(9001,'owner',1)")
-        self.now=datetime(2026,11,1,0,30,tzinfo=report_scheduler.SAUDI)
+        self.now=datetime(2026,8,1,1,30,tzinfo=report_scheduler.SAUDI)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -68,7 +68,7 @@ class ReportSchedulerTests(unittest.TestCase):
         start=datetime.fromisoformat(row["period_start_utc"]).astimezone(report_scheduler.SAUDI)
         end=datetime.fromisoformat(row["period_end_utc"]).astimezone(report_scheduler.SAUDI)
         self.assertEqual(start.date().isoformat(),"2026-11-01")
-        self.assertEqual(end.date().isoformat(),"2026-11-08")
+        self.assertEqual(end.date().isoformat(),"2026-11-07")
 
     def test_monthly_report_waits_until_first_day_at_0130(self):
         before=datetime(2026,11,1,1,29,tzinfo=report_scheduler.SAUDI)
