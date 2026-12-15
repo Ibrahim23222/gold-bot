@@ -49,13 +49,13 @@ def schedule_completed_reports(*, now: Optional[datetime]=None,
     periods={}
     # Fixed Saudi-time schedule; repeated maintenance cycles are safe because
     # report and delivery rows are unique by channel/period.
-    if local_time>=time(1,0):
+    if local_time>=time(0,10):
         periods["daily"]=performance_reports.period_bounds("daily",instant-timedelta(days=1))
-    # Saturday 01:30 Saudi time: anchor the weekly report to Friday so the
+    # Saturday 00:10 Saudi time: anchor the weekly report to Friday so the
     # completed Sunday-Friday trading week is included, excluding Saturday.
-    if local.weekday()==5 and local_time>=time(1,30):
+    if local.weekday()==5 and local_time>=time(0,10):
         periods["weekly"]=performance_reports.period_bounds("weekly",instant-timedelta(days=1))
-    if local.day==1 and local_time>=time(1,30):
+    if local.day==1 and local_time>=time(0,10):
         first_this_month=datetime(local.year,local.month,1,tzinfo=SAUDI)
         previous_month_instant=(first_this_month-timedelta(days=1)).astimezone(UTC)
         periods["monthly"]=performance_reports.period_bounds("monthly",previous_month_instant)

@@ -146,6 +146,26 @@ def mark_sent(notification_id: int, claim_token: str, telegram_message_id: int,
             ).fetchone()
             if publication["entry_message_id"] != telegram_message_id:
                 raise ValueError("A different entry message is already recorded for this channel")
+            runtime = conn.execute(
+                "SELECT message_ids_json FROM trade_runtime_state WHERE trade_id=?",
+                (notification["trade_id"],),
+            ).fetchone()
+            if runtime is not None:
+                try:
+                    message_ids = json.loads(runtime["message_ids_json"])
+                except (TypeError, json.JSONDecodeError) as exc:
+                    raise ValueError("Trade operational message IDs are invalid") from exc
+                if not isinstance(message_ids, dict):
+                    raise ValueError("Trade operational message IDs are invalid")
+                previous_id = message_ids.get(notification["channel_type"])
+                if previous_id not in (None, telegram_message_id):
+                    raise ValueError("Trade operational message ID conflicts with publication")
+                message_ids[notification["channel_type"]] = telegram_message_id
+                conn.execute(
+                    "UPDATE trade_runtime_state SET message_ids_json=?,updated_at_utc=? WHERE trade_id=?",
+                    (json.dumps(message_ids, sort_keys=True, separators=(",", ":")),
+                     _iso(_now()), notification["trade_id"]),
+                )
         return True
 
 

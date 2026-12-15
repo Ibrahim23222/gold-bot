@@ -1,4 +1,4 @@
-name: Python tests
+name: Python tests # report-corrections regression run
 
 permissions:
   contents: read
@@ -8,9 +8,12 @@ on:
     branches:
       - main
       - codex/gold-ai-elite-integration
+      - codex/gold-ai-elite-operational-state
+      - codex/gold-ai-elite-report-corrections
   pull_request:
     branches:
       - main
+      - codex/gold-ai-elite-integration
 
 jobs:
   unit-tests:
@@ -19,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

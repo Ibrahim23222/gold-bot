@@ -272,6 +272,36 @@ def create_signal_record(result: dict, candle_time: str, message_text: str,
         if actual != expected:
             raise ValueError("signal_key already exists with different trade data")
         trade = dict(row)
+        conn.execute(
+            """INSERT OR IGNORE INTO trade_runtime_state(
+                trade_id,current_stop,next_target,protection_stage,message_ids_json
+            ) VALUES(?,?,0,0,'{}')""",
+            (trade["id"], stop),
+        )
+        runtime_state = conn.execute(
+            "SELECT current_stop,next_target,protection_stage,message_ids_json "
+            "FROM trade_runtime_state WHERE trade_id=?",
+            (trade["id"],),
+        ).fetchone()
+        if runtime_state is None:
+            raise ValueError("Trade operational runtime state could not be initialized")
+        stage = runtime_state["protection_stage"]
+        if (
+            stage not in {0, 1, 2}
+            or runtime_state["next_target"] != stage
+            or not math.isclose(
+                float(runtime_state["current_stop"]),
+                (stop, reference, one)[stage],
+                rel_tol=0.0, abs_tol=1e-8,
+            )
+        ):
+            raise ValueError("Existing trade runtime state conflicts with trade protection levels")
+        try:
+            saved_message_ids = json.loads(runtime_state["message_ids_json"])
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Existing trade runtime message IDs are invalid") from exc
+        if not isinstance(saved_message_ids, dict):
+            raise ValueError("Existing trade runtime message IDs are invalid")
         _event(conn, trade_id=trade["id"], event_key=f"{signal_key}:created",
                event_type="signal_created", price=reference,
                details={"symbol": "XAUUSD", "direction": direction},
@@ -281,6 +311,85 @@ def create_signal_record(result: dict, candle_time: str, message_text: str,
                      trade_id=trade["id"], channel_type=channel,
                      notification_type="entry", message_text=message)
         return {"trade": trade, "queued_channels": channels, "signal_key": signal_key}
+
+
+def advance_trade_protection(*, trade_id: int, stage: int, price: float,
+                            points: float, message_text: str,
+                            db_path: Optional[str] = None) -> dict:
+    """Atomically persist TP1/TP2 protection progression and channel notices."""
+    if type(trade_id) is not int or trade_id <= 0:
+        raise ValueError("trade_id must be positive")
+    if type(stage) is not int or stage not in {1, 2}:
+        raise ValueError("stage must be 1 (TP1) or 2 (TP2)")
+    message = _message(message_text)
+    hit_price = _positive(price, "price")
+    point_value = _finite_points(points)
+    event_type = "tp1_reached" if stage == 1 else "tp2_reached"
+    with admin_database.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        trade = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
+        state = conn.execute(
+            "SELECT * FROM trade_runtime_state WHERE trade_id=?", (trade_id,)
+        ).fetchone()
+        if trade is None or state is None:
+            raise ValueError("Trade or operational runtime state not found")
+        if trade["status"] != "open":
+            raise ValueError("Cannot advance protection for a closed trade")
+        target = float(trade["tp1"] if stage == 1 else trade["tp2"])
+        reached = (
+            hit_price >= target if trade["direction"] == "BUY"
+            else hit_price <= target
+        )
+        if not reached:
+            raise ValueError("Reported price has not reached the requested target")
+        if state["protection_stage"] == stage:
+            # Idempotent replay: only return the existing queued notices if the
+            # canonical event and exact message already match.
+            event_key = f"trade:{trade_id}:protection:{stage}"
+            event = conn.execute(
+                "SELECT event_type,price,points,details_json FROM trade_events WHERE event_key=?",
+                (event_key,),
+            ).fetchone()
+            expected_details = json.dumps({"stage": stage}, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+            if event is None or (
+                event["event_type"], event["price"], event["points"], event["details_json"]
+            ) != (event_type, hit_price, point_value, expected_details):
+                raise ValueError("Protection stage replay conflicts with saved event")
+            rows = conn.execute(
+                "SELECT * FROM trade_notifications WHERE idempotency_key IN (?,?) ORDER BY channel_type",
+                (f"{event_key}:vip", f"{event_key}:public"),
+            ).fetchall()
+            if len(rows) != 2 or any(row["message_text"] != message for row in rows):
+                raise ValueError("Protection stage replay conflicts with saved notifications")
+            return {"runtime_state": dict(state), "queued": [dict(row) for row in rows]}
+        if state["protection_stage"] != stage - 1:
+            raise ValueError("Protection stages must advance exactly once in order")
+        expected_stop = float(trade["reference_entry"] if stage == 1 else trade["tp1"])
+        conn.execute(
+            """UPDATE trade_runtime_state SET current_stop=?,next_target=?,
+                protection_stage=?,updated_at_utc=?
+                WHERE trade_id=? AND protection_stage=?""",
+            (expected_stop, stage, stage, datetime.now(timezone.utc).isoformat(),
+             trade_id, stage - 1),
+        )
+        _event(
+            conn, trade_id=trade_id, event_key=f"trade:{trade_id}:protection:{stage}",
+            event_type=event_type, price=hit_price, points=point_value,
+            details={"stage": stage},
+        )
+        publications = _publication_map(conn, trade_id, published_only=True)
+        queued = [
+            _enqueue(
+                conn, idempotency_key=f"trade:{trade_id}:protection:{stage}:{channel}",
+                trade_id=trade_id, channel_type=channel, notification_type=event_type,
+                message_text=message, reply_to_message_id=publications.get(channel),
+            )
+            for channel in ("vip", "public")
+        ]
+        saved = conn.execute(
+            "SELECT * FROM trade_runtime_state WHERE trade_id=?", (trade_id,)
+        ).fetchone()
+        return {"runtime_state": dict(saved), "queued": queued}
 
 
 def enqueue_trade_update(*, trade_id: int, event_key: str, event_type: str,
