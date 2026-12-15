@@ -18,6 +18,11 @@ UTC = timezone.utc
 PERIODS = {"daily", "weekly", "monthly"}
 WIN_OUTCOMES = {"TP1_BE", "TP2", "TP3"}
 
+# XAUUSD reporting convention: each $1.00 of gold P/L equals 10 points.
+DOLLAR_TO_POINTS = 10
+# TP1 followed by protection/breakeven is counted as a +$10 target win.
+TP1_PROTECTED_POINTS = 100
+
 
 def period_bounds(period_type: str, now: Optional[datetime] = None) -> tuple[datetime, datetime]:
     if period_type not in PERIODS:
@@ -67,19 +72,22 @@ def aggregate_report(*, channel_type: str, period_type: str,
     total = wins = losses = breakeven = profit = loss = net = 0.0
     for row in rows:
         outcome = row["final_outcome"]
-        points = float(row["points"] or 0)
-        if not math.isfinite(points):
-            raise ValueError("Non-finite points found in trade ledger")
-        # Refuse to publish a report if the stored outcome contradicts its
-        # point sign. Protection outcomes are only wins when profitable.
-        if outcome in {"TP1_BE", "TP2", "TP3"} and points < 0:
-            raise ValueError(f"Winning outcome has negative points for trade {row['id']}")
-        if outcome in {"TP2", "TP3"} and points <= 0:
-            raise ValueError(f"Target outcome has non-positive points for trade {row['id']}")
-        if outcome == "SL" and points > 0:
-            raise ValueError(f"Stop-loss outcome has positive points for trade {row['id']}")
-        if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and points <= 0:
+        dollar_pnl = float(row["points"] or 0)
+        if not math.isfinite(dollar_pnl):
+            raise ValueError("Non-finite dollar P/L found in trade ledger")
+        # Validate the stored dollar result before converting it to report points.
+        if outcome in {"TP1_BE", "TP2", "TP3"} and dollar_pnl < 0:
+            raise ValueError(f"Winning outcome has negative dollar P/L for trade {row['id']}")
+        if outcome in {"TP2", "TP3"} and dollar_pnl <= 0:
+            raise ValueError(f"Target outcome has non-positive dollar P/L for trade {row['id']}")
+        if outcome == "SL" and dollar_pnl > 0:
+            raise ValueError(f"Stop-loss outcome has positive dollar P/L for trade {row['id']}")
+        if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and dollar_pnl <= 0:
             raise ValueError(f"Profit-protection outcome is not profitable for trade {row['id']}")
+        # TP1 + protection/BE is a fixed +100-point performance win,
+        # even when the actual exit is at breakeven ($0 realized P/L).
+        points = (TP1_PROTECTED_POINTS if outcome == "TP1_BE"
+                  else dollar_pnl * DOLLAR_TO_POINTS)
         total += 1
         net += points
         profit += max(points, 0)
