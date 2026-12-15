@@ -19,6 +19,8 @@ from telegram.ext import (
 )
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
+import bot_performance_bridge
+import report_scheduler
 from analysis_engine import analyze_gold
 from biquote_history import fetch_biquote_ohlc_backfill
 from market_candles import MinuteCandleBuilder
@@ -561,6 +563,7 @@ async def publish_signal(app, result, candle_time, live_price):
         save_state()
 
     message = format_signal(result)
+    ledger_trade_id = bot_performance_bridge.record_signal(result, candle_time)
 
     # Persist the trade before the first Telegram request. Interrupted publication
     # is blocked on next startup until owner reconciliation.
@@ -575,6 +578,7 @@ async def publish_signal(app, result, candle_time, live_price):
         "protection_stage": 0,
         "message_ids": {},
         "entry_delivery_status": "pending",
+        "ledger_trade_id": ledger_trade_id,
     }
     last_signal_candle = candle_time
     save_state()
@@ -582,6 +586,9 @@ async def publish_signal(app, result, candle_time, live_price):
     try:
         sent_message = await app.bot.send_message(chat_id=VIP_CHANNEL, text=message)
         active_trade["message_ids"][str(VIP_CHANNEL)] = sent_message.message_id
+        bot_performance_bridge.record_publication(
+            ledger_trade_id, "vip", sent_message.message_id, message
+        )
         active_trade["entry_delivery_status"] = "vip_sent"
         save_state()
         print("Signal sent to VIP", flush=True)
@@ -595,6 +602,9 @@ async def publish_signal(app, result, candle_time, live_price):
         try:
             sent_message = await app.bot.send_message(chat_id=PUBLIC_CHANNEL, text=message)
             active_trade["message_ids"][str(PUBLIC_CHANNEL)] = sent_message.message_id
+            bot_performance_bridge.record_publication(
+                ledger_trade_id, "public", sent_message.message_id, message
+            )
             PUBLIC_SIGNALS_SENT += 1
             active_trade["entry_delivery_status"] = "public_sent"
             save_state()
@@ -631,109 +641,156 @@ async def publish_signal(app, result, candle_time, live_price):
 # OTHERWISE SEND STANDALONE RESULT
 # ==========================================
 
-async def send_trade_alert(app, message):
+async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None):
 
     if active_trade is None:
         return
 
-    message_ids = active_trade.get("message_ids", {})
+    trade = active_trade
+    trade_id = trade.get("ledger_trade_id")
+    message_ids = trade.get("message_ids", {})
     vip_entry_id = message_ids.get(VIP_CHANNEL, message_ids.get(str(VIP_CHANNEL)))
     public_entry_id = message_ids.get(PUBLIC_CHANNEL, message_ids.get(str(PUBLIC_CHANNEL)))
+    deliveries = []
+    notification_type = "final_result" if ledger_final else "trade_update"
+    event_key = None
 
-    # If the public channel already received this trade's entry, preserve the
-    # existing reply-based result delivery in both channels.
+    if trade_id is not None:
+        event_key = (
+            ledger_event.get("event_key") if ledger_event
+            else ledger_final.get("event_key") if ledger_final
+            else "trade:" + str(trade_id) + ":message:" +
+                 hashlib.sha256(message.encode("utf-8")).hexdigest()
+        )
+        if ledger_event:
+            bot_performance_bridge.record_event(
+                trade_id=trade_id,
+                event_key=event_key,
+                event_type=ledger_event["event_type"],
+                price=ledger_event["price"],
+                points=ledger_event.get("points", 0),
+            )
+
+    def record_delivery(channel_type, sent_message):
+        message_id = getattr(sent_message, "message_id", None)
+        if trade_id is not None:
+            bot_performance_bridge.record_notification_sent(
+                trade_id=trade_id,
+                channel_type=channel_type,
+                notification_type=notification_type,
+                event_key=f"{event_key}:{channel_type}",
+                message_text=message,
+                message_id=message_id,
+            )
+        deliveries.append((channel_type, message_id))
+
+    # Preserve the existing reply-based publication in both channels.
     if public_entry_id is not None:
-        for channel in (VIP_CHANNEL, PUBLIC_CHANNEL):
+        for channel_type, channel in (("vip", VIP_CHANNEL), ("public", PUBLIC_CHANNEL)):
             original_message_id = message_ids.get(channel, message_ids.get(str(channel)))
             try:
                 if original_message_id is not None:
-                    await app.bot.send_message(
-                        chat_id=channel,
-                        text=message,
+                    sent = await app.bot.send_message(
+                        chat_id=channel, text=message,
                         reply_parameters=ReplyParameters(message_id=original_message_id),
                     )
                 else:
-                    await app.bot.send_message(chat_id=channel, text=message)
+                    sent = await app.bot.send_message(chat_id=channel, text=message)
+                record_delivery(channel_type, sent)
+            except PersistenceError:
+                raise
             except Exception as exc:
                 logging.error(
                     "Trade result delivery failed; outcome uncertain; error_type=%s",
                     type(exc).__name__,
                 )
                 halt_on_ambiguous_telegram_delivery(channel, exc)
-        return
+    else:
+        # Public entry was withheld by the daily quota: send VIP then forward
+        # that exact accepted Telegram message to the public channel.
+        if vip_entry_id is None:
+            error = PersistenceError("VIP entry reference is missing for public result forwarding")
+            PERSISTENCE_GUARD.trip(error)
+            try:
+                write_failure_marker(STATE_FILE, str(error))
+            except PersistenceError:
+                logging.critical("Could not persist missing VIP reference marker")
+            raise error
 
-    # The public entry was intentionally withheld by the daily quota.
-    # Publish the result once to VIP, then forward that exact Telegram message.
-    # Persist an in-flight marker before network I/O. Any interrupted attempt
-    # blocks startup for owner reconciliation instead of risking duplicates.
-    if vip_entry_id is None:
-        error = PersistenceError("VIP entry reference is missing for public result forwarding")
-        PERSISTENCE_GUARD.trip(error)
+        forward_key = hashlib.sha256(
+            f"{vip_entry_id}|{message}".encode("utf-8")
+        ).hexdigest()
+        events = trade.setdefault("public_forward_events", {})
+        event = events.get(forward_key)
+        if isinstance(event, dict) and event.get("status") == "completed":
+            logging.info("Public result already forwarded; duplicate suppressed")
+            return
+        if event is not None:
+            error = PersistenceError("Public result forwarding requires owner reconciliation")
+            PERSISTENCE_GUARD.trip(error)
+            try:
+                write_failure_marker(STATE_FILE, str(error))
+            except PersistenceError:
+                logging.critical("Could not persist public-forward reconciliation marker")
+            raise error
+
+        events[forward_key] = {"status": "in_flight"}
+        save_state()
         try:
-            write_failure_marker(STATE_FILE, str(error))
+            vip_result = await app.bot.send_message(
+                chat_id=VIP_CHANNEL, text=message,
+                reply_parameters=ReplyParameters(message_id=vip_entry_id),
+            )
+            record_delivery("vip", vip_result)
         except PersistenceError:
-            logging.critical("Could not persist missing VIP reference marker")
-        raise error
+            raise
+        except Exception as exc:
+            logging.error(
+                "VIP result delivery failed; outcome uncertain; error_type=%s",
+                type(exc).__name__,
+            )
+            halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
-    event_key = hashlib.sha256(
-        f"{vip_entry_id}|{message}".encode("utf-8")
-    ).hexdigest()
-    events = active_trade.setdefault("public_forward_events", {})
-    event = events.get(event_key)
-
-    if isinstance(event, dict) and event.get("status") == "completed":
-        logging.info("Public result already forwarded; duplicate suppressed")
-        return
-    if event is not None:
-        error = PersistenceError("Public result forwarding requires owner reconciliation")
-        PERSISTENCE_GUARD.trip(error)
+        events[forward_key] = {
+            "status": "vip_sent",
+            "vip_result_message_id": vip_result.message_id,
+        }
+        save_state()
         try:
-            write_failure_marker(STATE_FILE, str(error))
+            forwarded = await app.bot.forward_message(
+                chat_id=PUBLIC_CHANNEL, from_chat_id=VIP_CHANNEL,
+                message_id=vip_result.message_id,
+            )
+            record_delivery("public", forwarded)
         except PersistenceError:
-            logging.critical("Could not persist public-forward reconciliation marker")
-        raise error
+            raise
+        except Exception as exc:
+            logging.error(
+                "Public result forward failed; outcome uncertain; error_type=%s",
+                type(exc).__name__,
+            )
+            halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
 
-    events[event_key] = {"status": "in_flight"}
-    save_state()
+        events[forward_key] = {
+            "status": "completed",
+            "vip_result_message_id": vip_result.message_id,
+            "public_forward_message_id": forwarded.message_id,
+        }
+        save_state()
 
-    try:
-        vip_result = await app.bot.send_message(
-            chat_id=VIP_CHANNEL,
-            text=message,
-            reply_parameters=ReplyParameters(message_id=vip_entry_id),
+    if trade_id is not None and ledger_final:
+        bot_performance_bridge.finalize_trade(
+            trade_id=trade_id,
+            outcome=ledger_final["outcome"],
+            realized_pnl_usd=ledger_final["realized_pnl_usd"],
+            close_price=ledger_final["close_price"],
+            close_reason=ledger_final["close_reason"],
+            message_text=message,
+            event_key=ledger_final["event_key"],
+            deliveries=deliveries,
         )
-    except Exception as exc:
-        logging.error(
-            "VIP result delivery failed; outcome uncertain; error_type=%s",
-            type(exc).__name__,
-        )
-        halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
 
-    events[event_key] = {
-        "status": "vip_sent",
-        "vip_result_message_id": vip_result.message_id,
-    }
-    save_state()
 
-    try:
-        forwarded = await app.bot.forward_message(
-            chat_id=PUBLIC_CHANNEL,
-            from_chat_id=VIP_CHANNEL,
-            message_id=vip_result.message_id,
-        )
-    except Exception as exc:
-        logging.error(
-            "Public result forward failed; outcome uncertain; error_type=%s",
-            type(exc).__name__,
-        )
-        halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
-
-    events[event_key] = {
-        "status": "completed",
-        "vip_result_message_id": vip_result.message_id,
-        "public_forward_message_id": forwarded.message_id,
-    }
-    save_state()
 # ==========================================
 # TRADE MANAGEMENT & PROFIT PROTECTION
 # ==========================================
