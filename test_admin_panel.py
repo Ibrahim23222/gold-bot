@@ -27,7 +27,7 @@ class AdminPanel412SecurityTests(unittest.TestCase):
         self.assertIsNone(panel.optional_profile_text("   ", "username"))
         self.assertEqual(panel.optional_profile_text(" trader_1 ", "username"), "trader_1")
         self.assertEqual(panel.optional_profile_text("متداول", "first_name"), "متداول")
-        for value in (123, "x" * 65, "name\\nmalicious", "name\\x00hidden"):
+        for value in (123, "x" * 65, "name\nmalicious", "name\x00hidden"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     panel.optional_profile_text(value, "profile field")
