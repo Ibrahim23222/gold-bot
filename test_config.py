@@ -11,7 +11,14 @@ class ChannelConfigTests(unittest.TestCase):
         try:
             os.environ.clear()
             os.environ.update(values)
-            return importlib.reload(config)
+            cfg = importlib.reload(config)
+            return {
+                "CHANNEL_MODE": cfg["CHANNEL_MODE"],
+                "PUBLIC_CHANNEL": cfg["PUBLIC_CHANNEL"],
+                "VIP_CHANNEL": cfg["VIP_CHANNEL"],
+                "PRODUCTION_PUBLIC_CHANNEL": cfg["PRODUCTION_PUBLIC_CHANNEL"],
+                "PRODUCTION_VIP_CHANNEL": cfg["PRODUCTION_VIP_CHANNEL"],
+            }
         finally:
             os.environ.clear()
             os.environ.update(previous)
