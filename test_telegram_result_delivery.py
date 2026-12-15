@@ -1,9 +1,16 @@
 import asyncio
 import unittest
 
-from telegram.error import BadRequest
-
 from telegram_result_delivery import send_result_message
+
+
+class BadRequest(Exception):
+    pass
+
+
+class ReplyParameters:
+    def __init__(self, message_id):
+        self.message_id = message_id
 
 
 class FakeBot:
@@ -21,14 +28,19 @@ class FakeBot:
 
 
 class TelegramResultDeliveryTests(unittest.TestCase):
+    def send(self, bot, reply_to_message_id=77):
+        return asyncio.run(send_result_message(
+            bot, chat_id=-100123, text="final result",
+            reply_to_message_id=reply_to_message_id,
+            reply_parameters_factory=ReplyParameters,
+        ))
+
     def test_bad_reply_retries_once_as_standalone(self):
         bot = FakeBot([BadRequest("reply target not found"), None])
-        result = asyncio.run(send_result_message(
-            bot, chat_id=-100123, text="final result", reply_to_message_id=77
-        ))
+        result = self.send(bot)
         self.assertEqual(result.message_id, 4321)
         self.assertEqual(len(bot.calls), 2)
-        self.assertIn("reply_parameters", bot.calls[0])
+        self.assertEqual(bot.calls[0]["reply_parameters"].message_id, 77)
         self.assertNotIn("reply_parameters", bot.calls[1])
         self.assertEqual(bot.calls[1]["text"], "final result")
 
@@ -37,27 +49,20 @@ class TelegramResultDeliveryTests(unittest.TestCase):
             BadRequest("reply target not found"),
             BadRequest("message rejected"),
         ])
-        result = asyncio.run(send_result_message(
-            bot, chat_id=-100123, text="final result", reply_to_message_id=77
-        ))
+        result = self.send(bot)
         self.assertIsNone(result)
         self.assertEqual(len(bot.calls), 2)
 
     def test_bad_request_without_reply_is_terminal(self):
         bot = FakeBot([BadRequest("message rejected")])
-        result = asyncio.run(send_result_message(
-            bot, chat_id=-100123, text="final result"
-        ))
+        result = self.send(bot, reply_to_message_id=None)
         self.assertIsNone(result)
         self.assertEqual(len(bot.calls), 1)
 
     def test_transport_error_is_not_retried(self):
-        error = TimeoutError("transport timeout")
-        bot = FakeBot([error])
+        bot = FakeBot([TimeoutError("transport timeout")])
         with self.assertRaises(TimeoutError):
-            asyncio.run(send_result_message(
-                bot, chat_id=-100123, text="final result", reply_to_message_id=77
-            ))
+            self.send(bot)
         self.assertEqual(len(bot.calls), 1)
 
 
