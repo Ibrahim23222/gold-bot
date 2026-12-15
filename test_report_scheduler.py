@@ -58,12 +58,12 @@ class ReportSchedulerTests(unittest.TestCase):
 
     def test_weekly_report_is_scheduled_saturday_at_0010_for_completed_sunday_friday_week(self):
         before=datetime(2026,11,7,0,9,tzinfo=report_scheduler.SAUDI)
-        # The daily report is already due at 00:10; weekly is not due yet.
+        # Before 00:10, neither daily nor weekly reports are due.
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=before,db_path=self.db),2)
+            now=before,db_path=self.db),0)
         due=datetime(2026,11,7,0,10,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=due,db_path=self.db),2)
+            now=due,db_path=self.db),4)
         with admin_database.connect(self.db) as conn:
             row=conn.execute("SELECT period_start_utc,period_end_utc FROM performance_reports WHERE period_type='weekly' LIMIT 1").fetchone()
         start=datetime.fromisoformat(row["period_start_utc"]).astimezone(report_scheduler.SAUDI)
@@ -73,9 +73,9 @@ class ReportSchedulerTests(unittest.TestCase):
 
     def test_monthly_report_waits_until_first_day_at_0010(self):
         before=datetime(2026,11,1,0,9,tzinfo=report_scheduler.SAUDI)
-        # The daily report is already due at 00:10; monthly is not due yet.
+        # Before 00:10, neither daily nor monthly reports are due.
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=before,db_path=self.db),2)
+            now=before,db_path=self.db),0)
         due=datetime(2026,11,1,0,10,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
             now=due,db_path=self.db),2)
