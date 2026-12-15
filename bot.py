@@ -767,6 +767,7 @@ async def check_active_trade(app, price):
 
             message = (
                 "🛑 تم الوصول إلى وقف الخسارة الأصلي SL\n"
+                "❌ النتيجة: خسارة -100 نقطة\n"
                 f"السعر الحالي: {price:.2f}"
             )
 
@@ -777,9 +778,11 @@ async def check_active_trade(app, price):
 
         else:
 
+            protected_points = 100 if trade["protection_stage"] >= 1 else 0
             message = (
                 "🛡️ تم إغلاق متابعة الصفقة عند مستوى الحماية.\n"
                 "الصفقة حققت أهدافاً سابقة وتمت حماية أرباحها.\n"
+                f"النتيجة: ربح +{protected_points} نقطة\n"
                 f"مستوى الحماية: {current_stop:.2f}\n"
                 f"السعر الحالي: {price:.2f}"
             )
@@ -822,6 +825,7 @@ async def check_active_trade(app, price):
         await send_trade_alert(
             app,
             "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\n"
+            f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\n"
             f"السعر الحالي: {price:.2f}"
         )
 
@@ -876,6 +880,7 @@ async def check_active_trade(app, price):
         await send_trade_alert(
             app,
             "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
+            "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\n"
             "اكتملت متابعة الصفقة بنجاح."
         )
 
