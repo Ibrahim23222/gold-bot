@@ -617,3 +617,71 @@ class BotPersistenceFailureTests(unittest.TestCase):
             asyncio.run(bot.process_price(older, None))
         monitor.assert_awaited_once_with(None, 2000.0)
         self.assertEqual(bot.current_candle, before)
+
+
+class PublicResultForwardingTests(BotPersistenceFailureTests):
+    def test_unpublished_public_entry_forwards_exact_vip_result_once(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2001.0,
+            "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0,
+            "current_stop": 1991.0,
+            "targets": [2011.0, 2016.0, 2021.0],
+            "next_target": 0,
+            "protection_stage": 0,
+            "message_ids": {str(bot.VIP_CHANNEL): 101},
+        }
+        app = SimpleNamespace(bot=SimpleNamespace(
+            send_message=mock.AsyncMock(return_value=SimpleNamespace(message_id=501)),
+            forward_message=mock.AsyncMock(return_value=SimpleNamespace(message_id=601)),
+        ))
+        asyncio.run(bot.send_trade_alert(app, "TP1 reached"))
+        asyncio.run(bot.send_trade_alert(app, "TP1 reached"))
+        app.bot.send_message.assert_awaited_once()
+        app.bot.send_message.assert_awaited_with(
+            chat_id=bot.VIP_CHANNEL,
+            text="TP1 reached",
+            reply_parameters=mock.ANY,
+        )
+        app.bot.forward_message.assert_awaited_once_with(
+            chat_id=bot.PUBLIC_CHANNEL,
+            from_chat_id=bot.VIP_CHANNEL,
+            message_id=501,
+        )
+        event = next(iter(bot.active_trade["public_forward_events"].values()))
+        self.assertEqual(event["status"], "completed")
+        self.assertEqual(event["public_forward_message_id"], 601)
+
+    def test_published_public_entry_keeps_existing_reply_delivery(self):
+        bot.active_trade = {
+            "message_ids": {
+                str(bot.VIP_CHANNEL): 101,
+                str(bot.PUBLIC_CHANNEL): 202,
+            }
+        }
+        app = SimpleNamespace(bot=SimpleNamespace(
+            send_message=mock.AsyncMock(),
+            forward_message=mock.AsyncMock(),
+        ))
+        asyncio.run(bot.send_trade_alert(app, "TP2 reached"))
+        self.assertEqual(app.bot.send_message.await_count, 2)
+        app.bot.forward_message.assert_not_awaited()
+
+    def test_interrupted_forward_state_blocks_startup(self):
+        bot.active_trade = {
+            "direction": "BUY",
+            "entry": 2001.0,
+            "entry_zone": [2000.0, 2002.0],
+            "stop_loss": 1991.0,
+            "current_stop": 1991.0,
+            "targets": [2011.0, 2016.0, 2021.0],
+            "next_target": 0,
+            "protection_stage": 0,
+            "message_ids": {str(bot.VIP_CHANNEL): 101},
+            "public_forward_events": {"event": {"status": "in_flight"}},
+        }
+        bot.save_state()
+        bot.active_trade = None
+        with self.assertRaisesRegex(RuntimeError, "unresolved public result forward"):
+            bot.load_state()
