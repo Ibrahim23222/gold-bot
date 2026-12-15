@@ -61,9 +61,9 @@ class PerformanceReportTests(unittest.TestCase):
         vip=performance_reports.aggregate_report(channel_type="vip",period_type="daily",now=now,db_path=self.db)
         public=performance_reports.aggregate_report(channel_type="public",period_type="daily",now=now,db_path=self.db)
         self.assertEqual((vip["total_trades"],vip["winning_trades"],vip["losing_trades"]),(2,1,1))
-        self.assertEqual(vip["profit_points"],0)
+        self.assertEqual(vip["profit_points"],100)
         self.assertEqual(vip["loss_points"],100)
-        self.assertEqual(vip["net_points"],-100)
+        self.assertEqual(vip["net_points"],0)
         self.assertEqual(public["total_trades"],1)
         self.assertEqual(public["profit_points"],150)
         self.assertEqual(public["net_points"],150)
@@ -78,8 +78,8 @@ class PerformanceReportTests(unittest.TestCase):
             channel_type="vip",period_type="daily",
             now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
         self.assertEqual(report["winning_trades"],3)
-        self.assertEqual(report["profit_points"],350)
-        self.assertEqual(report["net_points"],350)
+        self.assertEqual(report["profit_points"],450)
+        self.assertEqual(report["net_points"],450)
 
     def test_public_report_counts_result_without_public_entry_publication(self):
         trade=trade_ledger.create_trade(
@@ -182,7 +182,7 @@ class PerformanceReportTests(unittest.TestCase):
             "2026-12-14T10:06:00+00:00",
         ]
         cases = [
-            ("tp1-be-zero", "TP1_BE", 0),
+            ("tp1-reached-protected-at-entry", "TP1_BE", 0),
             ("one-dollar", "EARLY_EXIT", 1),
             ("five-dollars", "TP2", 5),
             ("ten-dollars", "TP2", 10),
@@ -198,9 +198,9 @@ class PerformanceReportTests(unittest.TestCase):
             "winning_trades": 6,
             "losing_trades": 1,
             "breakeven_trades": 0,
-            "profit_points": 510,
+            "profit_points": 610,
             "loss_points": 100,
-            "net_points": 410,
+            "net_points": 510,
         }
         now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
         for period in ("daily", "weekly", "monthly"):
