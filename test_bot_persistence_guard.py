@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import logging
+import os
 import json
 import sys
 import tempfile
@@ -61,6 +62,9 @@ bot = import_bot_with_telegram_stubs()
 class BotPersistenceFailureTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.old_admin_db_path = os.environ.get("GOLD_AI_ADMIN_DB_PATH")
+        os.environ["GOLD_AI_ADMIN_DB_PATH"] = str(Path(self.tmp.name) / "admin.sqlite3")
+        bot.bot_performance_bridge.initialize()
         self.state_path = Path(self.tmp.name) / "gold_ai_state.json"
         self.old_state_file = bot.STATE_FILE
         self.old_guard = bot.PERSISTENCE_GUARD
@@ -95,6 +99,10 @@ class BotPersistenceFailureTests(unittest.TestCase):
         bot.current_candle = self.old_current_candle
         bot.MARKET_CANDLE_BUILDER = self.old_market_builder
         bot.MARKET_GAP_GUARD = self.old_market_gap_guard
+        if self.old_admin_db_path is None:
+            os.environ.pop("GOLD_AI_ADMIN_DB_PATH", None)
+        else:
+            os.environ["GOLD_AI_ADMIN_DB_PATH"] = self.old_admin_db_path
         self.tmp.cleanup()
         sys.modules.pop("bot", None)
 
@@ -396,7 +404,7 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 with mock.patch.object(bot.asyncio, "create_task") as create_task:
                     asyncio.run(bot.post_init(app))
         notice.assert_not_awaited()
-        create_task.assert_called_once()
+        self.assertEqual(create_task.call_count, 2)
 
     def test_post_init_sends_channel_notice_only_when_explicitly_enabled(self):
         app = types.SimpleNamespace(bot_data={})
