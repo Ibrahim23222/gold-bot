@@ -9,6 +9,7 @@ import urllib.request
 from datetime import datetime, timezone, timedelta, date
 
 from telegram import Update, ReplyParameters
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -569,10 +570,8 @@ async def send_trade_alert(app, message):
     )
 
     # Both channels receive every trade result.
-    # If a channel received the entry signal,
-    # the result is sent as a reply to that signal.
-    # Otherwise, the result is sent as a new message.
-
+    # If Telegram rejects reply metadata, retry once as a standalone
+    # message so a bad reply reference does not block trade finalization.
     channels = (VIP_CHANNEL, PUBLIC_CHANNEL)
 
     for channel in channels:
@@ -585,24 +584,38 @@ async def send_trade_alert(app, message):
         try:
 
             if original_message_id is not None:
-
-                await app.bot.send_message(
-                    chat_id=channel,
-                    text=message,
-                    reply_parameters=ReplyParameters(
-                        message_id=original_message_id
+                try:
+                    await app.bot.send_message(
+                        chat_id=channel,
+                        text=message,
+                        reply_parameters=ReplyParameters(
+                            message_id=original_message_id
+                        )
                     )
-                )
-
+                except BadRequest as exc:
+                    logging.warning(
+                        "Telegram rejected trade-result reply to %s; "
+                        "retrying as standalone message; error=%s",
+                        channel,
+                        exc
+                    )
+                    await app.bot.send_message(
+                        chat_id=channel,
+                        text=message
+                    )
             else:
-
                 await app.bot.send_message(
                     chat_id=channel,
                     text=message
                 )
 
-        except Exception:
+        except BadRequest:
+            logging.exception(
+                "Telegram rejected standalone trade result to %s",
+                channel
+            )
 
+        except Exception:
             logging.exception(
                 "Trade result delivery failed to %s",
                 channel
