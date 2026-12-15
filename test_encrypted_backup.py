@@ -2,6 +2,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import admin_database
@@ -65,6 +66,24 @@ class EncryptedBackupTests(unittest.TestCase):
             encrypted_backup._load_key("not-a-valid-key")
         with self.assertRaises(ValueError):
             encrypted_backup._load_key("YQ==")
+
+    def test_create_does_not_overwrite_existing_encrypted_backup(self):
+        backup_dir = self.root / "backups"
+        backup_dir.mkdir()
+        destination = backup_dir / "fixed.sqlite3.aesgcm"
+        destination.write_bytes(b"keep-existing")
+
+        def fake_create_backup(*, source_path, backup_dir, keep):
+            staged = Path(backup_dir) / "fixed.sqlite3"
+            staged.write_bytes(b"temporary database bytes")
+            return {"path": str(staged), "schema_version": 14}
+
+        with patch("encrypted_backup.database_backup.create_backup", side_effect=fake_create_backup):
+            with self.assertRaises(FileExistsError):
+                encrypted_backup.create_encrypted_backup(
+                    source_path=self.source, backup_dir=str(backup_dir), key=self.key
+                )
+        self.assertEqual(destination.read_bytes(), b"keep-existing")
 
     def test_restore_does_not_overwrite_without_explicit_flag(self):
         backup = encrypted_backup.create_encrypted_backup(
