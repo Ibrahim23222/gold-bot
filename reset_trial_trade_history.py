@@ -1,9 +1,10 @@
-"""Owner-confirmed reset of GOLD AI ELITE trial trade history.
+"""Owner-confirmed reset of GOLD AI ELITE trial runtime state.
 
-This utility is deliberately separate from bot startup. It never runs automatically.
+This utility is deliberately separate from bot startup and never runs automatically.
 It backs up the JSON state, failure marker (if present), and SQLite database before
-clearing only trade/performance records. Payment, customer, subscription, VIP,
-admin, and audit records are preserved.
+making changes. Open experimental trades are marked cancelled for maintenance;
+closed trade history, trade events, and performance reports are preserved.
+Customer, payment, subscription, VIP, admin, and audit records are untouched.
 """
 from __future__ import annotations
 
@@ -14,26 +15,12 @@ import sqlite3
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
 
 import admin_database
 from state_persistence import atomic_write_json
 
 CONFIRMATION = "RESET_GOLD_AI_TRIAL_TRADE_HISTORY"
 DEFAULT_STATE_PATH = Path("/data/gold_ai_state.json")
-
-# Child tables first. The SQLite database itself is never deleted.
-TRADE_TABLES_DELETE_ORDER = (
-    "trade_notifications",
-    "trade_forward_events",
-    "trade_runtime_state",
-    "trade_events",
-    "trade_publications",
-    "performance_report_deliveries",
-    "performance_reports",
-    "trades",
-    "bot_runtime_state",
-)
 
 
 def _require_regular_file(path: Path) -> bool:
@@ -69,35 +56,82 @@ def _backup_sqlite(source_path: Path, destination_path: Path) -> bool:
     return True
 
 
-def _delete_trial_rows(db_path: Path) -> dict[str, int]:
+def _cancel_open_experimental_trades(db_path: Path) -> dict:
+    """Cancel open trades only; preserve all historical trade/report records."""
     connection = sqlite3.connect(str(db_path), timeout=30)
     connection.execute("PRAGMA foreign_keys = ON")
-    removed: dict[str, int] = {}
     try:
         connection.execute("BEGIN IMMEDIATE")
-        existing = {
+        tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
-        for table in TRADE_TABLES_DELETE_ORDER:
-            if table not in existing:
-                continue
-            cursor = connection.execute(f'DELETE FROM "{table}"')
-            removed[table] = max(cursor.rowcount, 0)
+        if "trades" not in tables:
+            connection.commit()
+            return {"cancelled_trade_ids": [], "cancelled_count": 0}
+
+        open_rows = connection.execute(
+            "SELECT id FROM trades WHERE status='open' ORDER BY id"
+        ).fetchall()
+        trade_ids = [int(row[0]) for row in open_rows]
+        if not trade_ids:
+            connection.commit()
+            return {"cancelled_trade_ids": [], "cancelled_count": 0}
+
+        now = datetime.now(timezone.utc).isoformat()
+        placeholders = ",".join("?" for _ in trade_ids)
+        connection.execute(
+            f"""UPDATE trades
+                SET status='cancelled_maintenance',
+                    final_outcome='CANCELLED_MAINTENANCE',
+                    closed_at_utc=?,
+                    close_reason='Cancelled during owner-approved trial reset'
+                WHERE id IN ({placeholders}) AND status='open'""",
+            [now, *trade_ids],
+        )
+
+        # Remove only live runtime tracking for the cancelled trades. Keep the
+        # trade rows, event history, publications, reports, and delivery history.
+        if "trade_runtime_state" in tables:
+            connection.execute(
+                f"DELETE FROM trade_runtime_state WHERE trade_id IN ({placeholders})",
+                trade_ids,
+            )
+
+        # Prevent queued, not-yet-sent trade notifications from publishing stale
+        # updates after cancellation. Already-sent and uncertain deliveries remain.
+        if "trade_notifications" in tables:
+            columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(trade_notifications)"
+                )
+            }
+            if {"trade_id", "status"}.issubset(columns):
+                assignments = ["status='dead'"]
+                if "last_error" in columns:
+                    assignments.append(
+                        "last_error='Suppressed because the experimental trade was cancelled'"
+                    )
+                connection.execute(
+                    f"""UPDATE trade_notifications
+                        SET {", ".join(assignments)}
+                        WHERE trade_id IN ({placeholders})
+                          AND status IN ('pending','sending','retryable')""",
+                    trade_ids,
+                )
 
         violations = connection.execute("PRAGMA foreign_key_check").fetchall()
         if violations:
             raise RuntimeError(
-                "Foreign-key validation failed after trial trade cleanup; transaction rolled back."
+                "Foreign-key validation failed after maintenance cancellation; "
+                "transaction rolled back."
             )
-        remaining = connection.execute(
-            "SELECT COUNT(*) FROM trades"
-        ).fetchone()[0] if "trades" in existing else 0
-        if remaining:
-            raise RuntimeError("Trade rows remain after cleanup; transaction rolled back.")
         connection.commit()
-        return removed
+        return {
+            "cancelled_trade_ids": trade_ids,
+            "cancelled_count": len(trade_ids),
+        }
     except Exception:
         connection.rollback()
         raise
@@ -112,7 +146,7 @@ def reset_trial_trade_history(
     backup_root: Path | None = None,
     confirmation: str,
 ) -> dict:
-    """Back up current state, then clear trade-only state after explicit confirmation."""
+    """Back up current state, cancel open trial trades, and reset runtime state."""
     if confirmation != CONFIRMATION:
         raise PermissionError("Exact owner confirmation is required; nothing was changed.")
 
@@ -121,7 +155,6 @@ def reset_trial_trade_history(
     db_path = Path(db_path or admin_database.get_db_path())
     backup_root = Path(backup_root or state_path.parent / "gold_ai_trial_reset_backups")
 
-    # Reject symlinks/non-files before copying or opening any target.
     _require_regular_file(state_path)
     _require_regular_file(marker_path)
     _require_regular_file(db_path)
@@ -132,7 +165,7 @@ def reset_trial_trade_history(
     backup_dir = backup_root / f"before_reset_{stamp}"
     backup_dir.mkdir(mode=0o700)
 
-    # All backups complete before the first destructive operation.
+    # Complete all available backups before the first state/database change.
     backed_up = {
         "state": _backup_file(state_path, backup_dir / "gold_ai_state.json.bak"),
         "failure_marker": _backup_file(
@@ -141,12 +174,12 @@ def reset_trial_trade_history(
         "database": _backup_sqlite(db_path, backup_dir / "gold_ai_admin.sqlite3.bak"),
     }
 
-    removed: dict[str, int] = {}
+    cancelled = {"cancelled_trade_ids": [], "cancelled_count": 0}
     if db_path.exists():
-        removed = _delete_trial_rows(db_path)
+        cancelled = _cancel_open_experimental_trades(db_path)
 
     # Write a valid empty state (not a missing state file), then clear the
-    # failure marker last. If any earlier step fails, startup remains blocked.
+    # failure marker last. If an earlier step fails, startup remains blocked.
     atomic_write_json(str(state_path), {
         "active_trade": None,
         "last_signal_candle": None,
@@ -160,15 +193,16 @@ def reset_trial_trade_history(
     return {
         "backup_directory": str(backup_dir),
         "backed_up": backed_up,
-        "removed_rows": removed,
+        "cancelled_trades": cancelled,
         "state_reset": True,
         "failure_marker_cleared": True,
+        "historical_trades_and_reports_preserved": True,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Back up and clear GOLD AI ELITE trial trade history only."
+        description="Back up runtime state and cancel open GOLD AI ELITE trial trades."
     )
     parser.add_argument(
         "--confirm",
@@ -177,10 +211,11 @@ def main() -> int:
     )
     args = parser.parse_args()
     result = reset_trial_trade_history(confirmation=args.confirm)
-    print("Trial trade-history reset completed.")
+    print("Trial runtime-state reset completed.")
     print(f"Backup directory: {result['backup_directory']}")
     print(f"Backup status: {result['backed_up']}")
-    print(f"Removed rows by table: {result['removed_rows']}")
+    print(f"Cancelled open trades: {result['cancelled_trades']['cancelled_count']}")
+    print("Closed trade history, trade events, and performance reports were preserved.")
     print("Customer, payment, subscription, VIP, admin, and audit data were preserved.")
     return 0
 
