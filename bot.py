@@ -1036,7 +1036,7 @@ async def monitor_market_data(app):
 
         except Exception as exc:
 
-            logging.error(
+            logging.exception(
                 "Market data error; error_type=%s",
                 type(exc).__name__
             )
