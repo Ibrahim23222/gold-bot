@@ -245,5 +245,21 @@ class EncryptedBackupTests(unittest.TestCase):
             )
 
 
+    def test_version_two_rejects_empty_key_material_even_if_legacy_env_exists(self):
+        backup = encrypted_backup.create_encrypted_backup(
+            source_path=self.source,
+            backup_dir=str(self.root / "versioned"),
+            key=self.key,
+            key_id="key-2026-01",
+        )
+        with patch.dict(os.environ, {encrypted_backup.KEY_ENV: self.key}):
+            with self.assertRaisesRegex(ValueError, "key material is unavailable"):
+                encrypted_backup.restore_encrypted_backup(
+                    backup_path=backup["path"],
+                    target_path=str(self.root / "empty-key.sqlite3"),
+                    keyring={"key-2026-01": None},
+                )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
