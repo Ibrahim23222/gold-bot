@@ -156,6 +156,32 @@ def is_active_owner(telegram_id: int) -> bool:
         return row is not None
 
 
+def assert_active_trade_reconciles(active_trade: Optional[dict]) -> None:
+    """Block startup if JSON active-trade state and durable ledger disagree."""
+    with admin_database.connect() as conn:
+        open_rows = conn.execute(
+            "SELECT id FROM trades WHERE status='open' ORDER BY id"
+        ).fetchall()
+    open_ids = [int(row["id"]) for row in open_rows]
+
+    if active_trade is None:
+        if open_ids:
+            raise RuntimeError(
+                "Startup blocked: open performance-ledger trades have no active JSON trade."
+            )
+        return
+
+    ledger_id = active_trade.get("ledger_trade_id")
+    if type(ledger_id) is not int or ledger_id <= 0:
+        raise RuntimeError(
+            "Startup blocked: active JSON trade has no verified performance-ledger reference."
+        )
+    if open_ids != [ledger_id]:
+        raise RuntimeError(
+            "Startup blocked: active JSON trade and open performance-ledger trades do not match."
+        )
+
+
 def trade_status(trade_id: int) -> Optional[dict]:
     with admin_database.connect() as conn:
         row = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
