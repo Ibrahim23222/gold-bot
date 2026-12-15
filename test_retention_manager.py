@@ -329,6 +329,54 @@ class RetentionManagerTests(unittest.TestCase):
         self.assertNotIn(7004, plan["minimize_customer_profile_ids"])
         self.assertNotIn(7005, plan["minimize_customer_profile_ids"])
 
+    def test_expired_vip_invite_urls_clear_only_after_resolved_expiry_and_no_hold(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id) VALUES(7101),(7102)")
+            conn.execute(
+                "INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) "
+                "VALUES(7101,'monthly','2025-01-01T00:00:00+00:00','2025-02-01T00:00:00+00:00','expired'),"
+                "(7102,'monthly','2025-01-01T00:00:00+00:00','2025-02-01T00:00:00+00:00','expired')"
+            )
+            conn.execute(
+                "INSERT INTO vip_memberships(telegram_id,subscription_id,invite_link,"
+                "invite_expires_at_utc,status) VALUES"
+                "(7101,1,'https://t.me/+expired1','2026-12-01T00:00:00+00:00','joined'),"
+                "(7102,2,'https://t.me/+held','2026-12-01T00:00:00+00:00','removed')"
+            )
+            conn.execute(
+                "INSERT INTO vip_membership_actions(action_key,subscription_id,telegram_id,"
+                "action_type,status,invite_link,invite_expires_at_utc,completed_at_utc) "
+                "VALUES('vip:7101:done',1,7101,'create_invite','done',"
+                "'https://t.me/+action','2026-12-01T00:00:00+00:00','2026-12-01T00:00:00+00:00'),"
+                "('vip:7102:uncertain',2,7102,'create_invite','uncertain',"
+                "'https://t.me/+uncertain','2026-12-01T00:00:00+00:00',NULL)"
+            )
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="vip_membership", scope_id=7102,
+            reason_code="investigation", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertIn(7101, plan["clear_expired_vip_membership_invite_ids"])
+        self.assertNotIn(7102, plan["clear_expired_vip_membership_invite_ids"])
+        self.assertEqual(plan["clear_expired_vip_action_invite_ids"], [1])
+        result = retention_manager.apply_test_retention(
+            db_path=self.db, environment="test",
+            confirmation=retention_manager.APPLY_CONFIRMATION, now=self.now,
+        )
+        self.assertEqual(result["expired_vip_invite_urls_cleared"], 2)
+        with admin_database.connect(self.db) as conn:
+            memberships = conn.execute(
+                "SELECT telegram_id,invite_link FROM vip_memberships ORDER BY telegram_id"
+            ).fetchall()
+            actions = conn.execute(
+                "SELECT status,invite_link FROM vip_membership_actions ORDER BY id"
+            ).fetchall()
+        self.assertIsNone(memberships[0]["invite_link"])
+        self.assertEqual(memberships[1]["invite_link"],"https://t.me/+held")
+        self.assertIsNone(actions[0]["invite_link"])
+        self.assertEqual(actions[1]["status"],"uncertain")
+        self.assertEqual(actions[1]["invite_link"],"https://t.me/+uncertain")
+
     def test_production_path_and_missing_confirmation_are_blocked(self):
         with self.assertRaises(PermissionError):
             retention_manager.apply_test_retention(
