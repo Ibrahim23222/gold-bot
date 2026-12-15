@@ -51,7 +51,11 @@ async def main() -> int:
 
             for update in updates:
                 offset = update.update_id + 1
-                if update.effective_date is None or int(update.effective_date.timestamp()) < started_at:
+                effective_message = update.effective_message
+                if (
+                    effective_message is None
+                    or int(effective_message.date.timestamp()) < started_at
+                ):
                     continue
 
                 message = update.message
