@@ -67,7 +67,6 @@ def create_encrypted_backup(*, backup_dir: str, source_path: str | None = None,
         payload = plain_path.read_bytes()
         nonce = secrets.token_bytes(NONCE_BYTES)
         ciphertext = AESGCM(key_bytes).encrypt(nonce, payload, MAGIC)
-        stamp = plain_path.stem.rsplit("_", 1)[-1]
         destination = directory / f"{plain_path.stem}.sqlite3.aesgcm"
         envelope = MAGIC + nonce + ciphertext
         fd, temp_name = tempfile.mkstemp(prefix=".gae-encrypted-", suffix=".tmp", dir=str(directory))
