@@ -49,7 +49,7 @@ def record_signal(result: dict, candle_time: str) -> int:
     return trade_id
 
 
-def record_publication(trade_id: int, channel_type: str, message_id: int) -> None:
+def record_publication(trade_id: int, channel_type: str, message_id: int, message_text: str) -> None:
     trade_ledger.mark_published(
         trade_id=trade_id, channel_type=channel_type,
         entry_message_id=message_id,
@@ -65,7 +65,7 @@ def record_publication(trade_id: int, channel_type: str, message_id: int) -> Non
         channel_type=channel_type,
         notification_type="entry",
         event_key=f"trade:{trade_id}:entry:{channel_type}",
-        message_text="",
+        message_text=message_text,
         message_id=message_id,
     )
 
@@ -102,6 +102,14 @@ def record_notification_sent(*, trade_id: int, channel_type: str,
         if actual != expected or row["status"] != "sent":
             raise ValueError("Recorded Telegram delivery conflicts with existing ledger data")
         return dict(row)
+
+
+def record_event(*, trade_id: int, event_key: str, event_type: str,
+                 price: float, points: float) -> None:
+    trade_ledger.add_trade_event(
+        trade_id=trade_id, event_key=event_key, event_type=event_type,
+        price=price, points=points,
+    )
 
 
 def record_update(*, trade_id: int, event_key: str, event_type: str,
