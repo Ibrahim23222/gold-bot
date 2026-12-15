@@ -3,7 +3,7 @@ Independent module; no Telegram, TRON, or live-bot connection.
 Blockchain verification is supplied by a trusted external integration.
 """
 from __future__ import annotations
-import json, re, sqlite3, hashlib, hmac, os, secrets
+import json, re, sqlite3, hashlib, hmac, os, secrets, unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
@@ -75,6 +75,17 @@ def bounded_text(value: Any, field_name: str, max_length: int, *, required: bool
     if (required and not result) or len(result) > max_length:
         raise ValueError(f"Invalid {field_name} length.")
     return result
+
+def optional_profile_text(value: Any, field_name: str, max_length: int = 64) -> Optional[str]:
+    """Validate optional Telegram profile fields before storing customer data."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be text or None.")
+    result = value.strip()
+    if len(result) > max_length or any(unicodedata.category(ch) == "Cc" for ch in result):
+        raise ValueError(f"Invalid {field_name} value.")
+    return result or None
 
 # ----------------------------- time/validation -----------------------------
 def utc_now(): return datetime.now(timezone.utc)
@@ -227,11 +238,15 @@ def deactivate_admin(owner_telegram_id,target_admin_telegram_id):
 
 # ----------------------------- users ----------------------------------------
 def add_or_update_user(telegram_id,username=None,first_name=None,last_name=None):
+    uid = positive_int(telegram_id, "Telegram ID")
+    username = optional_profile_text(username, "username", 64)
+    first_name = optional_profile_text(first_name, "first_name", 64)
+    last_name = optional_profile_text(last_name, "last_name", 64)
     now=utc_now_string()
     with db_session() as c:
         c.execute("""INSERT INTO users(telegram_id,username,first_name,last_name,created_at,updated_at,is_blocked) VALUES(?,?,?,?,?,?,0)
         ON CONFLICT(telegram_id) DO UPDATE SET username=COALESCE(excluded.username,users.username),first_name=COALESCE(excluded.first_name,users.first_name),last_name=COALESCE(excluded.last_name,users.last_name),updated_at=excluded.updated_at""",
-        (positive_int(telegram_id, "Telegram ID"),username,first_name,last_name,now,now))
+        (uid,username,first_name,last_name,now,now))
     return True
 def list_users(admin_telegram_id,limit=100,offset=0):
     """List the bounded user profile projection for owner/admin roles only."""
