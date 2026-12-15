@@ -247,6 +247,19 @@ def _build_plan(conn, instant: datetime) -> dict:
         if not active_subscription and not unresolved_payment and not unresolved_vip:
             profile_candidates.append(user_id)
 
+    # Expired/exhausted discount codes are deactivated, never deleted;
+    # redemption/payment rows and their FK history remain intact.
+    discount_codes_to_deactivate = []
+    for row in conn.execute(
+        "SELECT id FROM discount_codes WHERE is_active=1 "
+        "AND ((ends_at_utc IS NOT NULL AND ends_at_utc<=?) "
+        "OR (max_uses IS NOT NULL AND uses_count>=max_uses)) ORDER BY id",
+        (_iso(instant),),
+    ).fetchall():
+        code_id = int(row["id"])
+        if not _is_held(conn, "discount_code", code_id):
+            discount_codes_to_deactivate.append(code_id)
+
     # Expired Telegram invite URLs are bearer credentials. Clear only local
     # copies after Telegram's explicit expiry time, and only after the
     # membership/action is in a resolved state. Never call Telegram here.
@@ -307,6 +320,8 @@ def _build_plan(conn, instant: datetime) -> dict:
         "payment_requests_retained_pending_references": payment_review_blocked_by_references,
         "payment_request_review_only": "no payment request is deleted or anonymized by this plan",
         "minimize_customer_profile_ids": profile_candidates,
+        "deactivate_discount_code_ids": discount_codes_to_deactivate,
+        "discount_code_action": "deactivate expired/exhausted codes only; preserve all redemptions and payment references",
         "clear_expired_vip_membership_invite_ids": expired_membership_invites,
         "clear_expired_vip_action_invite_ids": expired_vip_action_invites,
         "vip_invite_action": "clear only expired local bearer URLs; no Telegram API call and no membership deletion",
@@ -333,6 +348,7 @@ def plan_retention(*, db_path: str, now: Optional[datetime] = None) -> dict:
             "no_txid_payment_requests_for_owner_review": len(plan["no_txid_payment_request_review_ids"]),
             "payment_requests_blocked_by_references": len(plan["payment_requests_retained_pending_references"]),
             "customer_profiles_for_minimization": len(plan["minimize_customer_profile_ids"]),
+            "discount_codes_to_deactivate": len(plan["deactivate_discount_code_ids"]),
             "expired_vip_membership_invites_to_clear": len(plan["clear_expired_vip_membership_invite_ids"]),
             "expired_vip_action_invites_to_clear": len(plan["clear_expired_vip_action_invite_ids"]),
         }
@@ -431,6 +447,18 @@ def apply_test_retention(*, db_path: str, environment: str,
             )
             minimized_profiles += cur.rowcount
 
+        deactivated_discount_codes = 0
+        for code_id in plan["deactivate_discount_code_ids"]:
+            if _is_held(conn, "discount_code", code_id):
+                continue
+            cur = conn.execute(
+                "UPDATE discount_codes SET is_active=0 WHERE id=? AND is_active=1 "
+                "AND ((ends_at_utc IS NOT NULL AND ends_at_utc<=?) "
+                "OR (max_uses IS NOT NULL AND uses_count>=max_uses))",
+                (code_id, _iso(instant)),
+            )
+            deactivated_discount_codes += cur.rowcount
+
         cleared_vip_invites = 0
         for telegram_id in plan["clear_expired_vip_membership_invite_ids"]:
             if _is_held(conn, "vip_membership", telegram_id):
@@ -485,6 +513,7 @@ def apply_test_retention(*, db_path: str, environment: str,
             "closed_trades_deleted": deleted_trades,
             "customer_profiles_minimized": minimized_profiles,
             "expired_vip_invite_urls_cleared": cleared_vip_invites,
+            "discount_codes_deactivated": deactivated_discount_codes,
         }
         conn.execute(
             "INSERT INTO retention_runs(mode,started_at_utc,finished_at_utc,summary_json) "
