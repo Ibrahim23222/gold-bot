@@ -64,7 +64,8 @@ class AmbiguousTelegramDeliveryTests(unittest.TestCase):
         self.assertEqual(sender.await_count, 1)
         self.assertTrue(bot.PERSISTENCE_GUARD.failed)
         self.assertTrue(failure_marker_path(bot.STATE_FILE).exists())
-        self.assertIsNone(bot.active_trade)
+        self.assertIsNotNone(bot.active_trade)
+        self.assertEqual(bot.active_trade["entry_delivery_status"], "pending")
 
     def test_signal_log_does_not_expose_channel_or_message_ids(self):
         sender = mock.AsyncMock(side_effect=[
