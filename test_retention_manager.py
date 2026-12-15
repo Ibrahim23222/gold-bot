@@ -421,6 +421,22 @@ class RetentionManagerTests(unittest.TestCase):
             )
 
 
+    def test_linked_referral_code_hold_blocks_profile_minimization(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id,created_at) VALUES(7202,'2025-01-01T00:00:00+00:00')")
+            conn.execute(
+                "INSERT INTO referral_codes(referrer_telegram_id,code,is_active) VALUES(7202,'REF7202',1)"
+            )
+            code_id = conn.execute(
+                "SELECT id FROM referral_codes WHERE referrer_telegram_id=7202"
+            ).fetchone()[0]
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="referral_code", scope_id=code_id,
+            reason_code="legal_request", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(7202, plan["minimize_customer_profile_ids"])
+
     def test_linked_subscription_and_vip_action_holds_block_profile_minimization(self):
         with admin_database.connect(self.db) as conn:
             conn.execute("INSERT INTO users(telegram_id,created_at) VALUES(7201,'2025-01-01T00:00:00+00:00')")
