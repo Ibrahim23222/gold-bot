@@ -18,10 +18,9 @@ UTC = timezone.utc
 PERIODS = {"daily", "weekly", "monthly"}
 WIN_OUTCOMES = {"TP1_BE", "TP2", "TP3"}
 
-# XAUUSD reporting convention: each $1.00 of gold P/L equals 10 points.
-DOLLAR_TO_POINTS = 10
-# TP1 followed by protection/breakeven is counted as a +$10 target win.
-TP1_PROTECTED_POINTS = 100
+# Ledger trades.points is a legacy-named field that stores realized XAUUSD
+# price P/L in dollars (not report points). Convert $1.00 to 10 gold points.
+DOLLAR_TO_GOLD_POINTS = 10
 
 
 def period_bounds(period_type: str, now: Optional[datetime] = None) -> tuple[datetime, datetime]:
@@ -73,40 +72,42 @@ def aggregate_report(*, channel_type: str, period_type: str,
     total = wins = losses = breakeven = profit = loss = net = 0.0
     for row in rows:
         outcome = row["final_outcome"]
-        dollar_pnl = float(row["points"] or 0)
-        if not math.isfinite(dollar_pnl):
+        # The legacy database column is named "points", but ledger writers
+        # store realized dollar P/L here. Keep that unit explicit at this boundary.
+        realized_pnl_usd = float(row["points"] or 0)
+        if not math.isfinite(realized_pnl_usd):
             raise ValueError("Non-finite dollar P/L found in trade ledger")
         # Validate the stored dollar result before converting it to report points.
-        if outcome in {"TP1_BE", "TP2", "TP3"} and dollar_pnl < 0:
+        if outcome in {"TP1_BE", "TP2", "TP3"} and realized_pnl_usd < 0:
             raise ValueError(f"Winning outcome has negative dollar P/L for trade {row['id']}")
-        if outcome in {"TP2", "TP3"} and dollar_pnl <= 0:
+        if outcome in {"TP2", "TP3"} and realized_pnl_usd <= 0:
             raise ValueError(f"Target outcome has non-positive dollar P/L for trade {row['id']}")
-        if outcome == "SL" and dollar_pnl > 0:
+        if outcome == "SL" and realized_pnl_usd > 0:
             raise ValueError(f"Stop-loss outcome has positive dollar P/L for trade {row['id']}")
-        if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and dollar_pnl <= 0:
+        if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and realized_pnl_usd <= 0:
             raise ValueError(f"Profit-protection outcome is not profitable for trade {row['id']}")
-        # TP1 + protection/BE is a fixed +100-point performance win,
-        # even when the actual exit is at breakeven ($0 realized P/L).
-        points = (TP1_PROTECTED_POINTS if outcome == "TP1_BE"
-                  else dollar_pnl * DOLLAR_TO_POINTS)
+        # Outcome classification and realized performance are separate:
+        # TP1_BE is a win for win-rate purposes, but a true breakeven exit
+        # contributes 0 realized points to profit/loss/net totals.
+        gold_points = realized_pnl_usd * DOLLAR_TO_GOLD_POINTS
         total += 1
-        net += points
-        profit += max(points, 0)
-        loss += abs(min(points, 0))
+        net += gold_points
+        profit += max(gold_points, 0)
+        loss += abs(min(gold_points, 0))
         if outcome in WIN_OUTCOMES:
             wins += 1
         elif outcome in {"SL"}:
             losses += 1
         elif outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION", "EARLY_EXIT"}:
-            if points > 0:
+            if gold_points > 0:
                 wins += 1
-            elif points < 0:
+            elif gold_points < 0:
                 losses += 1
             else:
                 breakeven += 1
-        elif points > 0:
+        elif gold_points > 0:
             wins += 1
-        elif points < 0:
+        elif gold_points < 0:
             losses += 1
         else:
             breakeven += 1
