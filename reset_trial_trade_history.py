@@ -174,6 +174,24 @@ def reset_trial_trade_history(
         "database": _backup_sqlite(db_path, backup_dir / "gold_ai_admin.sqlite3.bak"),
     }
 
+    # Never reset runtime state or mutate the ledger unless both required
+    # sources have been backed up successfully. The marker is optional.
+    if not backed_up["state"] or not backed_up["database"]:
+        raise RuntimeError(
+            "Required state/database backup is missing; nothing was reset. "
+            f"Backup status: {backed_up}"
+        )
+
+    # Verify the SQLite backup can be opened and is internally consistent
+    # before allowing any source database changes.
+    backup_db = sqlite3.connect(str(backup_dir / "gold_ai_admin.sqlite3.bak"))
+    try:
+        integrity = backup_db.execute("PRAGMA integrity_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise RuntimeError("SQLite backup integrity check failed; nothing was reset.")
+    finally:
+        backup_db.close()
+
     cancelled = {"cancelled_trade_ids": [], "cancelled_count": 0}
     if db_path.exists():
         cancelled = _cancel_open_experimental_trades(db_path)
