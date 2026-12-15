@@ -421,5 +421,35 @@ class RetentionManagerTests(unittest.TestCase):
             )
 
 
+    def test_linked_subscription_and_vip_action_holds_block_profile_minimization(self):
+        with admin_database.connect(self.db) as conn:
+            conn.execute("INSERT INTO users(telegram_id,created_at) VALUES(7201,'2025-01-01T00:00:00+00:00')")
+            conn.execute(
+                "INSERT INTO subscriptions(telegram_id,package_code,starts_at_utc,ends_at_utc,status) "
+                "VALUES(7201,'monthly','2025-01-01T00:00:00+00:00','2025-02-01T00:00:00+00:00','expired')"
+            )
+            subscription_id = conn.execute("SELECT id FROM subscriptions WHERE telegram_id=7201").fetchone()[0]
+            conn.execute(
+                "INSERT INTO vip_membership_actions(action_key,subscription_id,telegram_id,action_type,status) "
+                "VALUES('vip:7201:done',? ,7201,'create_invite','done')", (subscription_id,)
+            )
+            action_id = conn.execute("SELECT id FROM vip_membership_actions WHERE telegram_id=7201").fetchone()[0]
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="subscription", scope_id=subscription_id,
+            reason_code="dispute", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(7201, plan["minimize_customer_profile_ids"])
+        retention_manager.release_hold(
+            owner_telegram_id=111, hold_id=1, db_path=self.db, now=self.now,
+        )
+        retention_manager.add_hold(
+            owner_telegram_id=111, scope_type="vip_membership_action", scope_id=action_id,
+            reason_code="investigation", db_path=self.db, now=self.now,
+        )
+        plan = retention_manager.plan_retention(db_path=self.db, now=self.now)
+        self.assertNotIn(7201, plan["minimize_customer_profile_ids"])
+
+
 if __name__ == "__main__":
     unittest.main()
