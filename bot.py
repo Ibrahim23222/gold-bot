@@ -19,6 +19,7 @@ from telegram.ext import (
 
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 from analysis_engine import analyze_gold
+from biquote_history import fetch_biquote_ohlc_backfill
 from market_candles import MinuteCandleBuilder
 from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
@@ -266,10 +267,7 @@ def load_historical_candles():
             **values,
         })
 
-    historical.sort(
-        key=lambda candle: candle["time"]
-    )
-
+    historical.sort(key=lambda candle: candle["time"])
     closed_candle_count = len(historical)
     historical = historical[-200:]
 
@@ -280,8 +278,51 @@ def load_historical_candles():
             "required_closed_candles=200"
         )
 
-    # Keep the fail-closed continuity rule, but report enough bounded,
-    # non-sensitive timestamp diagnostics to identify provider defects.
+    # Repair only exact gaps using real, explicitly closed provider candles.
+    # The adapter rejects incomplete, duplicate, open, malformed, or oversized
+    # responses; no synthetic candle is ever created.
+    initial_times = [
+        datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
+        for candle in historical
+    ]
+    if len(initial_times) != len(set(initial_times)):
+        raise RuntimeError(
+            "BiQuote historical candles contain duplicate timestamps; "
+            "automatic gap backfill is not safe"
+        )
+
+    gap_ranges = [
+        (previous + timedelta(minutes=1), current)
+        for previous, current in zip(initial_times, initial_times[1:])
+        if current - previous > timedelta(minutes=1)
+    ]
+    backfilled_count = 0
+    for gap_start, gap_end in gap_ranges:
+        try:
+            backfill = fetch_biquote_ohlc_backfill(
+                gap_from_utc=gap_start.isoformat(),
+                gap_to_utc=gap_end.isoformat(),
+                symbol="XAUUSD",
+                timeout=20,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                "BiQuote historical gap backfill failed; incomplete history rejected"
+            ) from exc
+
+        historical.extend({
+            "time": candle["open_time_utc"],
+            "open": candle["open"],
+            "high": candle["high"],
+            "low": candle["low"],
+            "close": candle["close"],
+        } for candle in backfill)
+        backfilled_count += len(backfill)
+
+    historical.sort(key=lambda candle: candle["time"])
+    historical = historical[-200:]
+
+    # Re-validate the final exact 200-bar window after any backfill.
     parsed_times = [
         datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
         for candle in historical
@@ -296,9 +337,7 @@ def load_historical_candles():
         delta = current - previous
         if delta == timedelta(minutes=0):
             if len(duplicate_samples) < 5:
-                duplicate_samples.append(
-                    f"{previous.isoformat()}->{current.isoformat()}"
-                )
+                duplicate_samples.append(f"{previous.isoformat()}->{current.isoformat()}")
         elif delta == timedelta(minutes=1):
             continue
         elif delta > timedelta(minutes=1):
@@ -316,10 +355,11 @@ def load_historical_candles():
                     f"delta_seconds={int(delta.total_seconds())}"
                 )
 
-    if duplicate_count or gap_count or irregular_count:
+    if len(historical) != 200 or duplicate_count or gap_count or irregular_count:
         raise RuntimeError(
             "BiQuote historical candles are not unique and contiguous; "
-            f"received_bars={len(bars)} closed_candles={closed_candle_count} selected_candles={len(historical)} "
+            f"received_bars={len(bars)} closed_candles={closed_candle_count} "
+            f"selected_candles={len(historical)} backfilled_candles={backfilled_count} "
             f"duplicate_timestamps={duplicate_count} "
             f"duplicate_samples={duplicate_samples} "
             f"gap_intervals={gap_count} "
@@ -328,7 +368,26 @@ def load_historical_candles():
             f"irregular_samples={irregular_samples}"
         )
 
+    if backfilled_count:
+        logging.info(
+            "BiQuote historical gaps repaired with %s verified provider candles.",
+            backfilled_count,
+        )
+
     return historical
+
+
+def load_historical_candles_or_empty():
+    """Try history once; use live-only collection if history is unsafe."""
+    try:
+        return load_historical_candles()
+    except Exception as exc:
+        logging.exception(
+            "Historical candles rejected; live-only collection will be used; "
+            "error_type=%s",
+            type(exc).__name__,
+        )
+        return []
 
 
 # ==========================================
@@ -833,7 +892,7 @@ def _utc_minute_from_text(value):
 
 
 def _record_initial_feed_gap(tick_minute):
-    """Compare the first live provider minute with the last closed history bar."""
+    """Discard stale history when the first live tick is not contiguous."""
     if not CANDLES:
         return False
     last_history_minute = _utc_minute_from_text(CANDLES[-1]["time"])
@@ -843,14 +902,12 @@ def _record_initial_feed_gap(tick_minute):
     missing = int((tick_minute - expected_minute).total_seconds() // 60)
     if missing <= 0:
         return False
-    MARKET_GAP_GUARD.observe({
-        "missing_minutes": missing,
-        "gap_from_utc": expected_minute.isoformat(),
-        "gap_to_utc": tick_minute.isoformat(),
-    })
+    # Never bridge an unknown interval. Keep this live tick as the seed candle.
+    CANDLES.clear()
+    MARKET_GAP_GUARD.reset_after_discarding_history()
     logging.critical(
-        "MARKET FEED PAUSED: startup history/live-feed gap detected; "
-        "missing_minutes=%s; automatic signal generation disabled",
+        "STARTUP HISTORY DISCARDED: first live tick is not contiguous; "
+        "missing_minutes=%s; collecting 200 consecutive live candles before analysis",
         missing,
     )
     return True
@@ -898,28 +955,20 @@ async def process_price(data, app):
         return
 
     if result["missing_minutes"]:
-        if MARKET_GAP_GUARD.paused:
-            # Preserve the first unresolved interval. Later gaps are diagnostic
-            # evidence only; replacing the pending interval could invalidate
-            # operator recovery and must never crash/restart the feed monitor.
-            logging.critical(
-                "ADDITIONAL MARKET FEED GAP while paused; "
-                "original_gap=%s; additional_gap_from=%s; "
-                "additional_gap_to=%s; signal generation remains paused",
-                MARKET_GAP_GUARD.pending_gap,
-                result["gap_from_utc"],
-                result["gap_to_utc"],
-            )
-        else:
-            MARKET_GAP_GUARD.observe(result)
-            logging.critical(
-                "MARKET FEED PAUSED: provider timestamp gap detected; "
-                "missing_minutes=%s; gap_from=%s; gap_to=%s; "
-                "no synthetic candles will be generated",
-                result["missing_minutes"],
-                result["gap_from_utc"],
-                result["gap_to_utc"],
-            )
+        # The builder has already started a real candle at this observed tick.
+        # Discard every pre-gap candle and restart the contiguous live window.
+        discarded = len(CANDLES)
+        CANDLES.clear()
+        MARKET_GAP_GUARD.reset_after_discarding_history()
+        logging.critical(
+            "MARKET FEED GAP: discarded %s prior candles; collecting a fresh "
+            "200-candle contiguous live window; missing_minutes=%s; "
+            "gap_from=%s; gap_to=%s; no synthetic candles generated",
+            discarded,
+            result["missing_minutes"],
+            result["gap_from_utc"],
+            result["gap_to_utc"],
+        )
         return
 
     if MARKET_GAP_GUARD.paused:
@@ -966,6 +1015,8 @@ async def process_price(data, app):
 
 async def monitor_market_data(app):
 
+    history_attempted = False
+
     while True:
 
         PERSISTENCE_GUARD.ensure_ready()
@@ -973,7 +1024,8 @@ async def monitor_market_data(app):
 
         try:
 
-            if len(CANDLES) < 200:
+            if len(CANDLES) < 200 and not history_attempted:
+                history_attempted = True
 
                 print(
                     "Loading historical gold candles...",
@@ -981,19 +1033,24 @@ async def monitor_market_data(app):
                 )
 
                 historical = await asyncio.to_thread(
-                    load_historical_candles
+                    load_historical_candles_or_empty
                 )
 
                 CANDLES.clear()
+                CANDLES.extend(historical)
 
-                CANDLES.extend(
-                    historical
-                )
-
-                print(
-                    f"Historical candles loaded: {len(CANDLES)}/200",
-                    flush=True
-                )
+                if historical:
+                    print(
+                        f"Historical candles loaded: {len(CANDLES)}/200",
+                        flush=True
+                    )
+                else:
+                    print(
+                        "Historical candles unavailable or invalid; "
+                        "starting live-only collection. No analysis until "
+                        "200 consecutive closed candles are verified.",
+                        flush=True
+                    )
 
             process = await asyncio.create_subprocess_exec(
 
