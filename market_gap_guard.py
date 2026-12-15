@@ -61,6 +61,11 @@ class MarketGapGuard:
             "gap_to_utc": self._gap_to.isoformat(),
         }
 
+    def reset_after_discarding_history(self) -> None:
+        """Clear a pending gap only after the caller discards all pre-gap candles."""
+        self._gap_from = None
+        self._gap_to = None
+
     def observe(self, candle_result: dict) -> dict:
         if not isinstance(candle_result, dict):
             raise ValueError("candle_result must be a dictionary")
