@@ -669,6 +669,7 @@ class PublicResultForwardingTests(BotPersistenceFailureTests):
         app.bot.forward_message.assert_not_awaited()
 
     def test_interrupted_forward_state_blocks_startup(self):
+        bot.last_signal_candle = "2026-12-14T10:00:00+00:00"
         bot.active_trade = {
             "direction": "BUY",
             "entry": 2001.0,
