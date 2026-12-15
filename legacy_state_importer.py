@@ -6,10 +6,13 @@ produces a normalized preview for human review before any migration.
 from __future__ import annotations
 
 import json
+import re
 import math
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+
+OPTIONAL_TRADE_KEYS = {"public_forward_events"}
 
 REQUIRED_TRADE_KEYS = (
     "direction", "entry", "entry_zone", "stop_loss", "current_stop",
@@ -59,7 +62,7 @@ def validate_legacy_state(state: Any) -> dict:
         missing = set(REQUIRED_TRADE_KEYS) - set(trade)
         if missing:
             raise ValueError(f"Active trade is incomplete: {sorted(missing)}")
-        unknown_trade_keys = set(trade) - set(REQUIRED_TRADE_KEYS)
+        unknown_trade_keys = set(trade) - set(REQUIRED_TRADE_KEYS) - OPTIONAL_TRADE_KEYS
         if unknown_trade_keys:
             raise ValueError(f"Unknown active-trade state keys: {sorted(unknown_trade_keys)}")
         if trade["direction"] not in {"BUY", "SELL"}:
@@ -110,12 +113,46 @@ def validate_legacy_state(state: Any) -> dict:
                 raise ValueError("Telegram message IDs must be positive integers")
             normalized_ids[channel] = message_id
 
+        forward_events = trade.get("public_forward_events", {})
+        if not isinstance(forward_events, dict) or len(forward_events) > 1000:
+            raise ValueError("public_forward_events must be an object with at most 1000 events")
+        normalized_forward_events = {}
+        for event_key, event in forward_events.items():
+            if not isinstance(event_key, str) or re.fullmatch(r"[0-9a-f]{64}", event_key) is None:
+                raise ValueError("Invalid public-forward event key")
+            if not isinstance(event, dict):
+                raise ValueError("Invalid public-forward event")
+            status = event.get("status")
+            if status == "in_flight":
+                if set(event) != {"status"}:
+                    raise ValueError("Invalid in-flight public-forward event")
+                normalized_forward_events[event_key] = {"status": status}
+            elif status in {"vip_sent", "completed"}:
+                expected_fields = {"status", "vip_result_message_id"}
+                if status == "completed":
+                    expected_fields.add("public_forward_message_id")
+                if set(event) != expected_fields:
+                    raise ValueError("Invalid public-forward event fields")
+                vip_id = event["vip_result_message_id"]
+                if isinstance(vip_id, bool) or not isinstance(vip_id, int) or vip_id <= 0:
+                    raise ValueError("Invalid VIP result message ID")
+                normalized_event = {"status": status, "vip_result_message_id": vip_id}
+                if status == "completed":
+                    public_id = event["public_forward_message_id"]
+                    if isinstance(public_id, bool) or not isinstance(public_id, int) or public_id <= 0:
+                        raise ValueError("Invalid public forwarded message ID")
+                    normalized_event["public_forward_message_id"] = public_id
+                normalized_forward_events[event_key] = normalized_event
+            else:
+                raise ValueError("Invalid public-forward event status")
+
         normalized_trade = {
             "direction": trade["direction"], "entry": entry,
             "entry_zone": [low, high], "stop_loss": stop,
             "current_stop": current_stop, "targets": target_values,
             "next_target": next_target, "protection_stage": protection,
             "message_ids": normalized_ids,
+            "public_forward_events": normalized_forward_events,
         }
 
     last_candle = state["last_signal_candle"]
