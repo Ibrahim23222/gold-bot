@@ -849,10 +849,24 @@ async def check_active_trade(app, price):
                 flush=True
             )
 
-        await send_trade_alert(
-            app,
-            message
-        )
+        ledger_final = None
+        if trade.get("ledger_trade_id") is not None:
+            if trade["protection_stage"] == 0:
+                outcome, reason, close_price = "SL", "STOP_LOSS", current_stop
+            elif trade["protection_stage"] == 1:
+                outcome, reason, close_price = "TP1_BE", "TP1_BE_PROTECTED", trade["entry"]
+            else:
+                outcome, reason, close_price = "EARLY_EXIT", "EARLY_EXIT", current_stop
+            direction_sign = 1 if direction == "BUY" else -1
+            ledger_final = {
+                "outcome": outcome,
+                "realized_pnl_usd": (close_price - trade["entry"]) * direction_sign,
+                "close_price": close_price,
+                "close_reason": reason,
+                "event_key": f"trade:{trade['ledger_trade_id']}:final:{outcome}",
+            }
+
+        await send_trade_alert(app, message, ledger_final=ledger_final)
 
         active_trade = None
 
@@ -879,12 +893,20 @@ async def check_active_trade(app, price):
         if not reached:
             break
 
-        await send_trade_alert(
-            app,
-            "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\n"
-            f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\n"
+        target_message = (
+            "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\\n"
+            f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\\n"
             f"السعر الحالي: {price:.2f}"
         )
+        ledger_event = None
+        if trade.get("ledger_trade_id") is not None:
+            ledger_event = {
+                "event_key": f"trade:{trade['ledger_trade_id']}:target:{index + 1}",
+                "event_type": f"tp{index + 1}_reached",
+                "price": price,
+                "points": (100, 150, 200)[index],
+            }
+        await send_trade_alert(app, target_message, ledger_event=ledger_event)
 
         trade["next_target"] += 1
 
@@ -896,12 +918,20 @@ async def check_active_trade(app, price):
 
             trade["protection_stage"] = 1
 
-            await send_trade_alert(
-                app,
-                "🛡️ تم تفعيل حماية الصفقة بعد TP1.\n"
-                "وقف الحماية انتقل إلى نقطة الدخول.\n"
+            protection_message = (
+                "🛡️ تم تفعيل حماية الصفقة بعد TP1.\\n"
+                "وقف الحماية انتقل إلى نقطة الدخول.\\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
+            ledger_event = None
+            if trade.get("ledger_trade_id") is not None:
+                ledger_event = {
+                    "event_key": f"trade:{trade['ledger_trade_id']}:protection:1",
+                    "event_type": "protection_activated",
+                    "price": trade["current_stop"],
+                    "points": 0,
+                }
+            await send_trade_alert(app, protection_message, ledger_event=ledger_event)
 
             print(
                 "Protection activated at break-even",
@@ -916,12 +946,20 @@ async def check_active_trade(app, price):
 
             trade["protection_stage"] = 2
 
-            await send_trade_alert(
-                app,
-                "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\n"
-                "وقف الحماية انتقل إلى TP1.\n"
+            protection_message = (
+                "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\\n"
+                "وقف الحماية انتقل إلى TP1.\\n"
                 f"مستوى الحماية: {trade['current_stop']:.2f}"
             )
+            ledger_event = None
+            if trade.get("ledger_trade_id") is not None:
+                ledger_event = {
+                    "event_key": f"trade:{trade['ledger_trade_id']}:protection:2",
+                    "event_type": "protection_activated",
+                    "price": trade["current_stop"],
+                    "points": 100,
+                }
+            await send_trade_alert(app, protection_message, ledger_event=ledger_event)
 
             print(
                 "Protection moved to TP1",
@@ -934,12 +972,23 @@ async def check_active_trade(app, price):
 
     if trade["next_target"] == 3:
 
-        await send_trade_alert(
-            app,
-            "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
-            "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\n"
+        completion_message = (
+            "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\\n"
+            "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\\n"
             "اكتملت متابعة الصفقة بنجاح."
         )
+        ledger_final = None
+        if trade.get("ledger_trade_id") is not None:
+            close_price = targets[2]
+            direction_sign = 1 if direction == "BUY" else -1
+            ledger_final = {
+                "outcome": "TP3",
+                "realized_pnl_usd": (close_price - trade["entry"]) * direction_sign,
+                "close_price": close_price,
+                "close_reason": "TP3_REACHED",
+                "event_key": f"trade:{trade['ledger_trade_id']}:final:TP3",
+            }
+        await send_trade_alert(app, completion_message, ledger_final=ledger_final)
 
         print(
             "All targets reached",
@@ -1226,6 +1275,23 @@ async def monitor_market_data(app):
 # APPLICATION STARTUP
 # ==========================================
 
+async def performance_report_loop(app):
+    """Run the idempotent Saudi-time report scheduler once per minute."""
+    while True:
+        try:
+            result = await report_scheduler.run_report_cycle(app.bot, limit=6)
+            if result["scheduled"] or any(result["deliveries"].values()):
+                logging.info("Performance report cycle completed: %s", result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.exception(
+                "Performance report cycle failed; error_type=%s",
+                type(exc).__name__,
+            )
+        await asyncio.sleep(60)
+
+
 async def post_init(app):
 
     # Avoid publishing duplicate connectivity notices on every automatic restart.
@@ -1233,6 +1299,9 @@ async def post_init(app):
     if os.getenv("GOLD_AI_SEND_STARTUP_NOTICE") == "1":
         await test_channels(app)
 
+    app.bot_data["report_task"] = asyncio.create_task(
+        performance_report_loop(app)
+    )
     app.bot_data["market_task"] = asyncio.create_task(
         monitor_market_data(app)
     )
@@ -1245,13 +1314,13 @@ async def post_shutdown(app):
     )
 
     if task:
-
         task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
-        await asyncio.gather(
-            task,
-            return_exceptions=True
-        )
+    report_task = app.bot_data.get("report_task")
+    if report_task:
+        report_task.cancel()
+        await asyncio.gather(report_task, return_exceptions=True)
 
     if not PERSISTENCE_GUARD.failed:
         try:
@@ -1290,6 +1359,8 @@ def main():
             "BOT_TOKEN is missing"
         )
 
+    bot_performance_bridge.initialize()
+    logging.info("Persistent performance ledger initialized.")
     load_state()
 
     app = (
