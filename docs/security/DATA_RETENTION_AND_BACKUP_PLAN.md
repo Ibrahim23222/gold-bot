@@ -141,3 +141,17 @@ Reference: https://fadehost.com/docs/app-hosting/
 - `admin_logs`: no purge until signed external checkpoints or a segmented-chain anchor are implemented and verified; deleting the oldest rows currently breaks full-chain verification.
 - Payment requests, TXID/payment evidence, customer profiles, subscriptions, discounts/referrals, VIP membership/action rows, generic notifications, performance reports/deliveries, and backup files: no automated deletion yet. Their foreign-key, statutory-retention, external Telegram revocation, and/or unresolved lifecycle rules need explicit mappings and tests.
 - No automated schedule, no live database migration, no production invocation, no backup encryption/restore implementation, and no FadeHost integration.
+
+
+## 7. Implementation update — 2026-12-15 (development branch only)
+
+The following limited test-only controls have since been added; this section supersedes the earlier statements above only for the specific behaviors listed:
+
+- `retention_manager.py` now migrates legal-hold scopes to cover subscription, discount code/redemption, referral code/referral/reward/redemption, VIP membership/action, generic notification, performance report/delivery, and backup records. Existing hold history is copied during the migration.
+- Profile minimization clears only `users.username`, `first_name`, and `last_name` after six calendar months from the latest subscription end (or account creation if there is no subscription), and only when there is no active subscription, unresolved payment request, unresolved VIP membership/action, or user hold. It retains Telegram ID and all FK-linked financial/referral history; it is not full anonymization.
+- Expired or exhausted discount codes are deactivated, not deleted. Redemption, referral and payment evidence is retained.
+- Local VIP invite URLs are cleared only after the recorded Telegram expiry time and only for resolved membership states (`joined`/`removed`) or completed actions (`done`). No Telegram API request or membership removal is performed by this cleanup.
+- Old no-TXID rejected/expired payment requests are listed for owner review after six calendar months only. No payment row is deleted. TXID and accounting evidence remains protected.
+- `database_backup.py` no longer prunes older local backups. The current SQLite backups remain plaintext, so no backup expiry job is permitted.
+
+All actions above are still invoked only through the explicit test-only apply function, which requires an existing regular database under the OS temporary directory and a test confirmation. No production scheduler, live-bot import, FadeHost deployment, or production data mutation exists. The full encrypted off-host backup/key-custody/restore lifecycle and signed audit-chain checkpoint design remain blocked and are not represented as complete.
