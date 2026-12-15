@@ -36,7 +36,7 @@ class LivePerformanceBridgeTests(unittest.TestCase):
 
     def test_live_signal_publication_result_and_full_history_are_recorded(self):
         trade_id = bot_performance_bridge.record_signal(
-            self.signal(), "2026-12-15T08:00:00+00:00"
+            self.signal(), "2026-12-15T06:00:00+00:00"
         )
         bot_performance_bridge.record_publication(
             trade_id, "vip", 101, "EXACT ENTRY TEMPLATE"
@@ -75,7 +75,7 @@ class LivePerformanceBridgeTests(unittest.TestCase):
 
     def test_vip_only_entry_still_counts_public_final_result(self):
         trade_id = bot_performance_bridge.record_signal(
-            self.signal(), "2026-12-15T08:05:00+00:00"
+            self.signal(), "2026-12-15T06:05:00+00:00"
         )
         bot_performance_bridge.record_publication(
             trade_id, "vip", 501, "VIP ENTRY TEMPLATE"
@@ -102,7 +102,7 @@ class LivePerformanceBridgeTests(unittest.TestCase):
 
     def test_conflicting_duplicate_delivery_is_rejected(self):
         trade_id = bot_performance_bridge.record_signal(
-            self.signal(), "2026-12-15T08:10:00+00:00"
+            self.signal(), "2026-12-15T06:10:00+00:00"
         )
         bot_performance_bridge.record_publication(
             trade_id, "vip", 601, "ENTRY"
