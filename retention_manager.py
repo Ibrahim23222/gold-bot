@@ -92,6 +92,8 @@ def _ensure_schema(conn) -> None:
         finished_at_utc TEXT NOT NULL,
         summary_json TEXT NOT NULL
     )""")
+    # Schema migration must finish before callers begin their write transaction.
+    conn.commit()
 
 
 def _require_owner(conn, owner_id: int) -> None:
