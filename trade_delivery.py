@@ -8,13 +8,22 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from telegram import ReplyParameters
-
 import admin_database
 import trade_outbox
 from config import PUBLIC_CHANNEL, VIP_CHANNEL
 
 CHANNELS = {"public": PUBLIC_CHANNEL, "vip": VIP_CHANNEL}
+
+
+def _reply_parameters(message_id: int):
+    # Keep the module importable in the dependency-free unit-test matrix.
+    # Production bot.py already requires python-telegram-bot and receives its
+    # native ReplyParameters object here.
+    try:
+        from telegram import ReplyParameters
+    except ImportError:
+        return {"message_id": message_id}
+    return ReplyParameters(message_id=message_id)
 TERMINAL_TELEGRAM_ERRORS = {"Forbidden", "BadRequest", "ChatMigrated"}
 
 
@@ -105,8 +114,8 @@ async def deliver_claimed_notification(bot: Any, row: dict, *,
                 "text": row["message_text"],
             }
             if row["reply_to_message_id"] is not None:
-                kwargs["reply_parameters"] = ReplyParameters(
-                    message_id=row["reply_to_message_id"]
+                kwargs["reply_parameters"] = _reply_parameters(
+                    row["reply_to_message_id"]
                 )
             message = await bot.send_message(**kwargs)
 
