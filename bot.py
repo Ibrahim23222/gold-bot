@@ -1426,10 +1426,12 @@ async def post_init(app):
         raise
     if admin_task is not None:
         app.bot_data["admin_maintenance_task"] = admin_task
-
-    app.bot_data["report_task"] = asyncio.create_task(
-        performance_report_loop(app)
-    )
+    else:
+        # The owner maintenance worker already runs the same idempotent report
+        # cycle; avoid starting a duplicate scheduler when that worker is active.
+        app.bot_data["report_task"] = asyncio.create_task(
+            performance_report_loop(app)
+        )
     app.bot_data["market_task"] = asyncio.create_task(
         monitor_market_data(app)
     )
