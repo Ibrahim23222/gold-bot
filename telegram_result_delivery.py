@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 
-def _is_bad_request(error: Exception) -> bool:
+def is_bad_request(error: Exception) -> bool:
     # Avoid importing python-telegram-bot at module import time: the bot's
     # persistence tests deliberately load bot.py with lightweight Telegram stubs.
     return any(cls.__name__ == "BadRequest" for cls in type(error).__mro__)
@@ -36,7 +36,7 @@ async def send_result_message(
     try:
         return await bot.send_message(**kwargs)
     except Exception as exc:
-        if not _is_bad_request(exc):
+        if not is_bad_request(exc):
             raise
         if reply_to_message_id is None:
             return None
