@@ -165,6 +165,25 @@ def _is_held(conn, scope_type: str, scope_id, trade_id=None) -> bool:
     return False
 
 
+def _has_related_profile_hold(conn, telegram_id: int) -> bool:
+    """Fail closed when a linked record has its own active legal hold."""
+    if _is_held(conn, "user", telegram_id):
+        return True
+    linked_queries = (
+        ("subscription", "SELECT id FROM subscriptions WHERE telegram_id=?"),
+        ("payment_request", "SELECT id FROM payment_requests WHERE telegram_id=?"),
+        ("vip_membership_action", "SELECT id FROM vip_membership_actions WHERE telegram_id=?"),
+    )
+    for scope, query in linked_queries:
+        for row in conn.execute(query, (telegram_id,)).fetchall():
+            if _is_held(conn, scope, row[0]):
+                return True
+    # Membership holds are keyed by the member Telegram ID in this schema.
+    if _is_held(conn, "vip_membership", telegram_id):
+        return True
+    return False
+
+
 def _build_plan(conn, instant: datetime) -> dict:
     outbox_cutoff = _iso(instant - timedelta(days=45))
     trade_cutoff = _iso(_subtract_months(instant, 12))
@@ -228,7 +247,7 @@ def _build_plan(conn, instant: datetime) -> dict:
         "GROUP BY u.telegram_id ORDER BY u.telegram_id"
     ).fetchall():
         user_id = int(user["telegram_id"])
-        if user["last_service_end"] > profile_cutoff or _is_held(conn, "user", user_id):
+        if user["last_service_end"] > profile_cutoff or _has_related_profile_hold(conn, user_id):
             continue
         active_subscription = conn.execute(
             "SELECT 1 FROM subscriptions WHERE telegram_id=? AND status='active' "
@@ -422,7 +441,7 @@ def apply_test_retention(*, db_path: str, environment: str,
 
         minimized_profiles = 0
         for user_id in plan["minimize_customer_profile_ids"]:
-            if _is_held(conn, "user", user_id):
+            if _has_related_profile_hold(conn, user_id):
                 continue
             active_subscription = conn.execute(
                 "SELECT 1 FROM subscriptions WHERE telegram_id=? AND status='active' "
