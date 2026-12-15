@@ -482,7 +482,7 @@ async def test_channels(app):
 
 
 async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Owner-only private view of the durable signal and result history."""
+    """Owner-only paginated full signal, lifecycle, and Telegram delivery history."""
     user = getattr(update, "effective_user", None)
     chat = getattr(update, "effective_chat", None)
     message = getattr(update, "effective_message", None)
@@ -503,7 +503,7 @@ async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await message.reply_text("الاستخدام: /history أو /history <رقم_الصفقة_الأقدم>")
         return
 
-    rows = bot_performance_bridge.list_trade_history(limit=10, before_id=before_id)
+    rows = bot_performance_bridge.list_trade_history(limit=5, before_id=before_id)
     if not rows:
         await message.reply_text("لا توجد صفقات مسجلة في هذا الجزء من السجل.")
         return
@@ -516,34 +516,64 @@ async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "EARLY_EXIT": "خروج مبكر",
         "FRIDAY_PROTECTION": "حماية الجمعة",
         "NEWS_PROTECTION": "حماية الأخبار",
-        "CANCELLED_MAINTENANCE": "إلغاء صيانة",
+        "CANCELLED_MAINTENANCE": "إلغاء صيانة — مستبعدة من الإحصائيات",
     }
-    sections = ["📚 سجل إشارات ونتائج GOLD AI ELITE"]
+    await message.reply_text("📚 سجل إشارات ونتائج GOLD AI ELITE — الأحدث أولاً")
     for trade in rows:
         opened = datetime.fromisoformat(
             trade["opened_at_utc"].replace("Z", "+00:00")
         ).astimezone(SAUDI_TZ)
-        status = trade["status"]
-        outcome = labels.get(trade.get("final_outcome"), "مفتوحة" if status == "open" else str(trade.get("final_outcome")))
+        outcome_code = trade.get("final_outcome")
+        outcome = labels.get(
+            outcome_code, "مفتوحة" if trade["status"] == "open" else str(outcome_code)
+        )
         pnl = trade.get("points")
         pnl_text = "—" if pnl is None else f"{float(pnl):+.2f} دولار"
-        events = ", ".join(event["event_type"] for event in trade["events"])
-        notices = ", ".join(
-            f"{item['channel_type']}:{item['notification_type']}#{item['telegram_message_id'] or '—'}"
-            for item in trade["notifications"]
-        )
-        sections.append(
-            f"\n#{trade['id']} | {trade['direction']} | {opened:%Y-%m-%d %H:%M} بتوقيت السعودية"
-            f"\nالدخول المرجعي: {float(trade['reference_entry']):.2f}"
-            f"\nالحالة: {outcome} | النتيجة المحققة: {pnl_text}"
-            f"\nالأحداث: {events or '—'}"
-            f"\nالإشعارات: {notices or '—'}"
-        )
+        if outcome_code == "TP1_BE":
+            report_points_text = "+100 نقطة (سياسة TP1 ثم BE)"
+        elif outcome_code == "CANCELLED_MAINTENANCE":
+            report_points_text = "مستبعدة من الإحصائيات"
+        elif pnl is None:
+            report_points_text = "—"
+        else:
+            report_points_text = f"{int(round(float(pnl) * 10)):+d} نقطة"
+
+        section = [
+            f"#{trade['id']} | {trade['direction']} | {opened:%Y-%m-%d %H:%M} بتوقيت السعودية",
+            f"منطقة الدخول: {float(trade['entry_low']):.2f} – {float(trade['entry_high']):.2f}",
+            f"الدخول المرجعي: {float(trade['reference_entry']):.2f}",
+            f"وقف الخسارة: {float(trade['stop_loss']):.2f}",
+            f"الأهداف: TP1 {float(trade['tp1']):.2f} | TP2 {float(trade['tp2']):.2f} | TP3 {float(trade['tp3']):.2f}",
+            f"سعر الإغلاق المسجل: {trade.get('close_price') if trade.get('close_price') is not None else '—'}",
+            f"الحالة: {trade['status']} | النتيجة: {outcome}",
+            f"المحصلة الفعلية: {pnl_text} | نقاط الإحصائيات: {report_points_text}",
+            "الأحداث:",
+        ]
+        if trade["events"]:
+            for event in trade["events"]:
+                event_price = "—" if event.get("price") is None else f"{float(event['price']):.2f}"
+                event_points = "—" if event.get("points") is None else f"{float(event['points']):+g}"
+                section.append(
+                    f"- {event['event_type']} | السعر {event_price} | النقاط {event_points}"
+                )
+        else:
+            section.append("- لا توجد أحداث مسجلة.")
+        section.append("رسائل Telegram المسجلة:")
+        if trade["notifications"]:
+            for item in trade["notifications"]:
+                section.append(
+                    f"[{item['channel_type']} / {item['notification_type']} / "
+                    f"{item['status']} / msg {item['telegram_message_id'] or '—'}]"
+                )
+                section.append(item["message_text"])
+        else:
+            section.append("- لا توجد رسائل مسجلة.")
+        payload = "\n".join(section)
+        for offset in range(0, len(payload), 3500):
+            await message.reply_text(payload[offset:offset + 3500])
 
     next_cursor = rows[-1]["id"]
-    sections.append(f"\nللسجلات الأقدم: /history {next_cursor}")
-    output = "\n".join(sections)
-    await message.reply_text(output[:4000])
+    await message.reply_text(f"للسجلات الأقدم: /history {next_cursor}")
 
 
 # ==========================================
