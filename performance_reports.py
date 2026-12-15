@@ -36,8 +36,9 @@ def period_bounds(period_type: str, now: Optional[datetime] = None) -> tuple[dat
         start_day = day
         end_day = day + timedelta(days=1)
     elif period_type == "weekly":
+        # Saudi trading week: Sunday through Friday, ending at Saturday 00:00.
         start_day = day - timedelta(days=(day.weekday() + 1) % 7)
-        end_day = start_day + timedelta(days=7)
+        end_day = start_day + timedelta(days=6)
     else:
         start_day = day.replace(day=1)
         if start_day.month == 12:
