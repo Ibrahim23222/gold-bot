@@ -15,7 +15,7 @@ from typing import Optional
 import admin_database
 
 UTC = timezone.utc
-HOLD_SCOPES = {"global", "trade", "trade_notification", "payment_request", "user", "admin_log"}
+HOLD_SCOPES = ['global','trade','trade_notification','payment_request','user','subscription','discount_code','discount_redemption','referral_code','referral','referral_reward','referral_reward_redemption','vip_membership','vip_membership_action','notification','performance_report','performance_report_delivery','admin_log','backup']
 HOLD_REASONS = {
     "dispute", "investigation", "legal_request", "regulatory_duty",
     "fraud_review", "owner_review",
@@ -44,31 +44,54 @@ def _subtract_months(value: datetime, months: int) -> datetime:
 
 
 def _ensure_schema(conn) -> None:
-    conn.executescript("""
-    CREATE TABLE IF NOT EXISTS retention_holds (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        scope_type TEXT NOT NULL CHECK(scope_type IN
-            ('global','trade','trade_notification','payment_request','user','admin_log')),
-        scope_id TEXT,
-        reason_code TEXT NOT NULL CHECK(reason_code IN
-            ('dispute','investigation','legal_request','regulatory_duty','fraud_review','owner_review')),
-        created_by INTEGER NOT NULL,
-        created_at_utc TEXT NOT NULL,
-        released_by INTEGER,
-        released_at_utc TEXT,
-        CHECK ((scope_type='global' AND scope_id IS NULL) OR
-               (scope_type!='global' AND scope_id IS NOT NULL))
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_active_hold
-      ON retention_holds(scope_type, COALESCE(scope_id,'')) WHERE released_at_utc IS NULL;
-    CREATE TABLE IF NOT EXISTS retention_runs (
+    scope_sql = ",".join("'" + value + "'" for value in sorted(HOLD_SCOPES))
+    existing = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='retention_holds'"
+    ).fetchone()
+    if existing is None:
+        conn.execute(f"""CREATE TABLE retention_holds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope_type TEXT NOT NULL CHECK(scope_type IN ({scope_sql})),
+            scope_id TEXT,
+            reason_code TEXT NOT NULL CHECK(reason_code IN
+                ('dispute','investigation','legal_request','regulatory_duty','fraud_review','owner_review')),
+            created_by INTEGER NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            released_by INTEGER,
+            released_at_utc TEXT,
+            CHECK ((scope_type='global' AND scope_id IS NULL) OR
+                   (scope_type!='global' AND scope_id IS NOT NULL))
+        )""")
+    elif "'subscription'" not in (existing["sql"] or ""):
+        # Expand the hold enum without losing active or released hold history.
+        conn.execute("ALTER TABLE retention_holds RENAME TO retention_holds_legacy")
+        conn.execute(f"""CREATE TABLE retention_holds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope_type TEXT NOT NULL CHECK(scope_type IN ({scope_sql})),
+            scope_id TEXT,
+            reason_code TEXT NOT NULL CHECK(reason_code IN
+                ('dispute','investigation','legal_request','regulatory_duty','fraud_review','owner_review')),
+            created_by INTEGER NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            released_by INTEGER,
+            released_at_utc TEXT,
+            CHECK ((scope_type='global' AND scope_id IS NULL) OR
+                   (scope_type!='global' AND scope_id IS NOT NULL))
+        )""")
+        conn.execute("""INSERT INTO retention_holds(
+            id,scope_type,scope_id,reason_code,created_by,created_at_utc,released_by,released_at_utc
+        ) SELECT id,scope_type,scope_id,reason_code,created_by,created_at_utc,released_by,released_at_utc
+          FROM retention_holds_legacy""")
+        conn.execute("DROP TABLE retention_holds_legacy")
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_active_hold
+      ON retention_holds(scope_type, COALESCE(scope_id,'')) WHERE released_at_utc IS NULL""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS retention_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         mode TEXT NOT NULL CHECK(mode IN ('dry_run','test_apply')),
         started_at_utc TEXT NOT NULL,
         finished_at_utc TEXT NOT NULL,
         summary_json TEXT NOT NULL
-    );
-    """)
+    )""")
 
 
 def _require_owner(conn, owner_id: int) -> None:
