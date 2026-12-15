@@ -283,13 +283,25 @@ def create_signal_record(result: dict, candle_time: str, message_text: str,
             "FROM trade_runtime_state WHERE trade_id=?",
             (trade["id"],),
         ).fetchone()
-        if runtime_state is None or (
-            float(runtime_state["current_stop"]) != stop
-            or runtime_state["next_target"] != 0
-            or runtime_state["protection_stage"] != 0
-            or runtime_state["message_ids_json"] != "{}"
+        if runtime_state is None:
+            raise ValueError("Trade operational runtime state could not be initialized")
+        stage = runtime_state["protection_stage"]
+        if (
+            stage not in {0, 1, 2}
+            or runtime_state["next_target"] != stage
+            or not math.isclose(
+                float(runtime_state["current_stop"]),
+                (stop, reference, one)[stage],
+                rel_tol=0.0, abs_tol=1e-8,
+            )
         ):
-            raise ValueError("Existing trade runtime state conflicts with initial signal")
+            raise ValueError("Existing trade runtime state conflicts with trade protection levels")
+        try:
+            saved_message_ids = json.loads(runtime_state["message_ids_json"])
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Existing trade runtime message IDs are invalid") from exc
+        if not isinstance(saved_message_ids, dict):
+            raise ValueError("Existing trade runtime message IDs are invalid")
         _event(conn, trade_id=trade["id"], event_key=f"{signal_key}:created",
                event_type="signal_created", price=reference,
                details={"symbol": "XAUUSD", "direction": direction},
