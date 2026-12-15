@@ -294,5 +294,59 @@ class TradeRuntimeTests(unittest.TestCase):
             ).fetchone()[0], 2)
 
 
+    def test_operational_state_tracks_protection_and_exact_channel_message_ids(self):
+        record = trade_runtime.create_signal_record(
+            self.result(), "2026-12-14T10:00:00Z", "entry exact",
+            public_allowed=True, db_path=self.db,
+        )
+        trade_id = record["trade"]["id"]
+        with admin_database.connect(self.db) as conn:
+            state = conn.execute("SELECT * FROM trade_runtime_state WHERE trade_id=?", (trade_id,)).fetchone()
+        self.assertEqual((state["current_stop"], state["next_target"], state["protection_stage"]), (1991, 0, 0))
+        import trade_outbox, json
+        claimed = trade_outbox.claim_notifications(limit=2, db_path=self.db)
+        self.assertEqual({item["channel_type"] for item in claimed}, {"vip", "public"})
+        for item in claimed:
+            self.assertTrue(trade_outbox.mark_sent(item["id"], item["claim_token"],
+                7001 if item["channel_type"] == "vip" else 7002, db_path=self.db))
+        with admin_database.connect(self.db) as conn:
+            state = conn.execute("SELECT message_ids_json FROM trade_runtime_state WHERE trade_id=?", (trade_id,)).fetchone()
+        self.assertEqual(json.loads(state["message_ids_json"]), {"public": 7002, "vip": 7001})
+        first = trade_runtime.advance_trade_protection(trade_id=trade_id, stage=1, price=2011,
+            points=10, message_text="exact TP1 template", db_path=self.db)
+        self.assertEqual(first["runtime_state"]["current_stop"], 2001)
+        self.assertEqual(first["runtime_state"]["protection_stage"], 1)
+        self.assertEqual({row["reply_to_message_id"] for row in first["queued"]}, {7001, 7002})
+        replay = trade_runtime.advance_trade_protection(trade_id=trade_id, stage=1, price=2011,
+            points=10, message_text="exact TP1 template", db_path=self.db)
+        self.assertEqual({row["id"] for row in replay["queued"]}, {row["id"] for row in first["queued"]})
+        second = trade_runtime.advance_trade_protection(trade_id=trade_id, stage=2, price=2016,
+            points=15, message_text="exact TP2 template", db_path=self.db)
+        self.assertEqual(second["runtime_state"]["current_stop"], 2011)
+        self.assertEqual(second["runtime_state"]["protection_stage"], 2)
+        again = trade_runtime.create_signal_record(self.result(), "2026-12-14T10:00:00+00:00",
+            "entry exact", public_allowed=True, db_path=self.db)
+        self.assertEqual(again["trade"]["id"], trade_id)
+        with admin_database.connect(self.db) as conn:
+            state = conn.execute("SELECT current_stop,protection_stage FROM trade_runtime_state WHERE trade_id=?", (trade_id,)).fetchone()
+        self.assertEqual((state["current_stop"], state["protection_stage"]), (2011, 2))
+
+    def test_operational_protection_rejects_skipped_or_unreached_target_and_rolls_back(self):
+        record = trade_runtime.create_signal_record(self.result(), "2026-12-14T10:00:00Z",
+            "entry", public_allowed=False, db_path=self.db)
+        trade_id = record["trade"]["id"]
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            trade_runtime.advance_trade_protection(trade_id=trade_id, stage=2, price=2016,
+                points=15, message_text="TP2", db_path=self.db)
+        with self.assertRaisesRegex(ValueError, "has not reached"):
+            trade_runtime.advance_trade_protection(trade_id=trade_id, stage=1, price=2010,
+                points=9, message_text="TP1", db_path=self.db)
+        with admin_database.connect(self.db) as conn:
+            state = conn.execute("SELECT current_stop,protection_stage FROM trade_runtime_state WHERE trade_id=?", (trade_id,)).fetchone()
+            events = conn.execute("SELECT COUNT(*) FROM trade_events WHERE trade_id=? AND event_type='tp1_reached'", (trade_id,)).fetchone()[0]
+        self.assertEqual((state["current_stop"], state["protection_stage"]), (1991, 0))
+        self.assertEqual(events, 0)
+
+
 if __name__=="__main__":
     unittest.main()
