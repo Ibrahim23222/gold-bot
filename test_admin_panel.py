@@ -486,6 +486,7 @@ class AdminPanel412SecurityTests(unittest.TestCase):
                 panel.initialize_database()
                 panel.initialize_owner(123456789,owner_secret)
                 panel.add_or_update_user(7002)
+                panel.set_tron_receiver_address(123456789,"TLvmG1D1GmcDuxM2qVRH6HrkRTUWPF5DNY")
                 request=panel.create_payment_request(7002,"monthly")
                 self.assertTrue(panel.reject_payment(123456789,request["payment_request_id"],"test rejection"))
                 with panel.db_session() as conn:
