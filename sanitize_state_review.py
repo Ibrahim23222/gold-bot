@@ -1,7 +1,7 @@
 """Create a redacted review-only copy of the legacy JSON trade state.
 
 The source file is never modified. Telegram chat/channel identifiers and
-message IDs in active_trade.message_ids are replaced with placeholders.
+message IDs in all active-trade message references are redacted.
 The output is for schema/semantic review only and must never be used for
 production migration or startup.
 """
@@ -48,6 +48,20 @@ def create_sanitized_review_copy(source_path: str, output_path: str) -> dict:
             f"channel_{index}": index
             for index, _ in enumerate(sorted(original_ids), start=1)
         }
+        forward_events = trade.get("public_forward_events", {})
+        redacted_events = {}
+        for event_index, (event_key, event) in enumerate(sorted(forward_events.items()), start=1):
+            safe_event = {"status": event["status"]}
+            if "vip_result_message_id" in event:
+                safe_event["vip_result_message_id"] = event_index
+            if "public_forward_message_id" in event:
+                safe_event["public_forward_message_id"] = event_index
+            redacted_events[event_key] = safe_event
+            redacted_count += sum(
+                key in event for key in ("vip_result_message_id", "public_forward_message_id")
+            )
+        if "public_forward_events" in trade:
+            trade["public_forward_events"] = redacted_events
 
     payload = json.dumps(sanitized, ensure_ascii=False, indent=2, allow_nan=False)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
