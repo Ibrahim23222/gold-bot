@@ -171,6 +171,49 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(frozen["net_points"],150)
 
 
+    def test_one_dollar_equals_ten_points_in_daily_weekly_and_monthly_reports(self):
+        close_times = [
+            "2026-12-14T10:00:00+00:00",
+            "2026-12-14T10:01:00+00:00",
+            "2026-12-14T10:02:00+00:00",
+            "2026-12-14T10:03:00+00:00",
+            "2026-12-14T10:04:00+00:00",
+            "2026-12-14T10:05:00+00:00",
+            "2026-12-14T10:06:00+00:00",
+        ]
+        cases = [
+            ("tp1-be-zero", "TP1_BE", 0),
+            ("one-dollar", "EARLY_EXIT", 1),
+            ("five-dollars", "TP2", 5),
+            ("ten-dollars", "TP2", 10),
+            ("fifteen-dollars", "TP3", 15),
+            ("twenty-dollars", "TP3", 20),
+            ("ten-dollar-loss", "SL", -10),
+        ]
+        for (key, outcome, realized_dollars), closed_at in zip(cases, close_times):
+            self.add_closed(key, outcome, realized_dollars, closed_at)
+
+        expected = {
+            "total_trades": 7,
+            "winning_trades": 6,
+            "losing_trades": 1,
+            "breakeven_trades": 0,
+            "profit_points": 510,
+            "loss_points": 100,
+            "net_points": 410,
+        }
+        now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
+        for period in ("daily", "weekly", "monthly"):
+            with self.subTest(period=period):
+                report = performance_reports.aggregate_report(
+                    channel_type="vip", period_type=period,
+                    now=now, db_path=self.db,
+                )
+                for field, value in expected.items():
+                    self.assertEqual(report[field], value, field)
+                self.assertAlmostEqual(report["win_rate"], 6 / 7 * 100)
+
+
 
 if __name__=="__main__":
     unittest.main()
