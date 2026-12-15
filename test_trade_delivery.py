@@ -3,7 +3,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from telegram import ReplyParameters
 from telegram.error import RetryAfter
 
 import admin_database
@@ -112,7 +111,11 @@ class TradeDeliveryTests(unittest.TestCase):
         ]
         self.assertEqual(len(final_calls), 2)
         self.assertTrue(all(
-            isinstance(call[1]["reply_parameters"], ReplyParameters)
+            (
+                call[1]["reply_parameters"].get("message_id")
+                if isinstance(call[1]["reply_parameters"], dict)
+                else call[1]["reply_parameters"].message_id
+            ) > 0
             for call in final_calls
         ))
 
