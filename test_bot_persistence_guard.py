@@ -257,12 +257,16 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 )
 
         self.assertEqual(writes["count"], 3)
-        self.assertEqual(app.bot.send_message.await_count, 2)
+        # VIP accepted the message, but persisting that acknowledgement failed.
+        # Public delivery must not proceed; the saved pending state is quarantined.
+        self.assertEqual(app.bot.send_message.await_count, 1)
         self.assertIsNotNone(bot.active_trade)
+        self.assertEqual(bot.active_trade["entry_delivery_status"], "pending")
         self.assertTrue(bot.PERSISTENCE_GUARD.failed)
         self.assertTrue(failure_marker_path(str(self.state_path)).exists())
         persisted = __import__("json").loads(self.state_path.read_text(encoding="utf-8"))
-        self.assertIsNone(persisted["active_trade"])
+        self.assertIsNotNone(persisted["active_trade"])
+        self.assertEqual(persisted["active_trade"]["entry_delivery_status"], "pending")
 
     def test_tp1_protection_state_failure_latches_after_result_alert(self):
         bot.active_trade = {
