@@ -335,6 +335,13 @@ def advance_trade_protection(*, trade_id: int, stage: int, price: float,
             raise ValueError("Trade or operational runtime state not found")
         if trade["status"] != "open":
             raise ValueError("Cannot advance protection for a closed trade")
+        target = float(trade["tp1"] if stage == 1 else trade["tp2"])
+        reached = (
+            hit_price >= target if trade["direction"] == "BUY"
+            else hit_price <= target
+        )
+        if not reached:
+            raise ValueError("Reported price has not reached the requested target")
         if state["protection_stage"] == stage:
             # Idempotent replay: only return the existing queued notices if the
             # canonical event and exact message already match.
