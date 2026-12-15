@@ -13,11 +13,11 @@ class ChannelConfigTests(unittest.TestCase):
             os.environ.update(values)
             cfg = importlib.reload(config)
             return {
-                "CHANNEL_MODE": cfg["CHANNEL_MODE"],
-                "PUBLIC_CHANNEL": cfg["PUBLIC_CHANNEL"],
-                "VIP_CHANNEL": cfg["VIP_CHANNEL"],
-                "PRODUCTION_PUBLIC_CHANNEL": cfg["PRODUCTION_PUBLIC_CHANNEL"],
-                "PRODUCTION_VIP_CHANNEL": cfg["PRODUCTION_VIP_CHANNEL"],
+                "CHANNEL_MODE": cfg.CHANNEL_MODE,
+                "PUBLIC_CHANNEL": cfg.PUBLIC_CHANNEL,
+                "VIP_CHANNEL": cfg.VIP_CHANNEL,
+                "PRODUCTION_PUBLIC_CHANNEL": cfg.PRODUCTION_PUBLIC_CHANNEL,
+                "PRODUCTION_VIP_CHANNEL": cfg.PRODUCTION_VIP_CHANNEL,
             }
         finally:
             os.environ.clear()
@@ -26,9 +26,9 @@ class ChannelConfigTests(unittest.TestCase):
 
     def test_default_mode_preserves_production_channels(self):
         cfg = self._load_with_env({})
-        self.assertEqual(cfg.CHANNEL_MODE, "production")
-        self.assertEqual(cfg.PUBLIC_CHANNEL, cfg.PRODUCTION_PUBLIC_CHANNEL)
-        self.assertEqual(cfg.VIP_CHANNEL, cfg.PRODUCTION_VIP_CHANNEL)
+        self.assertEqual(cfg["CHANNEL_MODE"], "production")
+        self.assertEqual(cfg["PUBLIC_CHANNEL"], cfg["PRODUCTION_PUBLIC_CHANNEL"])
+        self.assertEqual(cfg["VIP_CHANNEL"], cfg["PRODUCTION_VIP_CHANNEL"])
 
     def test_test_mode_requires_both_test_destinations(self):
         with self.assertRaises(RuntimeError):
@@ -40,9 +40,9 @@ class ChannelConfigTests(unittest.TestCase):
             "GOLD_AI_TEST_PUBLIC_CHANNEL": "@tesr2322",
             "GOLD_AI_TEST_VIP_CHANNEL": "-1005671788645",
         })
-        self.assertEqual(cfg.CHANNEL_MODE, "test")
-        self.assertEqual(cfg.PUBLIC_CHANNEL, "@tesr2322")
-        self.assertEqual(cfg.VIP_CHANNEL, "-1005671788645")
+        self.assertEqual(cfg["CHANNEL_MODE"], "test")
+        self.assertEqual(cfg["PUBLIC_CHANNEL"], "@tesr2322")
+        self.assertEqual(cfg["VIP_CHANNEL"], "-1005671788645")
 
     def test_test_mode_rejects_known_production_destinations(self):
         with self.assertRaises(RuntimeError):
