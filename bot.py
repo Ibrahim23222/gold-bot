@@ -7,6 +7,7 @@ import logging
 import math
 import urllib.request
 import threading
+import hashlib
 
 from datetime import datetime, timezone, timedelta, date
 
@@ -163,6 +164,21 @@ def load_state():
         )
 
     active_trade = preview["active_trade"]
+    if active_trade is not None:
+        forward_events = active_trade.get("public_forward_events", {})
+        if not isinstance(forward_events, dict):
+            raise RuntimeError("GOLD AI ELITE startup blocked: invalid public-forward state.")
+        if any(
+            not isinstance(event, dict)
+            or event.get("status") not in {"completed"}
+            for event in forward_events.values()
+        ):
+            logging.critical(
+                "Startup blocked: an interrupted public result forward requires owner reconciliation"
+            )
+            raise RuntimeError(
+                "GOLD AI ELITE startup blocked: unresolved public result forward."
+            )
     last_signal_candle = preview["last_signal_candle"]
     PUBLIC_SIGNALS_SENT = preview["public_signals_sent"]
     saved_date = preview["public_signals_date"]
@@ -676,53 +692,101 @@ async def send_trade_alert(app, message):
     if active_trade is None:
         return
 
-    message_ids = active_trade.get(
-        "message_ids",
-        {}
-    )
+    message_ids = active_trade.get("message_ids", {})
+    vip_entry_id = message_ids.get(VIP_CHANNEL, message_ids.get(str(VIP_CHANNEL)))
+    public_entry_id = message_ids.get(PUBLIC_CHANNEL, message_ids.get(str(PUBLIC_CHANNEL)))
 
-    # Both channels receive every trade result.
-    # If a channel received the entry signal,
-    # the result is sent as a reply to that signal.
-    # Otherwise, the result is sent as a new message.
-
-    channels = (VIP_CHANNEL, PUBLIC_CHANNEL)
-
-    for channel in channels:
-
-        original_message_id = message_ids.get(
-            channel,
-            message_ids.get(str(channel))
-        )
-
-        try:
-
-            if original_message_id is not None:
-
+    # If the public channel already received this trade's entry, preserve the
+    # existing reply-based result delivery in both channels.
+    if public_entry_id is not None:
+        for channel in (VIP_CHANNEL, PUBLIC_CHANNEL):
+            original_message_id = message_ids.get(channel, message_ids.get(str(channel)))
+            try:
                 await app.bot.send_message(
                     chat_id=channel,
                     text=message,
-                    reply_parameters=ReplyParameters(
-                        message_id=original_message_id
-                    )
+                    reply_parameters=ReplyParameters(message_id=original_message_id),
                 )
-
-            else:
-
-                await app.bot.send_message(
-                    chat_id=channel,
-                    text=message
+            except Exception as exc:
+                logging.error(
+                    "Trade result delivery failed; outcome uncertain; error_type=%s",
+                    type(exc).__name__,
                 )
+                halt_on_ambiguous_telegram_delivery(channel, exc)
+        return
 
-        except Exception as exc:
+    # The public entry was intentionally withheld by the daily quota.
+    # Publish the result once to VIP, then forward that exact Telegram message.
+    # Persist an in-flight marker before network I/O. Any interrupted attempt
+    # blocks startup for owner reconciliation instead of risking duplicates.
+    if vip_entry_id is None:
+        error = PersistenceError("VIP entry reference is missing for public result forwarding")
+        PERSISTENCE_GUARD.trip(error)
+        try:
+            write_failure_marker(STATE_FILE, str(error))
+        except PersistenceError:
+            logging.critical("Could not persist missing VIP reference marker")
+        raise error
 
-            logging.error(
-                "Trade result delivery failed; outcome uncertain; error_type=%s",
-                type(exc).__name__
-            )
-            halt_on_ambiguous_telegram_delivery(channel, exc)
+    event_key = hashlib.sha256(
+        f"{vip_entry_id}|{message}".encode("utf-8")
+    ).hexdigest()
+    events = active_trade.setdefault("public_forward_events", {})
+    event = events.get(event_key)
 
+    if isinstance(event, dict) and event.get("status") == "completed":
+        logging.info("Public result already forwarded; duplicate suppressed")
+        return
+    if event is not None:
+        error = PersistenceError("Public result forwarding requires owner reconciliation")
+        PERSISTENCE_GUARD.trip(error)
+        try:
+            write_failure_marker(STATE_FILE, str(error))
+        except PersistenceError:
+            logging.critical("Could not persist public-forward reconciliation marker")
+        raise error
 
+    events[event_key] = {"status": "in_flight"}
+    save_state()
+
+    try:
+        vip_result = await app.bot.send_message(
+            chat_id=VIP_CHANNEL,
+            text=message,
+            reply_parameters=ReplyParameters(message_id=vip_entry_id),
+        )
+    except Exception as exc:
+        logging.error(
+            "VIP result delivery failed; outcome uncertain; error_type=%s",
+            type(exc).__name__,
+        )
+        halt_on_ambiguous_telegram_delivery(VIP_CHANNEL, exc)
+
+    events[event_key] = {
+        "status": "vip_sent",
+        "vip_result_message_id": vip_result.message_id,
+    }
+    save_state()
+
+    try:
+        forwarded = await app.bot.forward_message(
+            chat_id=PUBLIC_CHANNEL,
+            from_chat_id=VIP_CHANNEL,
+            message_id=vip_result.message_id,
+        )
+    except Exception as exc:
+        logging.error(
+            "Public result forward failed; outcome uncertain; error_type=%s",
+            type(exc).__name__,
+        )
+        halt_on_ambiguous_telegram_delivery(PUBLIC_CHANNEL, exc)
+
+    events[event_key] = {
+        "status": "completed",
+        "vip_result_message_id": vip_result.message_id,
+        "public_forward_message_id": forwarded.message_id,
+    }
+    save_state()
 # ==========================================
 # TRADE MANAGEMENT & PROFIT PROTECTION
 # ==========================================
