@@ -6,6 +6,11 @@ on:
       - codex/gold-ai-elite-integration
     paths:
       - ".github/workflows/exness-xauusd-replay.yml"
+      - "smc_ict_backtest.py"
+      - "smc_ict_exness_replay.py"
+      - "exness_tick_backtest_data.py"
+      - "analysis_engine.py"
+      - "smc_ict.py"
 
 permissions:
   contents: read
