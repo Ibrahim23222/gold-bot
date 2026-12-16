@@ -157,24 +157,27 @@ def inspect_trade_delivery_integrity(*, db_path: Optional[str]=None) -> dict:
                             "trade_id": trade_id, "type": "missing_final_lifecycle_event",
                             "automatic_repair": False,
                         })
-                for channel in ("vip", "public"):
-                    rows = conn.execute("""SELECT id,status FROM trade_notifications
-                        WHERE trade_id=? AND channel_type=? AND notification_type='final_result'
-                        ORDER BY id DESC""", (trade_id, channel)).fetchall()
-                    if not rows:
-                        anomalies.append({
-                            "trade_id": trade_id, "channel": channel,
-                            "type": "missing_final_result_notification",
-                            "automatic_repair": False,
-                            "reason": "Original result template must be recovered; never invent message text.",
-                        })
-                    elif not any(row["status"] == "sent" for row in rows):
-                        anomalies.append({
-                            "trade_id": trade_id, "channel": channel,
-                            "type": "final_result_not_confirmed_sent",
-                            "statuses": [row["status"] for row in rows],
-                            "automatic_repair": False,
-                        })
+                # A maintenance cancellation is not a trading result and must
+                # never generate or require a Telegram final-result message.
+                if outcome != "CANCELLED_MAINTENANCE":
+                    for channel in ("vip", "public"):
+                        rows = conn.execute("""SELECT id,status FROM trade_notifications
+                            WHERE trade_id=? AND channel_type=? AND notification_type='final_result'
+                            ORDER BY id DESC""", (trade_id, channel)).fetchall()
+                        if not rows:
+                            anomalies.append({
+                                "trade_id": trade_id, "channel": channel,
+                                "type": "missing_final_result_notification",
+                                "automatic_repair": False,
+                                "reason": "Original result template must be recovered; never invent message text.",
+                            })
+                        elif not any(row["status"] == "sent" for row in rows):
+                            anomalies.append({
+                                "trade_id": trade_id, "channel": channel,
+                                "type": "final_result_not_confirmed_sent",
+                                "statuses": [row["status"] for row in rows],
+                                "automatic_repair": False,
+                            })
         uncertain = conn.execute(
             "SELECT id,trade_id,channel_type,notification_type FROM trade_notifications WHERE status='uncertain' ORDER BY id"
         ).fetchall()
