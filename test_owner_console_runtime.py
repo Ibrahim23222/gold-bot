@@ -4,8 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import owner_console
+import admin_database
 
 from owner_console_runtime import activate_owner_console, resolve_owner_console_config
+
+
+TEST_DB = "/data/gold_ai_admin_test.sqlite3"
 
 
 class OwnerConsoleRuntimeTests(unittest.TestCase):
@@ -64,6 +68,26 @@ class OwnerConsoleRuntimeTests(unittest.TestCase):
                 "GOLD_AI_OWNER_TELEGRAM_ID": "123456",
             }, "production")
 
+    def test_enabled_requires_explicit_absolute_test_database_path(self):
+        base = {
+            "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
+            "GOLD_AI_OWNER_TELEGRAM_ID": "123456",
+        }
+        for path in ("", "relative/test.sqlite3"):
+            with self.subTest(path=path):
+                env = {**base, "GOLD_AI_ADMIN_DB_PATH": path}
+                with self.assertRaisesRegex(RuntimeError, "absolute TEST database path"):
+                    resolve_owner_console_config(env, "test")
+
+    def test_enabled_rejects_production_database_path(self):
+        env = {
+            "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
+            "GOLD_AI_OWNER_TELEGRAM_ID": "123456",
+            "GOLD_AI_ADMIN_DB_PATH": admin_database.DEFAULT_DB_PATH,
+        }
+        with self.assertRaisesRegex(RuntimeError, "production admin database"):
+            resolve_owner_console_config(env, "test")
+
     def test_enabled_requires_ascii_numeric_owner_id(self):
         for value in ("", "١٢٣", "-123", "12.3", "0", " 123 "):
             with self.subTest(value=value):
@@ -71,12 +95,14 @@ class OwnerConsoleRuntimeTests(unittest.TestCase):
                     resolve_owner_console_config({
                         "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
                         "GOLD_AI_OWNER_TELEGRAM_ID": value,
+                        "GOLD_AI_ADMIN_DB_PATH": TEST_DB,
                     }, "test")
 
     def test_enabled_returns_owner_id_in_test_mode(self):
         self.assertEqual(resolve_owner_console_config({
             "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
             "GOLD_AI_OWNER_TELEGRAM_ID": "123456789",
+            "GOLD_AI_ADMIN_DB_PATH": TEST_DB,
         }, "test"), 123456789)
 
 
