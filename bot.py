@@ -8,6 +8,7 @@ import math
 import urllib.request
 import threading
 import hashlib
+import stat
 
 from datetime import datetime, timezone, timedelta, date
 
@@ -165,6 +166,7 @@ def _ledger_call(function, *args, **kwargs):
 def log_read_only_persistence_diagnostics():
     """Log safe persistence diagnostics without changing files or allowing startup."""
     marker_path = STATE_FILE + ".persistence_failed"
+    regular_files = {}
     for label, path in (("STATE", STATE_FILE), ("FAILURE_MARKER", marker_path)):
         try:
             info = os.lstat(path)
@@ -174,12 +176,14 @@ def log_read_only_persistence_diagnostics():
         except OSError as exc:
             logging.error("PERSISTENCE_DIAGNOSTIC %s=INSPECTION_ERROR:%s", label, type(exc).__name__)
             continue
-        if not __import__("stat").S_ISREG(info.st_mode):
+        regular_files[label] = stat.S_ISREG(info.st_mode)
+        if not regular_files[label]:
             logging.error("PERSISTENCE_DIAGNOSTIC %s=UNSAFE_FILE_TYPE", label)
         else:
             logging.error("PERSISTENCE_DIAGNOSTIC %s=PRESENT size_bytes=%s", label, info.st_size)
 
-    try:
+    if regular_files.get("STATE"):
+      try:
         preview = inspect_state_file(STATE_FILE)
         logging.error(
             "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=OK active_trade=%s "
@@ -189,15 +193,20 @@ def log_read_only_persistence_diagnostics():
             preview["public_signals_date"],
             preview["source_sha256"],
         )
-    except Exception as exc:
+      except Exception as exc:
         logging.error(
             "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=FAILED error_type=%s detail=%s",
             type(exc).__name__,
             str(exc)[:240],
         )
+    else:
+        logging.error("PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=SKIPPED_UNSAFE_OR_MISSING")
 
     try:
-        marker = json.loads(open(marker_path, "r", encoding="utf-8").read())
+        if not regular_files.get("FAILURE_MARKER"):
+            raise FileNotFoundError
+        with open(marker_path, "r", encoding="utf-8") as stream:
+            marker = json.load(stream)
         marker_valid = (
             isinstance(marker, dict)
             and marker.get("status") == "PERSISTENCE_FAILURE"
