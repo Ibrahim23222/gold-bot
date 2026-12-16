@@ -215,12 +215,12 @@ def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
         if c["low"] > a["high"]:  # bullish FVG
             lower, upper = a["high"], c["low"]
             broken = next((j for j in range(i + 1, len(data) - 1)
-                           if data[j]["close"] < upper), None)
+                           if data[j]["close"] < lower), None)
             if broken is not None:
                 retest = data[-1]
-                invalidated = any(x["close"] > upper for x in data[broken + 1:-1])
-                if (not invalidated and retest["high"] >= upper
-                        and retest["close"] < upper and retest["close"] < retest["open"]):
+                invalidated = any(x["close"] > lower for x in data[broken + 1:-1])
+                if (not invalidated and retest["high"] >= lower
+                        and retest["close"] < lower and retest["close"] < retest["open"]):
                     result["bearish"] = [lower, upper]
                     break
     return result
