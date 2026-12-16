@@ -103,6 +103,12 @@ def run_backtest(data: dict) -> dict:
     smc_confirmation_counts = {}
     m15_trigger_distribution = {}
     location_aligned_count = 0
+    raw_m15_events = {
+        "liquidity_bullish": set(), "liquidity_bearish": set(),
+        "fvg_bullish": set(), "fvg_bearish": set(),
+        "order_block_bullish": set(), "order_block_bearish": set(),
+        "breaker_bullish": set(), "breaker_bearish": set(),
+    }
     trade_log = []
 
     for index in range(199, len(m1)):
@@ -124,6 +130,25 @@ def run_backtest(data: dict) -> dict:
         base_setup = analysis.get("base_setup") or "NONE"
         base_setup_counts[base_setup] = base_setup_counts.get(base_setup, 0) + 1
         smc = analysis.get("smc_ict", {})
+        if m15:
+            event_key = m15[-1]["time"]
+            sweep = smc.get("m15_liquidity_sweep", {})
+            fvg = smc.get("m15_fvg", {})
+            order_block = smc.get("m15_order_block", {})
+            breaker = smc.get("m15_breaker_block", {})
+            raw_conditions = {
+                "liquidity_bullish": sweep.get("bullish"),
+                "liquidity_bearish": sweep.get("bearish"),
+                "fvg_bullish": fvg.get("bullish") is not None,
+                "fvg_bearish": fvg.get("bearish") is not None,
+                "order_block_bullish": order_block.get("bullish") is not None,
+                "order_block_bearish": order_block.get("bearish") is not None,
+                "breaker_bullish": breaker.get("bullish") is not None,
+                "breaker_bearish": breaker.get("bearish") is not None,
+            }
+            for event_name, detected in raw_conditions.items():
+                if detected:
+                    raw_m15_events[event_name].add(event_key)
         h1_bias = smc.get("h1_structure", {}).get("bias", "UNAVAILABLE")
         m5_bias = smc.get("m5_structure", {}).get("bias", "UNAVAILABLE")
         h1_bias_counts[h1_bias] = h1_bias_counts.get(h1_bias, 0) + 1
@@ -181,6 +206,7 @@ def run_backtest(data: dict) -> dict:
         "aligned_confirmation_count_distribution": smc_confirmation_counts,
         "m15_trigger_count_distribution": m15_trigger_distribution,
         "location_aligned_decisions": location_aligned_count,
+        "unique_m15_event_candles": {key: len(value) for key, value in raw_m15_events.items()},
         "outcomes": outcomes,
         "resolved_trades": resolved,
         "wins": wins,
