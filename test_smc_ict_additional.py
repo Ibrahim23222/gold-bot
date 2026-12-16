@@ -30,7 +30,7 @@ class SmcIctAdditionalTests(unittest.TestCase):
     def test_bullish_market_structure_requires_higher_high_and_higher_low(self):
         data = candles([
             (9, 10, 8, 9.5), (9.5, 12, 9, 11.5),
-            (11, 11, 8.5, 9), (9, 13, 10, 12.5),
+            (11, 11, 8.5, 9), (10.5, 13, 10, 12.5),
             (12, 12, 9.5, 10), (12, 14, 11, 13.5),
             (13, 15, 12, 14),
         ])
