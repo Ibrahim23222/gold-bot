@@ -119,9 +119,13 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
 
 
-def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
+def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None) -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
+    start_bound = _time(decision_start) if isinstance(decision_start, str) else decision_start
+    end_bound = _time(decision_end) if isinstance(decision_end, str) else decision_end
+    if start_bound is not None and end_bound is not None and start_bound >= end_bound:
+        raise ValueError("decision_start must be earlier than decision_end")
     if len(m1) < 200:
         raise ValueError(f"Need at least 200 closed M1 candles; received {len(m1)}")
 
@@ -163,6 +167,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
 
     m1_times = [_time(bar["time"]) for bar in m1]
     m5_times = [_time(bar["time"]) for bar in m5]
+    m5_close_times = [stamp + DURATIONS["M5"] for stamp in m5_times]
     mtf_close_times = {
         name: [_time(bar["time"]) + DURATIONS[name] for bar in data[name]]
         for name in ("H1", "M15", "M5")
@@ -176,6 +181,10 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
     for index in range(199, len(m1)):
         window = m1[max(0, index - 199):index + 1]
         decision_time = m1_times[index] + DURATIONS["M1"]
+        if start_bound is not None and decision_time < start_bound:
+            continue
+        if end_bound is not None and decision_time >= end_bound:
+            break
         phase_started = perf_counter()
         ends = {
             name: bisect_right(mtf_close_times[name], decision_time)
@@ -263,7 +272,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
             continue
 
         future_start = bisect_left(m5_times, decision_time)
-        future = m5[future_start:]
+        future_end = len(m5) if end_bound is None else bisect_right(m5_close_times, end_bound)
+        future = m5[future_start:future_end]
 
         # Independent chronological portfolios: each candidate filter has its
         # own active-trade lock, so excluded entries do not inherit baseline locks.
@@ -395,6 +405,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "symbol": "XAUUSD",
         "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; side-aware Bid/Ask when supplied",
         "provider": provider,
+        "decision_window_utc": {"start_inclusive": start_bound.isoformat() if start_bound else None,
+                                "end_exclusive": end_bound.isoformat() if end_bound else None},
         "performance_diagnostics": {
             "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
             "smc_recomputations": smc_recomputations,
@@ -428,7 +440,9 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "stop_distance_comparison_independent_replays": stop_comparison,
         "entry_filter_independent_chronological_replays": filter_replay_summary,
         "limitations": [
-            "Each stop-distance variant uses its own independent active-trade lock and eligible trade sequence.",
+            "Each stop-distance variant and entry filter uses its own independent active-trade lock and eligible trade sequence.",
+            "When decision_end is supplied, M5 outcome candles are truncated to bars fully closed by that boundary; no post-window price data is used to resolve trades.",
+            "When decision_start is supplied, earlier candles are retained only as indicator/structure warm-up; no decisions before the start boundary are counted.",
             "Entry fills use Ask for BUY and Bid for SELL; exits use Bid for BUY and Ask for SELL when quote-side OHLC is available.",
             "Entry fills are approximated from M5 OHLC overlap with the entry zone.",
             "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
