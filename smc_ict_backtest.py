@@ -93,6 +93,7 @@ def run_backtest(data: dict) -> dict:
     evaluated = 0
     skipped_mtf = 0
     engine_reasons = {}
+    base_setup_counts = {"BUY": 0, "SELL": 0, "NONE": 0}
     h1_bias_counts = {}
     h1_prior_bias_counts = {}
     h1_pivot_counts = {}
@@ -117,6 +118,8 @@ def run_backtest(data: dict) -> dict:
         side = analysis.get("signal")
         reason = analysis.get("reason", "SIGNAL")
         engine_reasons[reason] = engine_reasons.get(reason, 0) + 1
+        base_setup = analysis.get("base_setup") or "NONE"
+        base_setup_counts[base_setup] = base_setup_counts.get(base_setup, 0) + 1
         smc = analysis.get("smc_ict", {})
         h1_bias = smc.get("h1_structure", {}).get("bias", "UNAVAILABLE")
         m5_bias = smc.get("m5_structure", {}).get("bias", "UNAVAILABLE")
@@ -159,6 +162,7 @@ def run_backtest(data: dict) -> dict:
         "skipped_for_insufficient_timeframes": skipped_mtf,
         "signals": counts,
         "engine_wait_reasons": engine_reasons,
+        "baseline_indicator_setups": base_setup_counts,
         "h1_structure_bias_counts": h1_bias_counts,
         "h1_prior_structure_bias_counts": h1_prior_bias_counts,
         "h1_pivot_count_distribution": h1_pivot_counts,
