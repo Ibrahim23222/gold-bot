@@ -142,7 +142,7 @@ def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
         return result
     data = candles[-lookback:]
     # Three-candle FVG formation, later close-through, then current retest.
-    for i in range(len(data) - 1, 2, -1):
+    for i in range(len(data) - 1, 1, -1):
         a, c = data[i - 2], data[i]
         if c["high"] < a["low"]:  # bearish FVG: [upper, lower]
             lower, upper = a["low"], c["high"]
