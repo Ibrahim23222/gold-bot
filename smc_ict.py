@@ -136,6 +136,56 @@ def detect_fvg(raw: Any) -> dict:
 
 
 
+
+def detect_fvg_retest(raw: Any, lookback: int = 60) -> dict:
+    """Return the latest FVG only when a later closed candle retests and rejects it."""
+    candles = _valid_candles(raw, minimum=5)
+    result = {"bullish": None, "bearish": None}
+    if not candles or type(lookback) is not int or lookback < 5:
+        return result
+    data = candles[-lookback:]
+    for index in range(len(data) - 1, 2, -1):
+        a, c = data[index - 3], data[index - 1]
+        retest = data[-1]
+        if c["low"] > a["high"]:
+            lower, upper = a["high"], c["low"]
+            later = data[index:]
+            invalidated = any(x["close"] < lower for x in later[:-1])
+            if (not invalidated and retest["low"] <= upper
+                    and retest["close"] > upper
+                    and retest["close"] > retest["open"]):
+                result["bullish"] = [lower, upper]
+                break
+        if c["high"] < a["low"]:
+            lower, upper = c["high"], a["low"]
+            later = data[index:]
+            invalidated = any(x["close"] > upper for x in later[:-1])
+            if (not invalidated and retest["high"] >= lower
+                    and retest["close"] < lower
+                    and retest["close"] < retest["open"]):
+                result["bearish"] = [lower, upper]
+                break
+    return result
+
+
+def _zone_retested(candle: dict, zone: Any, direction: str) -> bool:
+    if not isinstance(zone, list) or len(zone) != 2:
+        return False
+    try:
+        lower, upper = sorted((float(zone[0]), float(zone[1])))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not _finite(lower) or not _finite(upper):
+        return False
+    if direction == "BULLISH":
+        return (candle["low"] <= upper and candle["close"] > upper
+                and candle["close"] > candle["open"])
+    if direction == "BEARISH":
+        return (candle["high"] >= lower and candle["close"] < lower
+                and candle["close"] < candle["open"])
+    return False
+
+
 def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
     """Detect an inverted FVG only after a close-through and a later rejection retest.
 
@@ -325,8 +375,13 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     h1_structure = detect_market_structure(h1_data)
     m15_sweep = detect_liquidity_sweep(m15_data)
     m15_fvg = detect_fvg(m15_data)
+    m15_fvg_retest = detect_fvg_retest(m15_data)
     m15_ifvg = detect_ifvg(m15_data)
     m15_ob = detect_order_block(m15_data)
+    m15_ob_retest = {
+        "bullish": _zone_retested(m15_data[-1], m15_ob["bullish"], "BULLISH"),
+        "bearish": _zone_retested(m15_data[-1], m15_ob["bearish"], "BEARISH"),
+    }
     m15_breaker = detect_breaker_block(m15_data)
     m15_supply_demand = detect_supply_demand(m15_data)
     m15_pd = premium_discount(m15_data)
@@ -335,12 +390,12 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     bearish = []
     if m15_sweep["bullish"]: bullish.append("LIQUIDITY_SWEEP")
     if m15_sweep["bearish"]: bearish.append("LIQUIDITY_SWEEP")
-    if m15_fvg["bullish"]: bullish.append("FVG")
-    if m15_fvg["bearish"]: bearish.append("FVG")
+    if m15_fvg_retest["bullish"]: bullish.append("FVG_RETEST")
+    if m15_fvg_retest["bearish"]: bearish.append("FVG_RETEST")
     if m15_ifvg["bullish"]: bullish.append("IFVG")
     if m15_ifvg["bearish"]: bearish.append("IFVG")
-    if m15_ob["bullish"]: bullish.append("ORDER_BLOCK")
-    if m15_ob["bearish"]: bearish.append("ORDER_BLOCK")
+    if m15_ob_retest["bullish"]: bullish.append("ORDER_BLOCK_RETEST")
+    if m15_ob_retest["bearish"]: bearish.append("ORDER_BLOCK_RETEST")
     if m15_breaker["bullish"]: bullish.append("BREAKER_BLOCK")
     if m15_breaker["bearish"]: bearish.append("BREAKER_BLOCK")
     if m15_supply_demand["demand"]: bullish.append("DEMAND_RETEST")
@@ -351,7 +406,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     if m5_structure["bias"] == "BEARISH": bearish.append("M5_STRUCTURE")
     bias = h1_structure["bias"]
     aligned_context = bullish if bias == "BULLISH" else bearish if bias == "BEARISH" else []
-    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG", "IFVG", "ORDER_BLOCK", "BREAKER_BLOCK", "DEMAND_RETEST", "SUPPLY_RETEST"}
+    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG_RETEST", "IFVG", "ORDER_BLOCK_RETEST", "BREAKER_BLOCK", "DEMAND_RETEST", "SUPPLY_RETEST"}
     m15_triggers = [item for item in aligned_context if item in m15_trigger_names]
     location_aligned = (
         (bias == "BULLISH" and m15_pd["zone"] == "DISCOUNT")
@@ -380,7 +435,9 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
             and location_aligned
         ),
         "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
-        "m15_fvg": m15_fvg, "m15_ifvg": m15_ifvg, "m15_order_block": m15_ob,
+        "m15_fvg": m15_fvg, "m15_fvg_retest": m15_fvg_retest,
+        "m15_ifvg": m15_ifvg, "m15_order_block": m15_ob,
+        "m15_order_block_retest": m15_ob_retest,
         "m15_breaker_block": m15_breaker, "m15_supply_demand": m15_supply_demand,
         "m15_premium_discount": m15_pd,
         "m5_structure": m5_structure,
