@@ -3,6 +3,8 @@
 # XAUUSD Multi-Level Analysis Engine
 # Version 2.5
 
+from smc_ict import analyze_smc_ict
+
 SYMBOL = "XAUUSD"
 
 DEFAULT_SL = 10.0
@@ -341,7 +343,7 @@ def calculate_rsi_divergence(candles, rsi_values, lookback=60, pivot_span=3):
     return result
 
 
-def analyze_gold(candles):
+def analyze_gold(candles, mtf_candles=None):
 
     if len(candles) < 200:
         return {
@@ -411,7 +413,14 @@ def analyze_gold(candles):
     bullish_di = plus_di > minus_di
     bearish_di = minus_di > plus_di
 
+    smc_ict_data = analyze_smc_ict(
+        mtf_candles.get("H1") if isinstance(mtf_candles, dict) else None,
+        mtf_candles.get("M15") if isinstance(mtf_candles, dict) else None,
+        mtf_candles.get("M5") if isinstance(mtf_candles, dict) else None,
+    )
+
     common_data = {
+        "smc_ict": smc_ict_data,
         "symbol": SYMBOL,
         "adx": round(adx, 2),
         "plus_di": round(plus_di, 2),
@@ -432,6 +441,8 @@ def analyze_gold(candles):
         and bullish_di
         and 52 < rsi < 68
         and bullish_candle
+        and smc_ict_data.get("confirmed") is True
+        and smc_ict_data.get("bias") == "BULLISH"
     ):
         direction = "BUY"
 
@@ -441,6 +452,8 @@ def analyze_gold(candles):
         and bearish_di
         and 32 < rsi < 48
         and bearish_candle
+        and smc_ict_data.get("confirmed") is True
+        and smc_ict_data.get("bias") == "BEARISH"
     ):
         direction = "SELL"
 
@@ -448,7 +461,7 @@ def analyze_gold(candles):
         return {
             **common_data,
             "signal": "WAIT",
-            "reason": "Trend, ADX, DI or momentum confirmation missing"
+            "reason": ("SMC/ICT multi-timeframe confirmation missing" if not smc_ict_data.get("confirmed") else "Trend, ADX, DI or momentum confirmation missing")
         }
 
     zone_low, zone_high, reference_entry = calculate_entry_zone(
