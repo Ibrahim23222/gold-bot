@@ -187,6 +187,8 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 "owner_console_trade_sent_requested_at",
                 "owner_console_report_sent_requested_at",
                 "owner_console_reject_payment_requested_at",
+                "owner_console_extend_sub_id","owner_console_extend_sub_requested_at",
+                "owner_console_cancel_sub_id","owner_console_cancel_sub_requested_at",
             ):
                 context.user_data.pop(pending_key,None)
             if data=="owner:refresh":
