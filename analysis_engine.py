@@ -343,7 +343,7 @@ def calculate_rsi_divergence(candles, rsi_values, lookback=60, pivot_span=3):
     return result
 
 
-def analyze_gold(candles, mtf_candles=None):
+def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
 
     if len(candles) < 200:
         return {
@@ -413,11 +413,12 @@ def analyze_gold(candles, mtf_candles=None):
     bullish_di = plus_di > minus_di
     bearish_di = minus_di > plus_di
 
-    smc_ict_data = analyze_smc_ict(
-        mtf_candles.get("H1") if isinstance(mtf_candles, dict) else None,
-        mtf_candles.get("M15") if isinstance(mtf_candles, dict) else None,
-        mtf_candles.get("M5") if isinstance(mtf_candles, dict) else None,
-    )
+    if smc_ict_data is None:
+        smc_ict_data = analyze_smc_ict(
+            mtf_candles.get("H1") if isinstance(mtf_candles, dict) else None,
+            mtf_candles.get("M15") if isinstance(mtf_candles, dict) else None,
+            mtf_candles.get("M5") if isinstance(mtf_candles, dict) else None,
+        )
 
     bullish_setup = (
         bullish_trend and strong_trend and bullish_di

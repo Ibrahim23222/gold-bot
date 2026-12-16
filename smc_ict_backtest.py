@@ -6,10 +6,13 @@ current GOLD AI ELITE signal engine and conservative M5 outcome handling.
 from __future__ import annotations
 
 import json
+from bisect import bisect_left, bisect_right
+from time import perf_counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from analysis_engine import analyze_gold
+from smc_ict import analyze_smc_ict
 from biquote_timeframes import fetch_backtest_timeframes
 
 DURATIONS = {"M1": timedelta(minutes=1), "M5": timedelta(minutes=5),
@@ -132,19 +135,51 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
     active_until_by_stop = {"10": None, "20": None}
     skipped_active_by_stop = {"10": 0, "20": 0}
 
+    # Parse timestamps once. The original loop reparsed every historical
+    # higher-timeframe candle for every M1 decision (quadratic work).
+    m1_times = [_time(bar["time"]) for bar in m1]
+    m5_times = [_time(bar["time"]) for bar in m5]
+    mtf_close_times = {
+        name: [_time(bar["time"]) + DURATIONS[name] for bar in data[name]]
+        for name in ("H1", "M15", "M5")
+    }
+    last_mtf_key = None
+    cached_smc = None
+    phase_seconds = {"mtf_indexing": 0.0, "smc_recompute": 0.0,
+                     "indicator_engine": 0.0, "outcome_simulation": 0.0}
+    smc_recomputations = 0
+
     for index in range(199, len(m1)):
         window = m1[max(0, index - 199):index + 1]
-        decision_time = _time(window[-1]["time"]) + DURATIONS["M1"]
-        h1 = closed_asof(data["H1"], decision_time, DURATIONS["H1"])
-        m15 = closed_asof(data["M15"], decision_time, DURATIONS["M15"])
-        m5_closed = closed_asof(data["M5"], decision_time, DURATIONS["M5"])
-        if any(len(rows) < MINIMUMS[name] for name, rows in
-               (("H1", h1), ("M15", m15), ("M5", m5_closed))):
+        decision_time = m1_times[index] + DURATIONS["M1"]
+        phase_started = perf_counter()
+        ends = {
+            name: bisect_right(mtf_close_times[name], decision_time)
+            for name in ("H1", "M15", "M5")
+        }
+        phase_seconds["mtf_indexing"] += perf_counter() - phase_started
+        if any(ends[name] < MINIMUMS[name] for name in ("H1", "M15", "M5")):
             skipped_mtf += 1
             continue
 
+        h1 = data["H1"][:ends["H1"]]
+        m15 = data["M15"][:ends["M15"]]
+        m5_closed = data["M5"][:ends["M5"]]
+        mtf_key = (ends["H1"], ends["M15"], ends["M5"])
+        if mtf_key != last_mtf_key:
+            phase_started = perf_counter()
+            cached_smc = analyze_smc_ict(h1, m15, m5_closed)
+            phase_seconds["smc_recompute"] += perf_counter() - phase_started
+            smc_recomputations += 1
+            last_mtf_key = mtf_key
+
         evaluated += 1
-        analysis = analyze_gold(window, mtf_candles={"H1": h1, "M15": m15, "M5": m5_closed})
+        phase_started = perf_counter()
+        analysis = analyze_gold(
+            window, mtf_candles={"H1": h1, "M15": m15, "M5": m5_closed},
+            smc_ict_data=cached_smc,
+        )
+        phase_seconds["indicator_engine"] += perf_counter() - phase_started
         side = analysis.get("signal")
         reason = analysis.get("reason", "SIGNAL")
         engine_reasons[reason] = engine_reasons.get(reason, 0) + 1
@@ -192,7 +227,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         if side not in ("BUY", "SELL"):
             continue
 
-        future = [bar for bar in m5 if _time(bar["time"]) >= decision_time]
+        future_start = bisect_left(m5_times, decision_time)
+        future = m5[future_start:]
         # Each stop variant runs its own trade lifecycle. A longer 20 USD
         # trade must not inherit the 10 USD variant's availability window.
         for distance in ("10", "20"):
@@ -200,7 +236,9 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
             if active_until is not None and decision_time < active_until:
                 skipped_active_by_stop[distance] += 1
                 continue
+            phase_started = perf_counter()
             result = simulate_outcome(analysis, future, stop_distance=float(distance))
+            phase_seconds["outcome_simulation"] += perf_counter() - phase_started
             stop_comparison_results[distance].append(result)
             last_bar_index = result.get("last_bar_index")
             if last_bar_index is not None and 0 <= last_bar_index < len(future):
@@ -243,6 +281,12 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "symbol": "XAUUSD",
         "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; independent stop-variant trade locks",
         "provider": provider,
+        "performance_diagnostics": {
+            "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
+            "smc_recomputations": smc_recomputations,
+            "m1_decisions_considered": max(0, len(m1) - 199),
+            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, and cached SMC/ICT per unchanged H1/M15/M5 candle set",
+        },
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
         "skipped_for_insufficient_timeframes": skipped_mtf,
