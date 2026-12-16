@@ -35,5 +35,24 @@ class BiQuoteTimeframeTests(unittest.TestCase):
             biquote_timeframes.parse_closed_timeframe(self.payload(is_open=True), interval="5m", minimum=2)
 
 
+    def test_parser_rejects_timestamp_not_aligned_to_interval(self):
+        payload = self.payload()
+        payload["bars"][1]["openTime"] = "2026-12-16T05:57:00Z"
+        with self.assertRaises(ValueError):
+            biquote_timeframes.parse_closed_timeframe(payload, interval="5m", minimum=1)
+
+    def test_parser_rejects_unknown_interval_and_invalid_minimum(self):
+        with self.assertRaises(ValueError):
+            biquote_timeframes.parse_closed_timeframe(self.payload(), interval="2m", minimum=1)
+        with self.assertRaises(ValueError):
+            biquote_timeframes.parse_closed_timeframe(self.payload(), interval="5m", minimum=0)
+
+    def test_parser_rejects_duplicate_closed_timestamps(self):
+        payload = self.payload()
+        payload["bars"][0]["openTime"] = payload["bars"][1]["openTime"]
+        with self.assertRaises(ValueError):
+            biquote_timeframes.parse_closed_timeframe(payload, interval="5m", minimum=1)
+
+
 if __name__ == "__main__":
     unittest.main()
