@@ -28,8 +28,8 @@ class SmcIctTests(unittest.TestCase):
     def test_bearish_ifvg_requires_close_through_and_retest(self):
         data = candles([
             (9, 10, 8, 9), (9, 10, 8.5, 9.5),
-            (12, 13, 12, 12.5), (11, 12, 10.5, 11),
-            (11.2, 12.1, 10.8, 11),
+            (12, 13, 12, 12.5), (10.5, 11, 9, 9.5),
+            (10.2, 10.5, 9.5, 9.8),
         ])
         self.assertEqual(smc_ict.detect_ifvg(data)["bearish"], [10.0, 12.0])
 
@@ -188,7 +188,7 @@ class InvalidatedRetestTests(unittest.TestCase):
         data = candles([
             (9, 10, 8, 9), (9, 10, 8.5, 9.5),
             (12, 13, 12, 12.5), (9.5, 10, 9, 9.2),
-            (12.1, 12.5, 11.8, 12.3), (11.8, 12.2, 11.5, 11.7),
+            (12.1, 12.5, 11.8, 12.3), (10.2, 10.5, 9.5, 9.7),
         ])
         self.assertIsNone(smc_ict.detect_ifvg(data)["bearish"])
 
