@@ -335,7 +335,7 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertIsNotNone(persisted["active_trade"])
         self.assertEqual(persisted["active_trade"]["entry_delivery_status"], "pending")
 
-    def test_tp1_protection_state_failure_latches_after_result_alert(self):
+    def test_tp1_combined_alert_precedes_protection_state_failure(self):
         bot.active_trade = {
             "direction": "BUY",
             "entry": 2000.0,
@@ -356,10 +356,11 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(bot.active_trade["next_target"], 1)
         self.assertEqual(bot.active_trade["protection_stage"], 1)
         self.assertEqual(bot.active_trade["current_stop"], 2000.0)
-        self.assertGreaterEqual(alert.await_count, 2)
+        self.assertEqual(alert.await_count, 1)
+        self.assertIn("تم رفع وقف الخسارة إلى نقطة الدخول (BE)", alert.await_args.args[1])
         self.assertTrue(failure_marker_path(str(self.state_path)).exists())
 
-    def test_tp2_protection_state_failure_latches_after_protection_alert(self):
+    def test_tp2_combined_alert_precedes_protection_state_failure(self):
         bot.active_trade = {
             "direction": "BUY",
             "entry": 2000.0,
@@ -380,7 +381,8 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(bot.active_trade["next_target"], 2)
         self.assertEqual(bot.active_trade["protection_stage"], 2)
         self.assertEqual(bot.active_trade["current_stop"], 2010.0)
-        self.assertGreaterEqual(alert.await_count, 2)
+        self.assertEqual(alert.await_count, 1)
+        self.assertIn("تم تحديث مستوى الحماية للصفقة إلى TP1", alert.await_args.args[1])
         self.assertTrue(failure_marker_path(str(self.state_path)).exists())
 
     def test_shutdown_save_failure_is_caught_and_marked(self):
