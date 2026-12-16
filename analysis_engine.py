@@ -419,7 +419,18 @@ def analyze_gold(candles, mtf_candles=None):
         mtf_candles.get("M5") if isinstance(mtf_candles, dict) else None,
     )
 
+    bullish_setup = (
+        bullish_trend and strong_trend and bullish_di
+        and 52 < rsi < 68 and bullish_candle
+    )
+    bearish_setup = (
+        bearish_trend and strong_trend and bearish_di
+        and 32 < rsi < 48 and bearish_candle
+    )
+    base_setup = "BUY" if bullish_setup else "SELL" if bearish_setup else None
+
     common_data = {
+        "base_setup": base_setup,
         "smc_ict": smc_ict_data,
         "symbol": SYMBOL,
         "adx": round(adx, 2),
@@ -436,22 +447,14 @@ def analyze_gold(candles, mtf_candles=None):
     }
 
     if (
-        bullish_trend
-        and strong_trend
-        and bullish_di
-        and 52 < rsi < 68
-        and bullish_candle
+        bullish_setup
         and smc_ict_data.get("confirmed") is True
         and smc_ict_data.get("bias") == "BULLISH"
     ):
         direction = "BUY"
 
     elif (
-        bearish_trend
-        and strong_trend
-        and bearish_di
-        and 32 < rsi < 48
-        and bearish_candle
+        bearish_setup
         and smc_ict_data.get("confirmed") is True
         and smc_ict_data.get("bias") == "BEARISH"
     ):
@@ -461,7 +464,11 @@ def analyze_gold(candles, mtf_candles=None):
         return {
             **common_data,
             "signal": "WAIT",
-            "reason": ("SMC/ICT multi-timeframe confirmation missing" if not smc_ict_data.get("confirmed") else "Trend, ADX, DI or momentum confirmation missing")
+            "reason": (
+                "SMC/ICT multi-timeframe confirmation missing"
+                if base_setup is not None
+                else "Trend, ADX, DI or momentum confirmation missing"
+            )
         }
 
     zone_low, zone_high, reference_entry = calculate_entry_zone(
