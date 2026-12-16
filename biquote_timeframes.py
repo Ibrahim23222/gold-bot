@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 
 BASE_URL = "https://biquote.io"
 TIMEFRAMES = {"H1": ("1h", 168), "M15": ("15m", 192), "M5": ("5m", 288)}
+INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
 
 
 def _utc(value):
@@ -30,6 +31,10 @@ def _number(value, field):
 
 
 def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
+    if interval not in INTERVAL_MINUTES:
+        raise ValueError("Unsupported OHLC interval")
+    if type(minimum) is not int or minimum < 1:
+        raise ValueError("Invalid minimum candle count")
     if not isinstance(payload, dict) or payload.get("symbol") != symbol or payload.get("interval") != interval:
         raise ValueError("BiQuote OHLC response symbol or interval mismatch")
     bars = payload.get("bars")
@@ -43,6 +48,10 @@ def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
         if bar.get("isOpen") is not False:
             continue
         stamp = _utc(bar.get("openTime"))
+        interval_minutes = INTERVAL_MINUTES[interval]
+        if (stamp.second != 0 or stamp.microsecond != 0
+                or stamp.minute % interval_minutes != 0):
+            raise ValueError("OHLC candle timestamp is not aligned to its interval")
         if stamp in seen:
             raise ValueError("Duplicate OHLC candle timestamp")
         seen.add(stamp)
