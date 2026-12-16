@@ -167,7 +167,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     stop_comparison_results = {"10": [], "20": []}
     active_until_by_stop = {"10": None, "20": None}
     skipped_active_by_stop = {"10": 0, "20": 0}
-    filter_names = ("ADX>=25", "ADX>=30", "FVG", "IFVG", "BREAKER_BLOCK", "FVG+IFVG", "FVG+BREAKER_BLOCK", "IFVG+BREAKER_BLOCK", "ADX>=25+FVG", "ADX>=25+IFVG", "ADX>=25+BREAKER_BLOCK", "ADX>=25+FVG+BREAKER_BLOCK", "ADX>=25+IFVG+BREAKER_BLOCK", "ADX>=25+FVG+IFVG", "ADX>=25+FVG+IFVG+BREAKER_BLOCK")
+    filter_names = ("ADX>=25", "ADX>=30", "ADX>=40", "FVG", "IFVG", "BREAKER_BLOCK", "FVG+IFVG", "FVG+BREAKER_BLOCK", "IFVG+BREAKER_BLOCK", "ADX>=25+FVG", "ADX>=25+IFVG", "ADX>=25+BREAKER_BLOCK", "ADX>=25+FVG+BREAKER_BLOCK", "ADX>=25+IFVG+BREAKER_BLOCK", "ADX>=25+FVG+IFVG", "ADX>=25+FVG+IFVG+BREAKER_BLOCK")
     active_until_by_filter = {name: None for name in filter_names}
     filter_replays = {
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
@@ -297,6 +297,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         filter_passes = {
             "ADX>=25": strong_adx,
             "ADX>=30": adx_value is not None and adx_value >= 30,
+            "ADX>=40": adx_value is not None and adx_value >= 40,
             "FVG": has_fvg,
             "IFVG": has_ifvg,
             "BREAKER_BLOCK": has_breaker,
