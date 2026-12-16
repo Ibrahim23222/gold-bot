@@ -33,12 +33,20 @@ def _touches(bar: dict, level: float) -> bool:
     return float(bar["low"]) <= level <= float(bar["high"])
 
 
-def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
-    """Conservative entry/exit replay; ambiguous same-bar stop/target resolves to stop."""
+def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float | None = None) -> dict:
+    """Conservative replay; optional stop distance enables a like-for-like risk comparison."""
     side = signal["signal"]
     entry = float(signal["entry"])
     zone_low, zone_high = map(float, signal["entry_zone"])
-    stop = float(signal["stop_loss"])
+    if stop_distance is None:
+        stop = float(signal["stop_loss"])
+        effective_stop_distance = abs(entry - stop)
+    else:
+        effective_stop_distance = float(stop_distance)
+        if not (effective_stop_distance > 0 and effective_stop_distance < float("inf")):
+            raise ValueError("stop_distance must be positive and finite")
+        stop = entry - effective_stop_distance if side == "BUY" else entry + effective_stop_distance
+    stop_points = round(effective_stop_distance * 10)
     tp1, tp2, tp3 = map(float, signal["take_profit"])
 
     fill_index = next(
@@ -55,9 +63,9 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
     fill_bar = future_m5[fill_index]
     fill_low, fill_high = float(fill_bar["low"]), float(fill_bar["high"])
     if side == "BUY" and fill_low <= stop:
-        return {"outcome": "SL", "points": -100, "last_bar_index": fill_index}
+        return {"outcome": "SL", "points": -stop_points, "last_bar_index": fill_index}
     if side == "SELL" and fill_high >= stop:
-        return {"outcome": "SL", "points": -100, "last_bar_index": fill_index}
+        return {"outcome": "SL", "points": -stop_points, "last_bar_index": fill_index}
 
     highest_target = 0
     targets = [tp1, tp2, tp3]
@@ -78,7 +86,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
 
         if stop_hit:
             if highest_target == 0:
-                return {"outcome": "SL", "points": -100, "last_bar_index": bar_index}
+                return {"outcome": "SL", "points": -stop_points, "last_bar_index": bar_index}
             return {"outcome": f"TP{highest_target}_PROTECTED", "points": highest_target * 50 + 50, "last_bar_index": bar_index}
         if target_hit:
             highest_target += 1
@@ -120,6 +128,7 @@ def run_backtest(data: dict) -> dict:
         "breaker_bullish": set(), "breaker_bearish": set(),
     }
     trade_log = []
+    stop_comparison_results = {"10": [], "20": []}
     active_until = None
     skipped_active_trade = 0
 
@@ -189,7 +198,10 @@ def run_backtest(data: dict) -> dict:
         counts[side] += 1
 
         future = [bar for bar in m5 if _time(bar["time"]) >= decision_time]
-        result = simulate_outcome(analysis, future)
+        result = simulate_outcome(analysis, future, stop_distance=10)
+        comparison_20 = simulate_outcome(analysis, future, stop_distance=20)
+        stop_comparison_results["10"].append(result)
+        stop_comparison_results["20"].append(comparison_20)
         outcomes[result["outcome"]] = outcomes.get(result["outcome"], 0) + 1
         points += result["points"]
         last_bar_index = result.get("last_bar_index")
@@ -206,6 +218,23 @@ def run_backtest(data: dict) -> dict:
 
     resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
     wins = sum(v for k, v in outcomes.items() if k.endswith("_PROTECTED") or k == "TP3")
+    stop_comparison = {}
+    for distance, results in stop_comparison_results.items():
+        counts_by_outcome = {}
+        for item in results:
+            counts_by_outcome[item["outcome"]] = counts_by_outcome.get(item["outcome"], 0) + 1
+        resolved_count = sum(v for k, v in counts_by_outcome.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+        wins_count = sum(v for k, v in counts_by_outcome.items() if k.endswith("_PROTECTED") or k == "TP3")
+        stop_comparison[distance] = {
+            "stop_distance_usd": int(distance),
+            "signals_tested": len(results),
+            "outcomes": counts_by_outcome,
+            "resolved_trades": resolved_count,
+            "wins": wins_count,
+            "win_rate_percent": round(100 * wins_count / resolved_count, 2) if resolved_count else None,
+            "net_approved_points": sum(item["points"] for item in results),
+            "loss_points_per_full_stop": -int(distance) * 10,
+        }
     return {
         "symbol": "XAUUSD",
         "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits",
@@ -232,7 +261,9 @@ def run_backtest(data: dict) -> dict:
         "wins": wins,
         "win_rate_percent": round(100 * wins / resolved, 2) if resolved else None,
         "net_approved_points": points,
+        "stop_distance_comparison_same_signal_cohort": stop_comparison,
         "limitations": [
+            "The 10 USD and 20 USD comparison uses the same generated signal cohort; eligibility is governed by the 10 USD baseline replay lock.",
             "BiQuote supplies rolling windows, not a multi-month archive.",
             "Entry fills are approximated from M5 OHLC overlap with the entry zone.",
             "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
