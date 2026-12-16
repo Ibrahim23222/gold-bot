@@ -269,6 +269,47 @@ def detect_order_block(raw: Any, lookback: int = 30) -> dict:
     return result
 
 
+
+def detect_order_block_retest(raw: Any, lookback: int = 30) -> dict:
+    """Return an OB only when a later closed candle retests after displacement."""
+    candles = _valid_candles(raw, minimum=6)
+    result = {"bullish": None, "bearish": None}
+    if not candles or type(lookback) is not int or lookback < 6:
+        return result
+    window = candles[-lookback:]
+    # Reserve the final candle exclusively for the retest.
+    for index in range(len(window) - 2, 0, -1):
+        displacement = window[index]
+        baseline = window[max(0, index - 14):index]
+        ranges = [item["high"] - item["low"] for item in baseline]
+        average_range = sum(ranges) / len(ranges) if ranges else 0.0
+        if average_range <= 0:
+            continue
+        body = displacement["close"] - displacement["open"]
+        if body >= average_range * 1.5:
+            ob_index = next((j for j in range(index - 1, -1, -1)
+                             if window[j]["close"] < window[j]["open"]), None)
+            if ob_index is None:
+                continue
+            low, high = window[ob_index]["low"], window[ob_index]["high"]
+            if any(item["close"] < low for item in window[ob_index + 1:-1]):
+                continue
+            if _zone_retested(window[-1], [low, high], "BULLISH"):
+                result["bullish"] = [low, high]
+                break
+        elif body <= -average_range * 1.5:
+            ob_index = next((j for j in range(index - 1, -1, -1)
+                             if window[j]["close"] > window[j]["open"]), None)
+            if ob_index is None:
+                continue
+            low, high = window[ob_index]["low"], window[ob_index]["high"]
+            if any(item["close"] > high for item in window[ob_index + 1:-1]):
+                continue
+            if _zone_retested(window[-1], [low, high], "BEARISH"):
+                result["bearish"] = [low, high]
+                break
+    return result
+
 def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     """Find a prior opposite OB invalidated by a close, then retested and rejected."""
     candles = _valid_candles(raw, minimum=8)
@@ -386,10 +427,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     m15_fvg_retest = detect_fvg_retest(m15_data)
     m15_ifvg = detect_ifvg(m15_data)
     m15_ob = detect_order_block(m15_data)
-    m15_ob_retest = {
-        "bullish": _zone_retested(m15_data[-1], m15_ob["bullish"], "BULLISH"),
-        "bearish": _zone_retested(m15_data[-1], m15_ob["bearish"], "BEARISH"),
-    }
+    m15_ob_retest = detect_order_block_retest(m15_data)
     m15_breaker = detect_breaker_block(m15_data)
     m15_supply_demand = detect_supply_demand(m15_data)
     m15_pd = premium_discount(m15_data)
