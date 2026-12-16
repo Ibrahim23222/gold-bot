@@ -57,7 +57,11 @@ def aggregate_report(*, channel_type: str, period_type: str,
     start, end = period_bounds(period_type, now)
     start_iso, end_iso = start.isoformat(), end.isoformat()
     with admin_database.connect(db_path) as conn:
-        rows = conn.execute("""SELECT t.id,t.final_outcome,t.points
+        rows = conn.execute("""SELECT t.id,t.final_outcome,t.points,
+                   (SELECT MAX(e.points) FROM trade_events e
+                    WHERE e.trade_id=t.id
+                      AND e.event_type IN ('tp1_reached','tp2_reached','tp3_reached'))
+                   AS highest_target_points
             FROM trades t
             WHERE t.status='closed'
               AND t.final_outcome!='CANCELLED_MAINTENANCE'
@@ -86,15 +90,25 @@ def aggregate_report(*, channel_type: str, period_type: str,
             raise ValueError(f"Stop-loss outcome has positive dollar P/L for trade {row['id']}")
         if outcome in {"FRIDAY_PROTECTION", "NEWS_PROTECTION"} and realized_pnl_usd <= 0:
             raise ValueError(f"Profit-protection outcome is not profitable for trade {row['id']}")
-        # Reaching TP1 locks in the user's minimum credited result:
-        # exactly $10-equivalent = 100 gold points, even if protection later
-        # closes the trade at entry. This is a reporting credit, not a claim
-        # that the final exit price itself realized $10 of cash P/L.
-        gold_points = (
-            10 * DOLLAR_TO_GOLD_POINTS
-            if outcome == "TP1_BE"
-            else realized_pnl_usd * DOLLAR_TO_GOLD_POINTS
-        )
+        # Target points are milestone credits, not additive and not derived
+        # from the dollar distance between entry and exit. The highest target
+        # reached determines the trade's credited points (TP1=100, TP2=150,
+        # TP3=200), including trades later closed by protection/early exit.
+        highest_target_points = row["highest_target_points"]
+        if highest_target_points is not None:
+            if highest_target_points not in {100, 150, 200}:
+                raise ValueError(f"Invalid target milestone points for trade {row['id']}")
+            gold_points = float(highest_target_points)
+        elif outcome == "TP1_BE":
+            # Backward compatibility for older TP1 records without target events.
+            gold_points = 100.0
+        elif outcome == "TP2":
+            gold_points = 150.0
+        elif outcome == "TP3":
+            gold_points = 200.0
+        else:
+            # For trades that never reached a target, retain realized P/L points.
+            gold_points = realized_pnl_usd * DOLLAR_TO_GOLD_POINTS
         total += 1
         net += gold_points
         profit += max(gold_points, 0)
