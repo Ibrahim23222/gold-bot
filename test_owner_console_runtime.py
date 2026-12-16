@@ -1,9 +1,42 @@
 import unittest
+from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
+
+import owner_console
 
 from owner_console_runtime import resolve_owner_console_config
 
 
 class OwnerConsoleRuntimeTests(unittest.TestCase):
+    def test_owner_console_accepts_only_owner_in_private_chat(self):
+        owner = SimpleNamespace(id=123456)
+        private = SimpleNamespace(type="private")
+        group = SimpleNamespace(type="group")
+        self.assertTrue(owner_console._is_owner(
+            SimpleNamespace(effective_user=owner,effective_chat=private),123456))
+        self.assertFalse(owner_console._is_owner(
+            SimpleNamespace(effective_user=owner,effective_chat=group),123456))
+        self.assertFalse(owner_console._is_owner(
+            SimpleNamespace(effective_user=SimpleNamespace(id=999),effective_chat=private),123456))
+
+    def test_owner_retry_confirmation_requires_exact_phrase(self):
+        self.assertTrue(owner_console._retry_confirmation_matches(
+            owner_console.RETRY_CONFIRMATION_TEXT))
+        self.assertFalse(owner_console._retry_confirmation_matches(
+            owner_console.RETRY_CONFIRMATION_TEXT + " نعم"))
+
+    def test_pending_owner_input_expires_and_rejects_future_timestamp(self):
+        now=datetime(2026,12,16,20,0,tzinfo=timezone.utc)
+        fresh=SimpleNamespace(user_data={
+            "action_requested_at":(now-timedelta(seconds=30)).isoformat()})
+        expired=SimpleNamespace(user_data={
+            "action_requested_at":(now-timedelta(seconds=owner_console.PENDING_INPUT_TTL_SECONDS+1)).isoformat()})
+        future=SimpleNamespace(user_data={
+            "action_requested_at":(now+timedelta(seconds=1)).isoformat()})
+        self.assertTrue(owner_console._pending_input_is_fresh(fresh,"action",now=now))
+        self.assertFalse(owner_console._pending_input_is_fresh(expired,"action",now=now))
+        self.assertFalse(owner_console._pending_input_is_fresh(future,"action",now=now))
+
     def test_disabled_by_default(self):
         self.assertIsNone(resolve_owner_console_config({}, "test"))
 
