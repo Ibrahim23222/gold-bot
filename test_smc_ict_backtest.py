@@ -3,10 +3,26 @@ import unittest
 from datetime import datetime, timezone
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import closed_asof, simulate_outcome
+from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, simulate_outcome
 
 
 class SmcIctBacktestTests(unittest.TestCase):
+    def test_decision_window_is_start_inclusive_and_end_exclusive(self):
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        self.assertTrue(decision_in_window(start, start, end))
+        self.assertFalse(decision_in_window(end, start, end))
+        self.assertFalse(decision_in_window(datetime(2026, 11, 30, 23, 59, tzinfo=timezone.utc), start, end))
+
+    def test_future_window_includes_only_fully_closed_m5_bars(self):
+        end = datetime(2026, 12, 1, 0, 10, tzinfo=timezone.utc)
+        closes = [
+            datetime(2026, 12, 1, 0, 5, tzinfo=timezone.utc),
+            datetime(2026, 12, 1, 0, 10, tzinfo=timezone.utc),
+            datetime(2026, 12, 1, 0, 15, tzinfo=timezone.utc),
+        ]
+        self.assertEqual(closed_bar_end_index(closes, end), 2)
+
     def test_closed_asof_excludes_forming_higher_timeframe_bar(self):
         bars = [
             {"time": "2026-12-16T10:00:00Z"},
