@@ -1,6 +1,17 @@
 name: SMC ICT long-window Dukascopy replay
 
 on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "analysis_engine.py"
+      - "smc_ict.py"
+      - "smc_ict_backtest.py"
+      - "dukascopy_backtest_data.py"
+      - "smc_ict_dukascopy_replay.py"
+      - "test_dukascopy_backtest_data.py"
+      - ".github/workflows/dukascopy-smc-ict-backtest.yml"
   push:
     branches:
       - codex/gold-ai-elite-integration
