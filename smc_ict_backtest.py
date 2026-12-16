@@ -96,6 +96,7 @@ def run_backtest(data: dict) -> dict:
     base_setup_counts = {"BUY": 0, "SELL": 0, "NONE": 0}
     h1_bias_counts = {}
     h1_prior_bias_counts = {}
+    h1_swing_progression_counts = {}
     h1_pivot_counts = {}
     m5_bias_counts = {}
     smc_confirmed_count = 0
@@ -127,6 +128,8 @@ def run_backtest(data: dict) -> dict:
         h1_structure = smc.get("h1_structure", {})
         prior_bias = h1_structure.get("prior_bias", "UNAVAILABLE")
         h1_prior_bias_counts[prior_bias] = h1_prior_bias_counts.get(prior_bias, 0) + 1
+        progression = h1_structure.get("high_trend", "UNKNOWN") + "/" + h1_structure.get("low_trend", "UNKNOWN")
+        h1_swing_progression_counts[progression] = h1_swing_progression_counts.get(progression, 0) + 1
         pivot_count = f'{h1_structure.get("high_pivot_count", 0)}/{h1_structure.get("low_pivot_count", 0)}'
         h1_pivot_counts[pivot_count] = h1_pivot_counts.get(pivot_count, 0) + 1
         m5_bias_counts[m5_bias] = m5_bias_counts.get(m5_bias, 0) + 1
@@ -166,6 +169,7 @@ def run_backtest(data: dict) -> dict:
         "h1_structure_bias_counts": h1_bias_counts,
         "h1_prior_structure_bias_counts": h1_prior_bias_counts,
         "h1_pivot_count_distribution": h1_pivot_counts,
+        "h1_swing_progression_distribution": h1_swing_progression_counts,
         "m5_structure_bias_counts": m5_bias_counts,
         "smc_ict_confirmed_decisions": smc_confirmed_count,
         "aligned_confirmation_count_distribution": smc_confirmation_counts,
