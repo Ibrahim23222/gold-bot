@@ -1,7 +1,8 @@
-"""Short-window, no-lookahead SMC/ICT replay using BiQuote closed OHLC candles.
+"""Short-window, no-lookahead SMC/ICT replay using closed OHLC candles.
 
-This is a diagnostic backtest, not a broker-execution simulation. It uses the
-current GOLD AI ELITE signal engine and conservative M5 outcome handling.
+Candles may optionally include bid_* and ask_* OHLC fields. When present,
+entry fills and exits use the correct quote side; legacy OHLC-only datasets
+retain their original behavior.
 """
 from __future__ import annotations
 
@@ -36,8 +37,26 @@ def _touches(bar: dict, level: float) -> bool:
     return float(bar["low"]) <= level <= float(bar["high"])
 
 
+def _entry_range(bar: dict, side: str) -> tuple[float, float]:
+    """BUY entries use Ask; SELL entries use Bid."""
+    prefix = "ask" if side == "BUY" else "bid"
+    return (
+        float(bar.get(f"{prefix}_low", bar["low"])),
+        float(bar.get(f"{prefix}_high", bar["high"])),
+    )
+
+
+def _exit_range(bar: dict, side: str) -> tuple[float, float]:
+    """BUY exits use Bid; SELL exits use Ask."""
+    prefix = "bid" if side == "BUY" else "ask"
+    return (
+        float(bar.get(f"{prefix}_low", bar["low"])),
+        float(bar.get(f"{prefix}_high", bar["high"])),
+    )
+
+
 def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float | None = None) -> dict:
-    """Conservative replay; optional stop distance enables a like-for-like risk comparison."""
+    """Conservative replay; use side-aware quotes when bid/ask OHLC is available."""
     side = signal["signal"]
     entry = float(signal["entry"])
     zone_low, zone_high = map(float, signal["entry_zone"])
@@ -52,19 +71,18 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     stop_points = round(effective_stop_distance * 10)
     tp1, tp2, tp3 = map(float, signal["take_profit"])
 
-    fill_index = next(
-        (i for i, bar in enumerate(future_m5)
-         if float(bar["low"]) <= zone_high and float(bar["high"]) >= zone_low),
-        None,
-    )
+    fill_index = None
+    for i, bar in enumerate(future_m5):
+        entry_low, entry_high = _entry_range(bar, side)
+        if entry_low <= zone_high and entry_high >= zone_low:
+            fill_index = i
+            break
     if fill_index is None:
         return {"outcome": "NOT_FILLED", "points": 0, "last_bar_index": None}
 
-    # OHLC cannot reveal whether the entry-zone touch happened before a
-    # target touch inside the same M5 candle. Apply the conservative rule:
-    # a stop touch on the fill candle is a loss; do not credit targets on it.
-    fill_bar = future_m5[fill_index]
-    fill_low, fill_high = float(fill_bar["low"]), float(fill_bar["high"])
+    # OHLC cannot reveal whether entry and exit levels were touched in order.
+    # Treat a stop on the fill candle as a loss and never credit its targets.
+    fill_low, fill_high = _exit_range(future_m5[fill_index], side)
     if side == "BUY" and fill_low <= stop:
         return {"outcome": "SL", "points": -stop_points, "last_bar_index": fill_index}
     if side == "SELL" and fill_high >= stop:
@@ -73,7 +91,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     highest_target = 0
     targets = [tp1, tp2, tp3]
     for bar_index, bar in enumerate(future_m5[fill_index + 1:], start=fill_index + 1):
-        low, high = float(bar["low"]), float(bar["high"])
+        low, high = _exit_range(bar, side)
         if side == "BUY":
             protective = stop if highest_target == 0 else (entry if highest_target == 1 else tp1)
             stop_hit = low <= protective
@@ -135,8 +153,6 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
     active_until_by_stop = {"10": None, "20": None}
     skipped_active_by_stop = {"10": 0, "20": 0}
 
-    # Parse timestamps once. The original loop reparsed every historical
-    # higher-timeframe candle for every M1 decision (quadratic work).
     m1_times = [_time(bar["time"]) for bar in m1]
     m5_times = [_time(bar["time"]) for bar in m5]
     mtf_close_times = {
@@ -229,8 +245,6 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
 
         future_start = bisect_left(m5_times, decision_time)
         future = m5[future_start:]
-        # Each stop variant runs its own trade lifecycle. A longer 20 USD
-        # trade must not inherit the 10 USD variant's availability window.
         for distance in ("10", "20"):
             active_until = active_until_by_stop[distance]
             if active_until is not None and decision_time < active_until:
@@ -279,7 +293,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         }
     return {
         "symbol": "XAUUSD",
-        "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; independent stop-variant trade locks",
+        "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; side-aware Bid/Ask when supplied",
         "provider": provider,
         "performance_diagnostics": {
             "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
@@ -313,10 +327,10 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "stop_distance_comparison_independent_replays": stop_comparison,
         "limitations": [
             "Each stop-distance variant uses its own independent active-trade lock and eligible trade sequence.",
-            "BiQuote supplies rolling windows, not a multi-month archive.",
+            "Entry fills use Ask for BUY and Bid for SELL; exits use Bid for BUY and Ask for SELL when quote-side OHLC is available.",
             "Entry fills are approximated from M5 OHLC overlap with the entry zone.",
             "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
-            "Spread, slippage, commissions and intra-candle tick order are not modelled.",
+            "Slippage, commissions and intra-candle tick ordering are not fully modelled.",
             "A small recent sample is diagnostic only and cannot establish profitability.",
         ],
         "trades": trade_log,
