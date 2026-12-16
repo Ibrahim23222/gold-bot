@@ -1,0 +1,88 @@
+name: Exness SMC ICT six-month validation (Mar-Aug 2026)
+
+on:
+  push:
+    branches:
+      - codex/gold-ai-elite-integration
+    paths:
+      - ".github/workflows/exness-smc-ict-mar-aug-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download January-August Exness XAUUSD archives (Jan-Feb warm-up)
+        run: |
+          set -euo pipefail
+          mkdir -p exness-months
+          for month in 01 02 03 04 05 06 07 08; do
+            url="https://ticks.ex2archive.com/ticks/XAUUSD/2026/${month}/Exness_XAUUSD_2026_${month}.zip"
+            echo "Downloading Exness XAUUSD 2026-${month}"
+            curl --fail --location --retry 2 --max-time 360 "${url}" \
+              -o "exness-months/XAUUSD_2026_${month}.zip"
+            unzip -t "exness-months/XAUUSD_2026_${month}.zip"
+          done
+
+      - name: Package monthly archives
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          files=sorted(Path("exness-months").glob("*.zip"))
+          if len(files) != 8:
+              raise SystemExit(f"Expected 8 monthly archives including warm-up, found {len(files)}")
+          with zipfile.ZipFile("exness-xauusd-jan-aug-2026.zip", "w", zipfile.ZIP_STORED) as outer:
+              for path in files:
+                  outer.write(path, arcname=path.name)
+          print("Prepared monthly archives:", [path.name for path in files])
+          PY
+
+      - name: Compile replay and run unit tests
+        run: |
+          set -euo pipefail
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py exness_tick_backtest_data.py smc_ict_exness_replay.py
+          python -m unittest discover -v
+
+      - name: Run side-aware Exness March-August replay with Jan-Feb warm-up
+        run: |
+          set -euo pipefail
+          python smc_ict_exness_replay.py \
+            --archive exness-xauusd-jan-aug-2026.zip \
+            --decision-start 2026-03-01T00:00:00+00:00 \
+            --decision-end 2026-09-01T00:00:00+00:00 \
+            --output smc_ict_exness_mar_aug_results.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result=json.loads(Path("smc_ict_exness_mar_aug_results.json").read_text())
+          expected={"start_inclusive":"2026-03-01T00:00:00+00:00","end_exclusive":"2026-09-01T00:00:00+00:00"}
+          if result.get("decision_window_utc") != expected:
+              raise SystemExit(f"Wrong decision window: {result.get('decision_window_utc')}")
+          summary={key:result.get(key) for key in (
+              "provider","decision_window_utc","window_counts","evaluated_decisions",
+              "signals","outcomes","resolved_trades","wins","win_rate_percent",
+              "net_approved_points","entry_filter_independent_chronological_replays"
+          )}
+          print(json.dumps(summary, indent=2))
+          PY
+
+      - name: Upload Exness March-August research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: exness-smc-ict-validation-mar-aug-2026
+          path: smc_ict_exness_mar_aug_results.json
+          if-no-files-found: error
+          retention-days: 30
