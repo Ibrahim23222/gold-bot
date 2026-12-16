@@ -188,7 +188,7 @@ class InvalidatedRetestTests(unittest.TestCase):
         data = candles([
             (9, 10, 8, 9), (9, 10, 8.5, 9.5),
             (12, 13, 12, 12.5), (9.5, 10, 9, 9.2),
-            (10.2, 10.5, 10, 10.3), (9.8, 10.2, 9.5, 9.7),
+            (12.1, 12.5, 11.8, 12.3), (11.8, 12.2, 11.5, 11.7),
         ])
         self.assertIsNone(smc_ict.detect_ifvg(data)["bearish"])
 
