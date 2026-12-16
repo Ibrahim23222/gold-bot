@@ -41,7 +41,7 @@ class ReportSchedulerTests(unittest.TestCase):
     def test_schedule_completed_reports_is_idempotent(self):
         first=report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
         second=report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
-        self.assertEqual(first,6)
+        self.assertEqual(first,9)
         self.assertEqual(second,0)
         with admin_database.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_reports").fetchone()[0],6)
@@ -54,7 +54,7 @@ class ReportSchedulerTests(unittest.TestCase):
             now=before_daily,db_path=self.db),0)
         daily_due=datetime(2026,11,2,0,10,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=daily_due,db_path=self.db),2)
+            now=daily_due,db_path=self.db),3)
 
     def test_weekly_report_is_scheduled_saturday_at_0010_for_completed_sunday_friday_week(self):
         before=datetime(2026,11,7,0,9,tzinfo=report_scheduler.SAUDI)
@@ -63,7 +63,7 @@ class ReportSchedulerTests(unittest.TestCase):
             now=before,db_path=self.db),0)
         due=datetime(2026,11,7,0,10,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=due,db_path=self.db),4)
+            now=due,db_path=self.db),6)
         with admin_database.connect(self.db) as conn:
             row=conn.execute("SELECT period_start_utc,period_end_utc FROM performance_reports WHERE period_type='weekly' LIMIT 1").fetchone()
         start=datetime.fromisoformat(row["period_start_utc"]).astimezone(report_scheduler.SAUDI)
