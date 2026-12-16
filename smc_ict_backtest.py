@@ -46,6 +46,16 @@ def _entry_range(bar: dict, side: str) -> tuple[float, float]:
     )
 
 
+def decision_in_window(decision_time: datetime, start: datetime | None = None, end: datetime | None = None) -> bool:
+    """Return whether a decision timestamp is inside [start, end)."""
+    return (start is None or decision_time >= start) and (end is None or decision_time < end)
+
+
+def closed_bar_end_index(close_times: list[datetime], end: datetime | None) -> int:
+    """Index after the last bar fully closed by end; prevents cross-window exits."""
+    return len(close_times) if end is None else bisect_right(close_times, end)
+
+
 def _exit_range(bar: dict, side: str) -> tuple[float, float]:
     """BUY exits use Bid; SELL exits use Ask."""
     prefix = "bid" if side == "BUY" else "ask"
@@ -272,7 +282,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             continue
 
         future_start = bisect_left(m5_times, decision_time)
-        future_end = len(m5) if end_bound is None else bisect_right(m5_close_times, end_bound)
+        future_end = closed_bar_end_index(m5_close_times, end_bound)
         future = m5[future_start:future_end]
 
         # Independent chronological portfolios: each candidate filter has its
