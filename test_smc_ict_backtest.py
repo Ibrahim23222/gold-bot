@@ -111,8 +111,8 @@ class SmcIctBacktestTests(unittest.TestCase):
 
     def test_tp2_protection_scores_150_points(self):
         signal = {"signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5], "stop_loss": 90, "take_profit": [110, 115, 120]}
-        future = [{"low": 99, "high": 101}, {"low": 109, "high": 111}, {"low": 109.9, "high": 116}]
-        self.assertEqual(simulate_outcome(signal, future), {"outcome": "TP2_PROTECTED", "points": 150, "last_bar_index": 2})
+        future = [{"low": 99, "high": 101}, {"low": 109, "high": 111}, {"low": 114, "high": 116}, {"low": 109.9, "high": 112}]
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "TP2_PROTECTED", "points": 150, "last_bar_index": 3})
 
     def test_tp3_scores_200_points(self):
         signal = {"signal": "SELL", "entry": 100, "entry_zone": [99.5, 100.5], "stop_loss": 110, "take_profit": [90, 85, 80]}
