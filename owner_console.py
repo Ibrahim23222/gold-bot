@@ -1,7 +1,7 @@
 """Owner-only Telegram console for payment and VIP delivery reconciliation.
 
-This module is intentionally not registered by bot.py. Production activation
-requires a separate owner-approved integration and a verified database path.
+This module is registered by owner_console_runtime only when explicit TEST-mode
+and dedicated TEST-database guards pass. It must never be activated in production.
 """
 from __future__ import annotations
 
@@ -157,8 +157,8 @@ def _console_view(owner_id: int):
 def register_owner_console(application: Any, owner_telegram_id: int) -> None:
     """Register isolated owner handlers on an existing PTB Application.
 
-    Do not call from the production bot until the owner explicitly approves
-    the separate admin/VIP integration.
+    Runtime registration is permitted only after TEST-mode and dedicated
+    TEST-database validation; production activation is prohibited.
     """
     if type(owner_telegram_id) is not int or owner_telegram_id<=0:
         raise ValueError("A positive owner Telegram ID is required")
