@@ -129,8 +129,8 @@ def run_backtest(data: dict) -> dict:
     }
     trade_log = []
     stop_comparison_results = {"10": [], "20": []}
-    active_until = None
-    skipped_active_trade = 0
+    active_until_by_stop = {"10": None, "20": None}
+    skipped_active_by_stop = {"10": 0, "20": 0}
 
     for index in range(199, len(m1)):
         window = m1[max(0, index - 199):index + 1]
@@ -141,10 +141,6 @@ def run_backtest(data: dict) -> dict:
         if any(len(rows) < MINIMUMS[name] for name, rows in
                (("H1", h1), ("M15", m15), ("M5", m5_closed))):
             skipped_mtf += 1
-            continue
-
-        if active_until is not None and decision_time < active_until:
-            skipped_active_trade += 1
             continue
 
         evaluated += 1
@@ -195,26 +191,33 @@ def run_backtest(data: dict) -> dict:
         smc_confirmation_counts[str(confirmation_count)] = smc_confirmation_counts.get(str(confirmation_count), 0) + 1
         if side not in ("BUY", "SELL"):
             continue
-        counts[side] += 1
 
         future = [bar for bar in m5 if _time(bar["time"]) >= decision_time]
-        result = simulate_outcome(analysis, future, stop_distance=10)
-        comparison_20 = simulate_outcome(analysis, future, stop_distance=20)
-        stop_comparison_results["10"].append(result)
-        stop_comparison_results["20"].append(comparison_20)
-        outcomes[result["outcome"]] = outcomes.get(result["outcome"], 0) + 1
-        points += result["points"]
-        last_bar_index = result.get("last_bar_index")
-        if last_bar_index is not None and 0 <= last_bar_index < len(future):
-            active_until = _time(future[last_bar_index]["time"]) + DURATIONS["M5"]
-        trade_log.append({
-            "decision_time": decision_time.isoformat(),
-            "direction": side,
-            "entry": analysis["entry"],
-            "entry_zone": analysis["entry_zone"],
-            "smc_ict_confirmations": analysis["smc_ict"].get("confirmations", []),
-            **result,
-        })
+        # Each stop variant runs its own trade lifecycle. A longer 20 USD
+        # trade must not inherit the 10 USD variant's availability window.
+        for distance in ("10", "20"):
+            active_until = active_until_by_stop[distance]
+            if active_until is not None and decision_time < active_until:
+                skipped_active_by_stop[distance] += 1
+                continue
+            result = simulate_outcome(analysis, future, stop_distance=float(distance))
+            stop_comparison_results[distance].append(result)
+            last_bar_index = result.get("last_bar_index")
+            if last_bar_index is not None and 0 <= last_bar_index < len(future):
+                active_until_by_stop[distance] = _time(future[last_bar_index]["time"]) + DURATIONS["M5"]
+
+            if distance == "10":
+                counts[side] += 1
+                outcomes[result["outcome"]] = outcomes.get(result["outcome"], 0) + 1
+                points += result["points"]
+                trade_log.append({
+                    "decision_time": decision_time.isoformat(),
+                    "direction": side,
+                    "entry": analysis["entry"],
+                    "entry_zone": analysis["entry_zone"],
+                    "smc_ict_confirmations": analysis["smc_ict"].get("confirmations", []),
+                    **result,
+                })
 
     resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
     wins = sum(v for k, v in outcomes.items() if k.endswith("_PROTECTED") or k == "TP3")
@@ -234,15 +237,17 @@ def run_backtest(data: dict) -> dict:
             "win_rate_percent": round(100 * wins_count / resolved_count, 2) if resolved_count else None,
             "net_approved_points": sum(item["points"] for item in results),
             "loss_points_per_full_stop": -int(distance) * 10,
+            "skipped_while_own_trade_active": skipped_active_by_stop[distance],
         }
     return {
         "symbol": "XAUUSD",
-        "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits",
+        "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; independent stop-variant trade locks",
         "provider": "BiQuote",
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
         "skipped_for_insufficient_timeframes": skipped_mtf,
-        "skipped_while_trade_active": skipped_active_trade,
+        "skipped_while_trade_active": skipped_active_by_stop["10"],
+        "skipped_while_trade_active_by_stop": skipped_active_by_stop,
         "signals": counts,
         "engine_wait_reasons": engine_reasons,
         "baseline_indicator_setups": base_setup_counts,
@@ -261,9 +266,9 @@ def run_backtest(data: dict) -> dict:
         "wins": wins,
         "win_rate_percent": round(100 * wins / resolved, 2) if resolved else None,
         "net_approved_points": points,
-        "stop_distance_comparison_same_signal_cohort": stop_comparison,
+        "stop_distance_comparison_independent_replays": stop_comparison,
         "limitations": [
-            "The 10 USD and 20 USD comparison uses the same generated signal cohort; eligibility is governed by the 10 USD baseline replay lock.",
+            "Each stop-distance variant uses its own independent active-trade lock and eligible trade sequence.",
             "BiQuote supplies rolling windows, not a multi-month archive.",
             "Entry fills are approximated from M5 OHLC overlap with the entry zone.",
             "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
