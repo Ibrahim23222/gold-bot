@@ -152,6 +152,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
     stop_comparison_results = {"10": [], "20": []}
     active_until_by_stop = {"10": None, "20": None}
     skipped_active_by_stop = {"10": 0, "20": 0}
+    filter_names = ("ADX>=25", "ADX>=30", "FVG", "ADX>=25+FVG")
+    active_until_by_filter = {name: None for name in filter_names}
+    filter_replays = {
+        name: {"signals_considered": 0, "skipped_while_trade_active": 0,
+               "outcomes": {}, "net_approved_points": 0}
+        for name in filter_names
+    }
 
     m1_times = [_time(bar["time"]) for bar in m1]
     m5_times = [_time(bar["time"]) for bar in m5]
@@ -245,6 +252,35 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
 
         future_start = bisect_left(m5_times, decision_time)
         future = m5[future_start:]
+
+        # Independent chronological portfolios: each candidate filter has its
+        # own active-trade lock, so excluded entries do not inherit baseline locks.
+        adx_value = analysis.get("adx")
+        adx_value = float(adx_value) if adx_value is not None else None
+        triggers = analysis.get("smc_ict", {}).get("m15_trigger_confirmations", [])
+        filter_passes = {
+            "ADX>=25": adx_value is not None and adx_value >= 25,
+            "ADX>=30": adx_value is not None and adx_value >= 30,
+            "FVG": "FVG" in triggers,
+            "ADX>=25+FVG": adx_value is not None and adx_value >= 25 and "FVG" in triggers,
+        }
+        for filter_name, passed in filter_passes.items():
+            if not passed:
+                continue
+            portfolio = filter_replays[filter_name]
+            active_until = active_until_by_filter[filter_name]
+            if active_until is not None and decision_time < active_until:
+                portfolio["skipped_while_trade_active"] += 1
+                continue
+            result = simulate_outcome(analysis, future, stop_distance=10.0)
+            portfolio["signals_considered"] += 1
+            outcome = result["outcome"]
+            portfolio["outcomes"][outcome] = portfolio["outcomes"].get(outcome, 0) + 1
+            portfolio["net_approved_points"] += result["points"]
+            last_bar_index = result.get("last_bar_index")
+            if last_bar_index is not None and 0 <= last_bar_index < len(future):
+                active_until_by_filter[filter_name] = _time(future[last_bar_index]["time"]) + DURATIONS["M5"]
+
         for distance in ("10", "20"):
             active_until = active_until_by_stop[distance]
             if active_until is not None and decision_time < active_until:
@@ -299,6 +335,25 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
 
     resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
     wins = sum(v for k, v in outcomes.items() if k.endswith("_PROTECTED") or k == "TP3")
+    filter_replay_summary = {}
+    for filter_name, portfolio in filter_replays.items():
+        filter_outcomes = portfolio["outcomes"]
+        filter_resolved = sum(v for k, v in filter_outcomes.items()
+                              if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+        filter_wins = sum(v for k, v in filter_outcomes.items()
+                          if k.endswith("_PROTECTED") or k == "TP3")
+        filter_replay_summary[filter_name] = {
+            "signals_considered": portfolio["signals_considered"],
+            "skipped_while_trade_active": portfolio["skipped_while_trade_active"],
+            "outcomes": filter_outcomes,
+            "resolved_trades": filter_resolved,
+            "wins": filter_wins,
+            "losses": filter_resolved - filter_wins,
+            "win_rate_percent": round(100 * filter_wins / filter_resolved, 2) if filter_resolved else None,
+            "net_approved_points": portfolio["net_approved_points"],
+            "stop_distance_usd": 10,
+            "portfolio_lock": "independent chronological lock per filter",
+        }
     stop_comparison = {}
     for distance, results in stop_comparison_results.items():
         counts_by_outcome = {}
@@ -351,6 +406,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "win_rate_percent": round(100 * wins / resolved, 2) if resolved else None,
         "net_approved_points": points,
         "stop_distance_comparison_independent_replays": stop_comparison,
+        "entry_filter_independent_chronological_replays": filter_replay_summary,
         "limitations": [
             "Each stop-distance variant uses its own independent active-trade lock and eligible trade sequence.",
             "Entry fills use Ask for BUY and Bid for SELL; exits use Bid for BUY and Ask for SELL when quote-side OHLC is available.",
