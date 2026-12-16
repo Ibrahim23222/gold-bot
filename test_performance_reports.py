@@ -106,6 +106,8 @@ class PerformanceReportTests(unittest.TestCase):
             entry_low=2000,entry_high=2002,reference_entry=2001,
             stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
             opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
+        trade_ledger.mark_published(
+            trade_id=trade["id"],channel_type="vip",entry_message_id=997,db_path=self.db)
         trade_ledger.add_trade_event(
             trade_id=trade["id"],event_key=f"trade:{trade['id']}:target:1",
             event_type="tp1_reached",price=2011,points=100,db_path=self.db)
