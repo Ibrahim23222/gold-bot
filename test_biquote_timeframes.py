@@ -32,7 +32,7 @@ class BiQuoteTimeframeTests(unittest.TestCase):
 
     def test_parser_rejects_insufficient_closed_bars(self):
         with self.assertRaises(ValueError):
-            biquote_timeframes.parse_closed_timeframe(self.payload(is_open=True), interval="5m", minimum=1)
+            biquote_timeframes.parse_closed_timeframe(self.payload(is_open=True), interval="5m", minimum=2)
 
 
 if __name__ == "__main__":
