@@ -183,22 +183,22 @@ def log_read_only_persistence_diagnostics():
             logging.error("PERSISTENCE_DIAGNOSTIC %s=PRESENT size_bytes=%s", label, info.st_size)
 
     if regular_files.get("STATE"):
-      try:
-        preview = inspect_state_file(STATE_FILE)
-        logging.error(
-            "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=OK active_trade=%s "
-            "public_signals_sent=%s public_signals_date=%s sha256=%s",
-            preview["active_trade"] is not None,
-            preview["public_signals_sent"],
-            preview["public_signals_date"],
-            preview["source_sha256"],
-        )
-      except Exception as exc:
-        logging.error(
-            "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=FAILED error_type=%s detail=%s",
-            type(exc).__name__,
-            str(exc)[:240],
-        )
+        try:
+            preview = inspect_state_file(STATE_FILE)
+            logging.error(
+                "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=OK active_trade=%s "
+                "public_signals_sent=%s public_signals_date=%s sha256=%s",
+                preview["active_trade"] is not None,
+                preview["public_signals_sent"],
+                preview["public_signals_date"],
+                preview["source_sha256"],
+            )
+        except Exception as exc:
+            logging.error(
+                "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=FAILED error_type=%s detail=%s",
+                type(exc).__name__,
+                str(exc)[:240],
+            )
     else:
         logging.error("PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=SKIPPED_UNSAFE_OR_MISSING")
 
