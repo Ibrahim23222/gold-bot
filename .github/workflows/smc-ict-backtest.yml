@@ -1,0 +1,36 @@
+name: SMC ICT historical replay
+
+on:
+  push:
+    branches:
+      - codex/gold-ai-elite-integration
+    paths:
+      - "smc_ict.py"
+      - "biquote_timeframes.py"
+      - "smc_ict_backtest.py"
+      - "analysis_engine.py"
+      - ".github/workflows/smc-ict-backtest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile replay modules
+        run: python -m py_compile analysis_engine.py smc_ict.py biquote_timeframes.py smc_ict_backtest.py
+      - name: Fetch closed BiQuote windows and run historical replay
+        run: python smc_ict_backtest.py
+      - name: Upload replay report
+        uses: actions/upload-artifact@v4
+        with:
+          name: smc-ict-historical-replay
+          path: smc_ict_backtest_results.json
+          if-no-files-found: error
