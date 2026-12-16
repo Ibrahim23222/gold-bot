@@ -79,6 +79,7 @@ jobs:
                           raise SystemExit(f"Missing nested CSV in {archive.name}")
                       raw_stream=inner.open(csv_name)
                       source="nested CSV"
+                  # Accept the two observed archive layouts; validate the CSV contents identically.
                   with raw_stream:
                       reader=csv.reader(io.TextIOWrapper(raw_stream,encoding="utf-8-sig",newline=""))
                       header=next(reader,None)
