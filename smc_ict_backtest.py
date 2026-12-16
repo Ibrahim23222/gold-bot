@@ -1,0 +1,539 @@
+"""Short-window, no-lookahead SMC/ICT replay using closed OHLC candles.
+
+Candles may optionally include bid_* and ask_* OHLC fields. When present,
+entry fills and exits use the correct quote side; legacy OHLC-only datasets
+retain their original behavior.
+"""
+from __future__ import annotations
+
+import json
+from bisect import bisect_left, bisect_right
+from time import perf_counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from analysis_engine import analyze_gold
+from smc_ict import analyze_smc_ict
+from biquote_timeframes import fetch_backtest_timeframes
+from news_calendar_filter import is_in_news_blackout
+
+DURATIONS = {"M1": timedelta(minutes=1), "M5": timedelta(minutes=5),
+             "M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
+MINIMUMS = {"H1": 20, "M15": 10, "M5": 10}
+
+
+def _time(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Candle time must be timezone-aware")
+    return parsed.astimezone(timezone.utc)
+
+
+def closed_asof(candles: list[dict], asof: datetime, duration: timedelta) -> list[dict]:
+    """Only return bars whose full interval had ended by the decision timestamp."""
+    return [bar for bar in candles if _time(bar["time"]) + duration <= asof]
+
+
+def _touches(bar: dict, level: float) -> bool:
+    return float(bar["low"]) <= level <= float(bar["high"])
+
+
+def _entry_range(bar: dict, side: str) -> tuple[float, float]:
+    """BUY entries use Ask; SELL entries use Bid."""
+    prefix = "ask" if side == "BUY" else "bid"
+    return (
+        float(bar.get(f"{prefix}_low", bar["low"])),
+        float(bar.get(f"{prefix}_high", bar["high"])),
+    )
+
+
+def decision_in_window(decision_time: datetime, start: datetime | None = None, end: datetime | None = None) -> bool:
+    """Return whether a decision timestamp is inside [start, end)."""
+    return (start is None or decision_time >= start) and (end is None or decision_time < end)
+
+
+def closed_bar_end_index(close_times: list[datetime], end: datetime | None) -> int:
+    """Index after the last bar fully closed by end; prevents cross-window exits."""
+    return len(close_times) if end is None else bisect_right(close_times, end)
+
+
+def _exit_range(bar: dict, side: str) -> tuple[float, float]:
+    """BUY exits use Bid; SELL exits use Ask."""
+    prefix = "bid" if side == "BUY" else "ask"
+    return (
+        float(bar.get(f"{prefix}_low", bar["low"])),
+        float(bar.get(f"{prefix}_high", bar["high"])),
+    )
+
+
+def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float | None = None) -> dict:
+    """Conservative replay; use side-aware quotes when bid/ask OHLC is available."""
+    side = signal["signal"]
+    entry = float(signal["entry"])
+    zone_low, zone_high = map(float, signal["entry_zone"])
+    if stop_distance is None:
+        stop = float(signal["stop_loss"])
+        effective_stop_distance = abs(entry - stop)
+    else:
+        effective_stop_distance = float(stop_distance)
+        if not (effective_stop_distance > 0 and effective_stop_distance < float("inf")):
+            raise ValueError("stop_distance must be positive and finite")
+        stop = entry - effective_stop_distance if side == "BUY" else entry + effective_stop_distance
+    stop_points = round(effective_stop_distance * 10)
+    tp1, tp2, tp3 = map(float, signal["take_profit"])
+
+    fill_index = None
+    for i, bar in enumerate(future_m5):
+        entry_low, entry_high = _entry_range(bar, side)
+        if entry_low <= zone_high and entry_high >= zone_low:
+            fill_index = i
+            break
+    if fill_index is None:
+        return {"outcome": "NOT_FILLED", "points": 0, "last_bar_index": None}
+
+    # OHLC cannot reveal whether entry and exit levels were touched in order.
+    # Treat a stop on the fill candle as a loss and never credit its targets.
+    fill_low, fill_high = _exit_range(future_m5[fill_index], side)
+    if side == "BUY" and fill_low <= stop:
+        return {"outcome": "SL", "points": -stop_points, "last_bar_index": fill_index}
+    if side == "SELL" and fill_high >= stop:
+        return {"outcome": "SL", "points": -stop_points, "last_bar_index": fill_index}
+
+    highest_target = 0
+    targets = [tp1, tp2, tp3]
+    for bar_index, bar in enumerate(future_m5[fill_index + 1:], start=fill_index + 1):
+        low, high = _exit_range(bar, side)
+        if side == "BUY":
+            protective = stop if highest_target == 0 else (entry if highest_target == 1 else tp1)
+            stop_hit = low <= protective
+            next_target = targets[highest_target] if highest_target < 3 else None
+            target_hit = next_target is not None and high >= next_target
+        elif side == "SELL":
+            protective = stop if highest_target == 0 else (entry if highest_target == 1 else tp1)
+            stop_hit = high >= protective
+            next_target = targets[highest_target] if highest_target < 3 else None
+            target_hit = next_target is not None and low <= next_target
+        else:
+            raise ValueError("Unknown signal direction")
+
+        if stop_hit:
+            if highest_target == 0:
+                return {"outcome": "SL", "points": -stop_points, "last_bar_index": bar_index}
+            return {"outcome": f"TP{highest_target}_PROTECTED", "points": highest_target * 50 + 50, "last_bar_index": bar_index}
+        if target_hit:
+            highest_target += 1
+            if highest_target == 3:
+                return {"outcome": "TP3", "points": 200, "last_bar_index": bar_index}
+
+    if highest_target:
+        return {"outcome": f"TP{highest_target}_OPEN", "points": 0, "last_bar_index": len(future_m5) - 1}
+    return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
+
+
+def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
+    m1 = data["M1"]
+    m5 = data["M5"]
+    start_bound = _time(decision_start) if isinstance(decision_start, str) else decision_start
+    end_bound = _time(decision_end) if isinstance(decision_end, str) else decision_end
+    if start_bound is not None and end_bound is not None and start_bound >= end_bound:
+        raise ValueError("decision_start must be earlier than decision_end")
+    if len(m1) < 200:
+        raise ValueError(f"Need at least 200 closed M1 candles; received {len(m1)}")
+
+    counts = {"BUY": 0, "SELL": 0}
+    outcomes = {"TP1_PROTECTED": 0, "TP1_OPEN": 0, "TP2_PROTECTED": 0,
+                "TP2_OPEN": 0, "TP3": 0, "SL": 0, "NOT_FILLED": 0, "UNRESOLVED": 0}
+    points = 0
+    evaluated = 0
+    skipped_mtf = 0
+    engine_reasons = {}
+    base_setup_counts = {"BUY": 0, "SELL": 0, "NONE": 0}
+    h1_bias_counts = {}
+    h1_prior_bias_counts = {}
+    h1_swing_progression_counts = {}
+    h1_pivot_counts = {}
+    m5_bias_counts = {}
+    smc_confirmed_count = 0
+    smc_confirmation_counts = {}
+    m15_trigger_distribution = {}
+    location_aligned_count = 0
+    raw_m15_events = {
+        "liquidity_bullish": set(), "liquidity_bearish": set(),
+        "fvg_bullish": set(), "fvg_bearish": set(),
+        "order_block_bullish": set(), "order_block_bearish": set(),
+        "breaker_bullish": set(), "breaker_bearish": set(),
+        "ifvg_bullish": set(), "ifvg_bearish": set(),
+    }
+    trade_log = []
+    stop_comparison_results = {"10": [], "20": []}
+    active_until_by_stop = {"10": None, "20": None}
+    skipped_active_by_stop = {"10": 0, "20": 0}
+    filter_names = ("ADX>=25", "ADX>=30", "ADX>=40", "FVG", "IFVG", "BREAKER_BLOCK", "FVG+IFVG", "FVG+BREAKER_BLOCK", "IFVG+BREAKER_BLOCK", "ADX>=25+FVG", "ADX>=25+IFVG", "ADX>=25+BREAKER_BLOCK", "ADX>=25+FVG+BREAKER_BLOCK", "ADX>=25+IFVG+BREAKER_BLOCK", "ADX>=25+FVG+IFVG", "ADX>=25+FVG+IFVG+BREAKER_BLOCK")
+    active_until_by_filter = {name: None for name in filter_names}
+    filter_replays = {
+        name: {"signals_considered": 0, "skipped_while_trade_active": 0,
+               "outcomes": {}, "net_approved_points": 0}
+        for name in filter_names
+    }
+    news_event_times = sorted(news_event_times or [])
+    news_minutes = (10, 30, 60)
+    news_active_until = {minutes: None for minutes in news_minutes}
+    news_filter_portfolios = {
+        minutes: {"signals_considered": 0, "skipped_for_news": 0,
+                  "skipped_while_trade_active": 0, "outcomes": {},
+                  "net_approved_points": 0}
+        for minutes in news_minutes
+    }
+
+    m1_times = [_time(bar["time"]) for bar in m1]
+    m5_times = [_time(bar["time"]) for bar in m5]
+    m5_close_times = [stamp + DURATIONS["M5"] for stamp in m5_times]
+    mtf_close_times = {
+        name: [_time(bar["time"]) + DURATIONS[name] for bar in data[name]]
+        for name in ("H1", "M15", "M5")
+    }
+    last_mtf_key = None
+    cached_smc = None
+    phase_seconds = {"mtf_indexing": 0.0, "smc_recompute": 0.0,
+                     "indicator_engine": 0.0, "outcome_simulation": 0.0}
+    smc_recomputations = 0
+
+    for index in range(199, len(m1)):
+        window = m1[max(0, index - 199):index + 1]
+        decision_time = m1_times[index] + DURATIONS["M1"]
+        if start_bound is not None and decision_time < start_bound:
+            continue
+        if end_bound is not None and decision_time >= end_bound:
+            break
+        phase_started = perf_counter()
+        ends = {
+            name: bisect_right(mtf_close_times[name], decision_time)
+            for name in ("H1", "M15", "M5")
+        }
+        phase_seconds["mtf_indexing"] += perf_counter() - phase_started
+        if any(ends[name] < MINIMUMS[name] for name in ("H1", "M15", "M5")):
+            skipped_mtf += 1
+            continue
+
+        h1 = data["H1"][:ends["H1"]]
+        m15 = data["M15"][:ends["M15"]]
+        m5_closed = data["M5"][:ends["M5"]]
+        mtf_key = (ends["H1"], ends["M15"], ends["M5"])
+        if mtf_key != last_mtf_key:
+            phase_started = perf_counter()
+            # Research replay only: cap structural history to a rolling window.
+            # Pattern detectors use at most 50-bar lookbacks; 500 bars retains
+            # substantial recent swing context without rescanning full history.
+            smc_lookbacks = {"H1": 500, "M15": 500, "M5": 500}
+            cached_smc = analyze_smc_ict(
+                h1[-smc_lookbacks["H1"]:],
+                m15[-smc_lookbacks["M15"]:],
+                m5_closed[-smc_lookbacks["M5"]:],
+            )
+            phase_seconds["smc_recompute"] += perf_counter() - phase_started
+            smc_recomputations += 1
+            last_mtf_key = mtf_key
+
+        evaluated += 1
+        phase_started = perf_counter()
+        analysis = analyze_gold(
+            window, mtf_candles={"H1": h1, "M15": m15, "M5": m5_closed},
+            smc_ict_data=cached_smc,
+        )
+        phase_seconds["indicator_engine"] += perf_counter() - phase_started
+        side = analysis.get("signal")
+        reason = analysis.get("reason", "SIGNAL")
+        engine_reasons[reason] = engine_reasons.get(reason, 0) + 1
+        base_setup = analysis.get("base_setup") or "NONE"
+        base_setup_counts[base_setup] = base_setup_counts.get(base_setup, 0) + 1
+        smc = analysis.get("smc_ict", {})
+        if m15:
+            event_key = m15[-1]["time"]
+            sweep = smc.get("m15_liquidity_sweep", {})
+            fvg = smc.get("m15_fvg", {})
+            order_block = smc.get("m15_order_block", {})
+            breaker = smc.get("m15_breaker_block", {})
+            ifvg = smc.get("m15_ifvg", {})
+            raw_conditions = {
+                "liquidity_bullish": sweep.get("bullish"),
+                "liquidity_bearish": sweep.get("bearish"),
+                "fvg_bullish": fvg.get("bullish") is not None,
+                "fvg_bearish": fvg.get("bearish") is not None,
+                "order_block_bullish": order_block.get("bullish") is not None,
+                "order_block_bearish": order_block.get("bearish") is not None,
+                "breaker_bullish": breaker.get("bullish") is not None,
+                "breaker_bearish": breaker.get("bearish") is not None,
+                "ifvg_bullish": ifvg.get("bullish") is not None,
+                "ifvg_bearish": ifvg.get("bearish") is not None,
+            }
+            for event_name, detected in raw_conditions.items():
+                if detected:
+                    raw_m15_events[event_name].add(event_key)
+        h1_bias = smc.get("h1_structure", {}).get("bias", "UNAVAILABLE")
+        m5_bias = smc.get("m5_structure", {}).get("bias", "UNAVAILABLE")
+        h1_bias_counts[h1_bias] = h1_bias_counts.get(h1_bias, 0) + 1
+        h1_structure = smc.get("h1_structure", {})
+        prior_bias = h1_structure.get("prior_bias", "UNAVAILABLE")
+        h1_prior_bias_counts[prior_bias] = h1_prior_bias_counts.get(prior_bias, 0) + 1
+        progression = h1_structure.get("high_trend", "UNKNOWN") + "/" + h1_structure.get("low_trend", "UNKNOWN")
+        h1_swing_progression_counts[progression] = h1_swing_progression_counts.get(progression, 0) + 1
+        pivot_count = f'{h1_structure.get("high_pivot_count", 0)}/{h1_structure.get("low_pivot_count", 0)}'
+        h1_pivot_counts[pivot_count] = h1_pivot_counts.get(pivot_count, 0) + 1
+        m5_bias_counts[m5_bias] = m5_bias_counts.get(m5_bias, 0) + 1
+        if smc.get("confirmed") is True:
+            smc_confirmed_count += 1
+        confirmation_count = len(smc.get("confirmations", []))
+        trigger_count = len(smc.get("m15_trigger_confirmations", []))
+        m15_trigger_distribution[str(trigger_count)] = m15_trigger_distribution.get(str(trigger_count), 0) + 1
+        if smc.get("location_aligned") is True:
+            location_aligned_count += 1
+        smc_confirmation_counts[str(confirmation_count)] = smc_confirmation_counts.get(str(confirmation_count), 0) + 1
+        if side not in ("BUY", "SELL"):
+            continue
+
+        future_start = bisect_left(m5_times, decision_time)
+        future_end = closed_bar_end_index(m5_close_times, end_bound)
+        future = m5[future_start:future_end]
+
+        # Each news window has its own chronological portfolio and active-trade lock.
+        for minutes in news_minutes:
+            portfolio = news_filter_portfolios[minutes]
+            if is_in_news_blackout(decision_time, news_event_times, minutes):
+                portfolio["skipped_for_news"] += 1
+                continue
+            active_until = news_active_until[minutes]
+            if active_until is not None and decision_time < active_until:
+                portfolio["skipped_while_trade_active"] += 1
+                continue
+            news_result = simulate_outcome(analysis, future, stop_distance=10.0)
+            portfolio["signals_considered"] += 1
+            news_outcome = news_result["outcome"]
+            portfolio["outcomes"][news_outcome] = portfolio["outcomes"].get(news_outcome, 0) + 1
+            portfolio["net_approved_points"] += news_result["points"]
+            news_last_bar = news_result.get("last_bar_index")
+            if news_last_bar is not None and 0 <= news_last_bar < len(future):
+                news_active_until[minutes] = _time(future[news_last_bar]["time"]) + DURATIONS["M5"]
+
+        # Independent chronological portfolios: each candidate filter has its
+        # own active-trade lock, so excluded entries do not inherit baseline locks.
+        adx_value = analysis.get("adx")
+        adx_value = float(adx_value) if adx_value is not None else None
+        triggers = analysis.get("smc_ict", {}).get("m15_trigger_confirmations", [])
+        has_fvg = "FVG" in triggers
+        has_ifvg = "IFVG" in triggers
+        has_breaker = "BREAKER_BLOCK" in triggers
+        strong_adx = adx_value is not None and adx_value >= 25
+        filter_passes = {
+            "ADX>=25": strong_adx,
+            "ADX>=30": adx_value is not None and adx_value >= 30,
+            "ADX>=40": adx_value is not None and adx_value >= 40,
+            "FVG": has_fvg,
+            "IFVG": has_ifvg,
+            "BREAKER_BLOCK": has_breaker,
+            "FVG+IFVG": has_fvg and has_ifvg,
+            "FVG+BREAKER_BLOCK": has_fvg and has_breaker,
+            "IFVG+BREAKER_BLOCK": has_ifvg and has_breaker,
+            "ADX>=25+BREAKER_BLOCK": strong_adx and has_breaker,
+            "ADX>=25+FVG+BREAKER_BLOCK": strong_adx and has_fvg and has_breaker,
+            "ADX>=25+IFVG+BREAKER_BLOCK": strong_adx and has_ifvg and has_breaker,
+            "ADX>=25+FVG": strong_adx and has_fvg,
+            "ADX>=25+IFVG": strong_adx and has_ifvg,
+            "ADX>=25+FVG+IFVG": strong_adx and has_fvg and has_ifvg,
+            "ADX>=25+FVG+IFVG+BREAKER_BLOCK": strong_adx and has_fvg and has_ifvg and has_breaker,
+        }
+        for filter_name, passed in filter_passes.items():
+            if not passed:
+                continue
+            portfolio = filter_replays[filter_name]
+            active_until = active_until_by_filter[filter_name]
+            if active_until is not None and decision_time < active_until:
+                portfolio["skipped_while_trade_active"] += 1
+                continue
+            result = simulate_outcome(analysis, future, stop_distance=10.0)
+            portfolio["signals_considered"] += 1
+            outcome = result["outcome"]
+            portfolio["outcomes"][outcome] = portfolio["outcomes"].get(outcome, 0) + 1
+            portfolio["net_approved_points"] += result["points"]
+            last_bar_index = result.get("last_bar_index")
+            if last_bar_index is not None and 0 <= last_bar_index < len(future):
+                active_until_by_filter[filter_name] = _time(future[last_bar_index]["time"]) + DURATIONS["M5"]
+
+        for distance in ("10", "20"):
+            active_until = active_until_by_stop[distance]
+            if active_until is not None and decision_time < active_until:
+                skipped_active_by_stop[distance] += 1
+                continue
+            phase_started = perf_counter()
+            result = simulate_outcome(analysis, future, stop_distance=float(distance))
+            phase_seconds["outcome_simulation"] += perf_counter() - phase_started
+            stop_comparison_results[distance].append(result)
+            last_bar_index = result.get("last_bar_index")
+            if last_bar_index is not None and 0 <= last_bar_index < len(future):
+                active_until_by_stop[distance] = _time(future[last_bar_index]["time"]) + DURATIONS["M5"]
+
+            if distance == "10":
+                counts[side] += 1
+                outcomes[result["outcome"]] = outcomes.get(result["outcome"], 0) + 1
+                points += result["points"]
+                trade_log.append({
+                    "decision_time": decision_time.isoformat(),
+                    "direction": side,
+                    "entry": analysis["entry"],
+                    "entry_zone": analysis["entry_zone"],
+                    "smc_ict_confirmations": analysis["smc_ict"].get("confirmations", []),
+                    "market_context": {
+                        "base_setup": analysis.get("base_setup"),
+                        "h1_bias": analysis["smc_ict"].get("h1_structure", {}).get("bias"),
+                        "h1_prior_bias": analysis["smc_ict"].get("h1_structure", {}).get("prior_bias"),
+                        "h1_high_trend": analysis["smc_ict"].get("h1_structure", {}).get("high_trend"),
+                        "h1_low_trend": analysis["smc_ict"].get("h1_structure", {}).get("low_trend"),
+                        "h1_bos": analysis["smc_ict"].get("h1_structure", {}).get("bos"),
+                        "h1_choch": analysis["smc_ict"].get("h1_structure", {}).get("choch"),
+                        "m5_bias": analysis["smc_ict"].get("m5_structure", {}).get("bias"),
+                        "m5_bos": analysis["smc_ict"].get("m5_structure", {}).get("bos"),
+                        "m5_choch": analysis["smc_ict"].get("m5_structure", {}).get("choch"),
+                        "m15_triggers": analysis["smc_ict"].get("m15_trigger_confirmations", []),
+                        "location_aligned": analysis["smc_ict"].get("location_aligned"),
+                        "premium_discount": analysis["smc_ict"].get("m15_premium_discount", {}).get("zone"),
+                        "adx": analysis.get("adx"),
+                        "plus_di": analysis.get("plus_di"),
+                        "minus_di": analysis.get("minus_di"),
+                        "rsi": analysis.get("rsi"),
+                        "rsi_divergence": analysis.get("rsi_divergence"),
+                        "atr": analysis.get("atr"),
+                        "ema9": analysis.get("ema9"),
+                        "ema21": analysis.get("ema21"),
+                        "ema50": analysis.get("ema50"),
+                        "ema100": analysis.get("ema100"),
+                        "ema200": analysis.get("ema200"),
+                    },
+                    **result,
+                })
+
+    resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+    wins = sum(v for k, v in outcomes.items() if k.endswith("_PROTECTED") or k == "TP3")
+    filter_replay_summary = {}
+    for filter_name, portfolio in filter_replays.items():
+        filter_outcomes = portfolio["outcomes"]
+        filter_resolved = sum(v for k, v in filter_outcomes.items()
+                              if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+        filter_wins = sum(v for k, v in filter_outcomes.items()
+                          if k.endswith("_PROTECTED") or k == "TP3")
+        filter_replay_summary[filter_name] = {
+            "signals_considered": portfolio["signals_considered"],
+            "skipped_while_trade_active": portfolio["skipped_while_trade_active"],
+            "outcomes": filter_outcomes,
+            "resolved_trades": filter_resolved,
+            "wins": filter_wins,
+            "losses": filter_resolved - filter_wins,
+            "win_rate_percent": round(100 * filter_wins / filter_resolved, 2) if filter_resolved else None,
+            "net_approved_points": portfolio["net_approved_points"],
+            "stop_distance_usd": 10,
+            "portfolio_lock": "independent chronological lock per filter",
+        }
+    news_filter_summary = {}
+    for minutes, portfolio in news_filter_portfolios.items():
+        news_outcomes = portfolio["outcomes"]
+        news_resolved = sum(v for k, v in news_outcomes.items()
+                            if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+        news_wins = sum(v for k, v in news_outcomes.items()
+                        if k.endswith("_PROTECTED") or k == "TP3")
+        news_filter_summary[str(minutes)] = {
+            "minutes_before_high_impact_usd_release": minutes,
+            "signals_considered": portfolio["signals_considered"],
+            "skipped_for_news": portfolio["skipped_for_news"],
+            "skipped_while_trade_active": portfolio["skipped_while_trade_active"],
+            "outcomes": news_outcomes,
+            "resolved_trades": news_resolved,
+            "wins": news_wins,
+            "losses": news_resolved - news_wins,
+            "win_rate_percent": round(100 * news_wins / news_resolved, 2) if news_resolved else None,
+            "net_approved_points": portfolio["net_approved_points"],
+            "stop_distance_usd": 10,
+            "portfolio_lock": "independent chronological lock per news window",
+        }
+    stop_comparison = {}
+    for distance, results in stop_comparison_results.items():
+        counts_by_outcome = {}
+        for item in results:
+            counts_by_outcome[item["outcome"]] = counts_by_outcome.get(item["outcome"], 0) + 1
+        resolved_count = sum(v for k, v in counts_by_outcome.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+        wins_count = sum(v for k, v in counts_by_outcome.items() if k.endswith("_PROTECTED") or k == "TP3")
+        stop_comparison[distance] = {
+            "stop_distance_usd": int(distance),
+            "signals_tested": len(results),
+            "outcomes": counts_by_outcome,
+            "resolved_trades": resolved_count,
+            "wins": wins_count,
+            "win_rate_percent": round(100 * wins_count / resolved_count, 2) if resolved_count else None,
+            "net_approved_points": sum(item["points"] for item in results),
+            "loss_points_per_full_stop": -int(distance) * 10,
+            "skipped_while_own_trade_active": skipped_active_by_stop[distance],
+        }
+    return {
+        "symbol": "XAUUSD",
+        "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; side-aware Bid/Ask when supplied",
+        "provider": provider,
+        "decision_window_utc": {"start_inclusive": start_bound.isoformat() if start_bound else None,
+                                "end_exclusive": end_bound.isoformat() if end_bound else None},
+        "performance_diagnostics": {
+            "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
+            "smc_recomputations": smc_recomputations,
+            "smc_rolling_lookbacks": {"H1": 500, "M15": 500, "M5": 500},
+            "m1_decisions_considered": max(0, len(m1) - 199),
+            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, cached SMC/ICT per unchanged H1/M15/M5 candle set, and bounded 500-bar structural windows",
+        },
+        "window_counts": {key: len(value) for key, value in data.items()},
+        "evaluated_decisions": evaluated,
+        "skipped_for_insufficient_timeframes": skipped_mtf,
+        "skipped_while_trade_active": skipped_active_by_stop["10"],
+        "skipped_while_trade_active_by_stop": skipped_active_by_stop,
+        "signals": counts,
+        "engine_wait_reasons": engine_reasons,
+        "baseline_indicator_setups": base_setup_counts,
+        "h1_structure_bias_counts": h1_bias_counts,
+        "h1_prior_structure_bias_counts": h1_prior_bias_counts,
+        "h1_pivot_count_distribution": h1_pivot_counts,
+        "h1_swing_progression_distribution": h1_swing_progression_counts,
+        "m5_structure_bias_counts": m5_bias_counts,
+        "smc_ict_confirmed_decisions": smc_confirmed_count,
+        "aligned_confirmation_count_distribution": smc_confirmation_counts,
+        "m15_trigger_count_distribution": m15_trigger_distribution,
+        "location_aligned_decisions": location_aligned_count,
+        "unique_m15_event_candles": {key: len(value) for key, value in raw_m15_events.items()},
+        "outcomes": outcomes,
+        "resolved_trades": resolved,
+        "wins": wins,
+        "win_rate_percent": round(100 * wins / resolved, 2) if resolved else None,
+        "net_approved_points": points,
+        "stop_distance_comparison_independent_replays": stop_comparison,
+        "entry_filter_independent_chronological_replays": filter_replay_summary,
+        "news_calendar_events_used": len(news_event_times),
+        "news_calendar_unique_release_times": len(set(news_event_times)),
+        "news_calendar_timezone": "UTC (source calendar labels times GMT)",
+        "news_filter_independent_chronological_replays": news_filter_summary,
+        "limitations": [
+            "Each stop-distance variant and entry filter uses its own independent active-trade lock and eligible trade sequence.",
+            "When decision_end is supplied, M5 outcome candles are truncated to bars fully closed by that boundary; no post-window price data is used to resolve trades.",
+            "When decision_start is supplied, earlier candles are retained only as indicator/structure warm-up; no decisions before the start boundary are counted.",
+            "Entry fills use Ask for BUY and Bid for SELL; exits use Bid for BUY and Ask for SELL when quote-side OHLC is available.",
+            "Entry fills are approximated from M5 OHLC overlap with the entry zone.",
+            "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
+            "Slippage, commissions and intra-candle tick ordering are not fully modelled.",
+            "A small recent sample is diagnostic only and cannot establish profitability.",
+        ],
+        "trades": trade_log,
+    }
+
+
+def main() -> None:
+    data = fetch_backtest_timeframes()
+    result = run_backtest(data)
+    output = Path("smc_ict_backtest_results.json")
+    output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps({k: v for k, v in result.items() if k != "trades"}, indent=2))
+    print(f"Full replay saved to {output}")
+
+
+if __name__ == "__main__":
+    main()

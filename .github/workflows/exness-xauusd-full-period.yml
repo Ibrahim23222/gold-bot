@@ -1,0 +1,117 @@
+name: Exness XAUUSD full-period archive download
+
+on:
+  push:
+    branches:
+      - codex/gold-ai-elite-integration
+    paths:
+      - ".github/workflows/exness-xauusd-full-period.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Discover archive coverage
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 45 \
+            https://ticks.ex2archive.com/ticks/XAUUSD/2026/ \
+            --output xauusd-2026-listing.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data=json.loads(Path("xauusd-2026-listing.json").read_text())
+          print(json.dumps(data, indent=2)[:12000])
+          PY
+      - name: Download September to December 2026
+        run: |
+          set -euo pipefail
+          mkdir -p exness-xauusd
+          for month in 09 10 11 12; do
+            url="https://ticks.ex2archive.com/ticks/XAUUSD/2026/${month}/Exness_XAUUSD_2026_${month}.zip"
+            echo "Downloading month ${month}: ${url}"
+            if [ "${month}" = "12" ]; then
+              curl --fail --location --retry 2 --max-time 240 "${url}" \
+                -o "exness-xauusd/XAUUSD_2026_${month}.zip" || {
+                  echo "December monthly archive unavailable; current-month daily coverage needs separate discovery."
+                  rm -f "exness-xauusd/XAUUSD_2026_${month}.zip"
+                }
+            else
+              curl --fail --location --retry 2 --max-time 300 "${url}" \
+                -o "exness-xauusd/XAUUSD_2026_${month}.zip"
+              unzip -t "exness-xauusd/XAUUSD_2026_${month}.zip"
+            fi
+          done
+      - name: Validate every downloaded month and report coverage
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import csv, io, zipfile
+          from pathlib import Path
+          expected=["Exness","Symbol","Timestamp","Bid","Ask"]
+          files=sorted(Path("exness-xauusd").glob("*.zip"))
+          if len(files)<3:
+              raise SystemExit(f"Expected at least Sep-Nov archives; got {len(files)}")
+          for archive in files:
+              with zipfile.ZipFile(archive) as outer:
+                  bad=outer.testzip()
+                  if bad:
+                      raise SystemExit(f"Corrupt ZIP member in {archive.name}: {bad}")
+                  names=outer.namelist()
+                  csv_name=next((n for n in names if n.lower().endswith(".csv")),None)
+                  if csv_name:
+                      raw_stream=outer.open(csv_name)
+                      source="direct CSV"
+                  else:
+                      inner_name=next((n for n in names if n.lower().endswith(".zip")),None)
+                      if not inner_name:
+                          raise SystemExit(f"Missing CSV/inner ZIP in {archive.name}")
+                      inner=zipfile.ZipFile(io.BytesIO(outer.read(inner_name)))
+                      bad_inner=inner.testzip()
+                      if bad_inner:
+                          raise SystemExit(f"Corrupt nested ZIP member in {archive.name}: {bad_inner}")
+                      csv_name=next((n for n in inner.namelist() if n.lower().endswith(".csv")),None)
+                      if not csv_name:
+                          raise SystemExit(f"Missing nested CSV in {archive.name}")
+                      raw_stream=inner.open(csv_name)
+                      source="nested CSV"
+                  # Accept the two observed archive layouts; validate the CSV contents identically.
+                  with raw_stream:
+                      reader=csv.reader(io.TextIOWrapper(raw_stream,encoding="utf-8-sig",newline=""))
+                      header=next(reader,None)
+                      if header!=expected:
+                          raise SystemExit(f"Unexpected header in {archive.name}: {header}")
+                      count=0; first=None; last=None; previous=None; invalid=0
+                      for row in reader:
+                          if len(row)!=5 or row[1]!="XAUUSD":
+                              invalid+=1
+                              continue
+                          stamp=row[2]
+                          if first is None:
+                              first=stamp
+                          if previous and stamp<previous:
+                              invalid+=1
+                          previous=stamp
+                          last=stamp
+                          try:
+                              bid=float(row[3]); ask=float(row[4])
+                              if bid<=0 or ask<bid:
+                                  invalid+=1
+                          except ValueError:
+                              invalid+=1
+                          count+=1
+                      if count==0 or invalid:
+                          raise SystemExit(f"Invalid rows in {archive.name}: rows={count}, invalid={invalid}")
+                      print(f"VALID {archive.name}: format={source}, rows={count}, first={first}, last={last}")
+          PY
+      - name: Upload monthly XAUUSD archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: exness-xauusd-sep-dec-2026
+          path: exness-xauusd/*.zip
+          if-no-files-found: error
+          retention-days: 7
