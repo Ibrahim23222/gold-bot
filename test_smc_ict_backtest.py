@@ -1,0 +1,72 @@
+import unittest
+from datetime import datetime, timezone
+
+from smc_ict_backtest import closed_asof, simulate_outcome
+
+
+class SmcIctBacktestTests(unittest.TestCase):
+    def test_closed_asof_excludes_forming_higher_timeframe_bar(self):
+        bars = [
+            {"time": "2026-12-16T10:00:00Z"},
+            {"time": "2026-12-16T10:05:00Z"},
+        ]
+        asof = datetime(2026, 12, 16, 10, 10, tzinfo=timezone.utc)
+        result = closed_asof(bars, asof, __import__("datetime").timedelta(minutes=5))
+        self.assertEqual(result, bars[:2])
+
+        earlier = datetime(2026, 12, 16, 10, 9, tzinfo=timezone.utc)
+        result = closed_asof(bars, earlier, __import__("datetime").timedelta(minutes=5))
+        self.assertEqual(result, bars[:1])
+
+    def test_buy_tp1_then_break_even_scores_100(self):
+        signal = {
+            "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 90, "take_profit": [110, 115, 120],
+        }
+        future = [
+            {"low": 99, "high": 101},
+            {"low": 100, "high": 111},
+            {"low": 99.8, "high": 105},
+        ]
+        self.assertEqual(
+            simulate_outcome(signal, future),
+            {"outcome": "TP1_PROTECTED", "points": 100},
+        )
+
+    def test_ambiguous_stop_and_target_resolves_to_stop(self):
+        signal = {
+            "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 90, "take_profit": [110, 115, 120],
+        }
+        future = [
+            {"low": 99, "high": 101},
+            {"low": 89, "high": 111},
+        ]
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "SL", "points": -100})
+
+    def test_sell_tp1_then_break_even_scores_100(self):
+        signal = {
+            "signal": "SELL", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 110, "take_profit": [90, 85, 80],
+        }
+        future = [
+            {"low": 99, "high": 101},
+            {"low": 89, "high": 100},
+            {"low": 95, "high": 100.2},
+        ]
+        self.assertEqual(
+            simulate_outcome(signal, future),
+            {"outcome": "TP1_PROTECTED", "points": 100},
+        )
+
+    def test_unfilled_signal_is_not_counted_as_trade(self):
+        signal = {
+            "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 90, "take_profit": [110, 115, 120],
+        }
+        future = [{"low": 102, "high": 103}]
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "NOT_FILLED", "points": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()
