@@ -4,7 +4,7 @@ import biquote_timeframes
 
 
 class BiQuoteTimeframeTests(unittest.TestCase):
-    def payload(self, interval="5m", is_open=False):
+    def payload(self, interval="5m", is_open=True):
         return {
             "symbol": "XAUUSD",
             "interval": interval,
