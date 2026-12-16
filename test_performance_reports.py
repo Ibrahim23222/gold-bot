@@ -81,6 +81,14 @@ class PerformanceReportTests(unittest.TestCase):
 
 
 
+    def test_stop_loss_always_credits_fixed_minus_100_points(self):
+        self.add_closed("fixed-sl","SL",-2,"2026-12-14T09:00:00+00:00")
+        report=performance_reports.aggregate_report(
+            channel_type="vip",period_type="daily",
+            now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
+        self.assertEqual(report["loss_points"],100)
+        self.assertEqual(report["net_points"],-100)
+
     def test_realized_dollar_pnl_conversion_is_separate_from_tp1_be_win_label(self):
         self.add_closed("tp1-zero-exit","TP1_BE",0,"2026-12-14T10:00:00+00:00")
         self.add_closed("tp2-dollar","TP2",15,"2026-12-14T11:00:00+00:00")
