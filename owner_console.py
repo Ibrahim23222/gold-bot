@@ -271,6 +271,18 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 await query.edit_message_text(
                     f"تم تسجيل وصول الرسالة بعد تحققك.\nحالة الإجراء: {result['status']}")
                 return
+            if kind=="sub" and decision=="extend":
+                context.user_data["owner_console_extend_sub_id"]=target_id
+                context.user_data["owner_console_extend_sub_requested_at"]=datetime.now(timezone.utc).isoformat()
+                await query.edit_message_text(
+                    f"لتمديد الاشتراك #{target_id}، أرسل عدد الأيام ثم الرمز | ثم سبب التمديد. مثال: 10 | تعويض توقف الخدمة")
+                return
+            if kind=="sub" and decision=="cancel":
+                context.user_data["owner_console_cancel_sub_id"]=target_id
+                context.user_data["owner_console_cancel_sub_requested_at"]=datetime.now(timezone.utc).isoformat()
+                await query.edit_message_text(
+                    f"اكتب سبب إلغاء الاشتراك #{target_id}. لن يتم الإلغاء إلا بعد إرسال السبب.")
+                return
             if kind=="vip" and decision=="retry":
                 context.user_data["owner_console_vip_retry_id"]=target_id
                 context.user_data["owner_console_retry_requested_at"]=datetime.now(timezone.utc).isoformat()
@@ -331,6 +343,39 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             except Exception:
                 await update.effective_message.reply_text(
                     "تعذر تنفيذ إعادة المحاولة. راجع السجل التشغيلي الداخلي.")
+            return
+        extend_id=context.user_data.get("owner_console_extend_sub_id")
+        if extend_id is not None:
+            if not _pending_input_is_fresh(context,"owner_console_extend_sub"):
+                context.user_data.pop("owner_console_extend_sub_id",None)
+                context.user_data.pop("owner_console_extend_sub_requested_at",None)
+                await update.effective_message.reply_text("انتهت مهلة التمديد. افتح قائمة الاشتراكات واطلب التمديد مجدداً.")
+                return
+            try:
+                raw_days, separator, reason = raw.partition("|")
+                if not separator:
+                    raise ValueError("Extension input requires days and a reason.")
+                result=admin_panel.extend_subscription(owner_telegram_id,extend_id,raw_days.strip(),reason.strip())
+                context.user_data.pop("owner_console_extend_sub_id",None)
+                context.user_data.pop("owner_console_extend_sub_requested_at",None)
+                await update.effective_message.reply_text(f"تم تمديد الاشتراك #{extend_id} لمدة {result['extra_days']} يوم.")
+            except Exception:
+                await update.effective_message.reply_text("تعذر تمديد الاشتراك. تأكد من كتابة الأيام | السبب، ثم راجع السجل التشغيلي.")
+            return
+        cancel_id=context.user_data.get("owner_console_cancel_sub_id")
+        if cancel_id is not None:
+            if not _pending_input_is_fresh(context,"owner_console_cancel_sub"):
+                context.user_data.pop("owner_console_cancel_sub_id",None)
+                context.user_data.pop("owner_console_cancel_sub_requested_at",None)
+                await update.effective_message.reply_text("انتهت مهلة الإلغاء. افتح قائمة الاشتراكات واطلب الإلغاء مجدداً.")
+                return
+            try:
+                admin_panel.cancel_subscription(owner_telegram_id,cancel_id,raw)
+                context.user_data.pop("owner_console_cancel_sub_id",None)
+                context.user_data.pop("owner_console_cancel_sub_requested_at",None)
+                await update.effective_message.reply_text(f"تم إلغاء الاشتراك #{cancel_id} وجدولة إزالة العضوية وفق دورة التشغيل.")
+            except Exception:
+                await update.effective_message.reply_text("تعذر إلغاء الاشتراك. تحقق من السبب ثم راجع السجل التشغيلي.")
             return
         trade_id=context.user_data.get("owner_console_trade_sent_id")
         if trade_id is not None:
