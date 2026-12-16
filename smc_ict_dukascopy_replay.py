@@ -17,7 +17,7 @@ def main() -> None:
     result = run_backtest(
         data,
         provider="Dukascopy public BID candles (research-only; not the live broker feed)",
-        decision_start=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        decision_start=datetime(2026, 3, 1, tzinfo=timezone.utc),
         decision_end=datetime(2026, 9, 1, tzinfo=timezone.utc),
     )
     result["data_source_note"] = (
