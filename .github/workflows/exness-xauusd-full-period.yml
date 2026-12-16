@@ -48,6 +48,7 @@ jobs:
           done
       - name: Validate every downloaded month and report coverage
         run: |
+          set -euo pipefail
           python - <<'PY'
           import csv, io, zipfile
           from pathlib import Path
@@ -59,36 +60,52 @@ jobs:
               with zipfile.ZipFile(archive) as outer:
                   bad=outer.testzip()
                   if bad:
-                      raise SystemExit(f"Corrupt outer ZIP member: {bad}")
-                  inner_name=next((n for n in outer.namelist() if n.lower().endswith(".zip")),None)
-                  if not inner_name:
-                      raise SystemExit(f"Missing nested ZIP in {archive.name}")
-                  inner=zipfile.ZipFile(io.BytesIO(outer.read(inner_name)))
-                  csv_name=next((n for n in inner.namelist() if n.lower().endswith(".csv")),None)
-                  if not csv_name:
-                      raise SystemExit(f"Missing CSV in {archive.name}")
-                  with inner.open(csv_name) as raw:
-                      reader=csv.reader(io.TextIOWrapper(raw,encoding="utf-8-sig",newline=""))
+                      raise SystemExit(f"Corrupt ZIP member in {archive.name}: {bad}")
+                  names=outer.namelist()
+                  csv_name=next((n for n in names if n.lower().endswith(".csv")),None)
+                  if csv_name:
+                      raw_stream=outer.open(csv_name)
+                      source="direct CSV"
+                  else:
+                      inner_name=next((n for n in names if n.lower().endswith(".zip")),None)
+                      if not inner_name:
+                          raise SystemExit(f"Missing CSV/inner ZIP in {archive.name}")
+                      inner=zipfile.ZipFile(io.BytesIO(outer.read(inner_name)))
+                      bad_inner=inner.testzip()
+                      if bad_inner:
+                          raise SystemExit(f"Corrupt nested ZIP member in {archive.name}: {bad_inner}")
+                      csv_name=next((n for n in inner.namelist() if n.lower().endswith(".csv")),None)
+                      if not csv_name:
+                          raise SystemExit(f"Missing nested CSV in {archive.name}")
+                      raw_stream=inner.open(csv_name)
+                      source="nested CSV"
+                  with raw_stream:
+                      reader=csv.reader(io.TextIOWrapper(raw_stream,encoding="utf-8-sig",newline=""))
                       header=next(reader,None)
                       if header!=expected:
                           raise SystemExit(f"Unexpected header in {archive.name}: {header}")
                       count=0; first=None; last=None; previous=None; invalid=0
                       for row in reader:
                           if len(row)!=5 or row[1]!="XAUUSD":
-                              invalid+=1; continue
+                              invalid+=1
+                              continue
                           stamp=row[2]
-                          if first is None: first=stamp
-                          if previous and stamp<previous: invalid+=1
-                          previous=stamp; last=stamp
+                          if first is None:
+                              first=stamp
+                          if previous and stamp<previous:
+                              invalid+=1
+                          previous=stamp
+                          last=stamp
                           try:
                               bid=float(row[3]); ask=float(row[4])
-                              if bid<=0 or ask<bid: invalid+=1
+                              if bid<=0 or ask<bid:
+                                  invalid+=1
                           except ValueError:
                               invalid+=1
                           count+=1
                       if count==0 or invalid:
                           raise SystemExit(f"Invalid rows in {archive.name}: rows={count}, invalid={invalid}")
-                      print(f"VALID {archive.name}: rows={count}, first={first}, last={last}")
+                      print(f"VALID {archive.name}: format={source}, rows={count}, first={first}, last={last}")
           PY
       - name: Upload monthly XAUUSD archives
         uses: actions/upload-artifact@v4
