@@ -1197,9 +1197,11 @@ async def check_active_trade(app, price):
         if trade["protection_stage"] == 0:
 
             message = (
-                "🛑 تم الوصول إلى وقف الخسارة الأصلي SL\n"
-                "❌ النتيجة: خسارة -100 نقطة\n"
-                f"السعر الحالي: {price:.2f}"
+                "🥇 GOLD AI ELITE\n"
+                "🛑 تم ضرب وقف الخسارة SL\n"
+                "📉 نقاط الخسارة: −100 نقطة\n"
+                "🔚 انتهت متابعة الصفقة.\n"
+                "━━━━━━━━━━━━━━"
             )
 
             print(
@@ -1267,20 +1269,47 @@ async def check_active_trade(app, price):
         if not reached:
             break
 
-        target_message = (
-            "🎯 تم تحقيق الهدف TP" + str(index + 1) + " ✅\n"
-            f"🏆 النتيجة: ربح +{(100, 150, 200)[index]} نقطة\n"
-            f"السعر الحالي: {price:.2f}"
-        )
+        target_number = index + 1
+        target_points = (100, 150, 200)[index]
+        if index == 0:
+            target_message = (
+                "🥇 GOLD AI ELITE\n"
+                "🎯 تم تحقيق الهدف الأول TP1\n"
+                "📈 نقاط الإنجاز: +100 نقطة\n"
+                "🛡️ تم رفع وقف الخسارة إلى نقطة الدخول (BE).\n"
+                "🔒 الصفقة الآن محمية من الخسارة.\n"
+                "━━━━━━━━━━━━━━"
+            )
+        elif index == 1:
+            target_message = (
+                "🥇 GOLD AI ELITE\n"
+                "🎯 تم تحقيق الهدف الثاني TP2\n"
+                "📈 نقاط الإنجاز: +150 نقطة\n"
+                "🛡️ تم تحديث مستوى الحماية للصفقة إلى TP1.\n"
+                "━━━━━━━━━━━━━━"
+            )
+        else:
+            target_message = None
+
         ledger_event = None
         if trade.get("ledger_trade_id") is not None:
             ledger_event = {
-                "event_key": f"trade:{trade['ledger_trade_id']}:target:{index + 1}",
-                "event_type": f"tp{index + 1}_reached",
+                "event_key": f"trade:{trade['ledger_trade_id']}:target:{target_number}",
+                "event_type": f"tp{target_number}_reached",
                 "price": price,
-                "points": (100, 150, 200)[index],
+                "points": target_points,
             }
-        await send_trade_alert(app, target_message, ledger_event=ledger_event)
+        if index < 2:
+            await send_trade_alert(app, target_message, ledger_event=ledger_event)
+        elif ledger_event is not None:
+            _ledger_call(
+                bot_performance_bridge.record_event,
+                trade_id=trade["ledger_trade_id"],
+                event_key=ledger_event["event_key"],
+                event_type=ledger_event["event_type"],
+                price=ledger_event["price"],
+                points=ledger_event["points"],
+            )
 
         trade["next_target"] += 1
 
@@ -1292,20 +1321,15 @@ async def check_active_trade(app, price):
 
             trade["protection_stage"] = 1
 
-            protection_message = (
-                "🛡️ تم تفعيل حماية الصفقة بعد TP1.\n"
-                "وقف الحماية انتقل إلى نقطة الدخول.\n"
-                f"مستوى الحماية: {trade['current_stop']:.2f}"
-            )
-            ledger_event = None
             if trade.get("ledger_trade_id") is not None:
-                ledger_event = {
-                    "event_key": f"trade:{trade['ledger_trade_id']}:protection:1",
-                    "event_type": "protection_activated",
-                    "price": trade["current_stop"],
-                    "points": 0,
-                }
-            await send_trade_alert(app, protection_message, ledger_event=ledger_event)
+                _ledger_call(
+                    bot_performance_bridge.record_event,
+                    trade_id=trade["ledger_trade_id"],
+                    event_key=f"trade:{trade['ledger_trade_id']}:protection:1",
+                    event_type="protection_activated",
+                    price=trade["current_stop"],
+                    points=0,
+                )
 
             print(
                 "Protection activated at break-even",
@@ -1320,20 +1344,15 @@ async def check_active_trade(app, price):
 
             trade["protection_stage"] = 2
 
-            protection_message = (
-                "🛡️ تم رفع مستوى حماية الأرباح بعد TP2.\n"
-                "وقف الحماية انتقل إلى TP1.\n"
-                f"مستوى الحماية: {trade['current_stop']:.2f}"
-            )
-            ledger_event = None
             if trade.get("ledger_trade_id") is not None:
-                ledger_event = {
-                    "event_key": f"trade:{trade['ledger_trade_id']}:protection:2",
-                    "event_type": "protection_activated",
-                    "price": trade["current_stop"],
-                    "points": 100,
-                }
-            await send_trade_alert(app, protection_message, ledger_event=ledger_event)
+                _ledger_call(
+                    bot_performance_bridge.record_event,
+                    trade_id=trade["ledger_trade_id"],
+                    event_key=f"trade:{trade['ledger_trade_id']}:protection:2",
+                    event_type="protection_activated",
+                    price=trade["current_stop"],
+                    points=100,
+                )
 
             print(
                 "Protection moved to TP1",
@@ -1347,9 +1366,12 @@ async def check_active_trade(app, price):
     if trade["next_target"] == 3:
 
         completion_message = (
-            "🏆 تم تحقيق جميع الأهداف TP1 وTP2 وTP3 ✅\n"
-            "🏆 إجمالي نتيجة الأهداف: ربح +200 نقطة\n"
-            "اكتملت متابعة الصفقة بنجاح."
+            "🥇 GOLD AI ELITE\n"
+            "🏆 تم تحقيق الهدف الثالث TP3\n"
+            "📈 نقاط الإنجاز: +200 نقطة\n"
+            "✅ اكتملت جميع الأهداف بنجاح.\n"
+            "🔚 انتهت متابعة الصفقة.\n"
+            "━━━━━━━━━━━━━━"
         )
         ledger_final = None
         if trade.get("ledger_trade_id") is not None:
