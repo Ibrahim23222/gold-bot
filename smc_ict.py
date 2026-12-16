@@ -164,7 +164,7 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     # A bullish breaker is a failed bearish OB reclaimed by a close, then retested.
     for i in range(len(data) - 3, 1, -1):
         ob = data[i]
-        if ob["close"] >= ob["open"]:
+        if ob["close"] <= ob["open"]:
             continue
         low, high = ob["low"], ob["high"]
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] > high), None)
@@ -176,7 +176,7 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     # A bearish breaker is a failed bullish OB lost by a close, then retested.
     for i in range(len(data) - 3, 1, -1):
         ob = data[i]
-        if ob["close"] <= ob["open"]:
+        if ob["close"] >= ob["open"]:
             continue
         low, high = ob["low"], ob["high"]
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] < low), None)
@@ -232,12 +232,30 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     if m5_structure["bias"] == "BULLISH": bullish.append("M5_STRUCTURE")
     if m5_structure["bias"] == "BEARISH": bearish.append("M5_STRUCTURE")
     bias = h1_structure["bias"]
-    aligned = bullish if bias == "BULLISH" else bearish if bias == "BEARISH" else []
+    aligned_context = bullish if bias == "BULLISH" else bearish if bias == "BEARISH" else []
+    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG", "ORDER_BLOCK", "BREAKER_BLOCK"}
+    m15_triggers = [item for item in aligned_context if item in m15_trigger_names]
+    location_aligned = (
+        (bias == "BULLISH" and m15_pd["zone"] == "DISCOUNT")
+        or (bias == "BEARISH" and m15_pd["zone"] == "PREMIUM")
+    )
+    aligned = list(m15_triggers)
+    if m5_structure["bias"] == bias and bias != "NEUTRAL":
+        aligned.append("M5_STRUCTURE")
+    if location_aligned:
+        aligned.append(m15_pd["zone"])
     return {
         "ready": True, "bias": bias,
         "bullish_confirmations": bullish, "bearish_confirmations": bearish,
+        "m15_trigger_confirmations": m15_triggers,
+        "location_aligned": location_aligned,
         "confirmations": aligned,
-        "confirmed": bias != "NEUTRAL" and len(aligned) >= 2 and m5_structure["bias"] == bias,
+        "confirmed": (
+            bias != "NEUTRAL"
+            and bool(m15_triggers)
+            and m5_structure["bias"] == bias
+            and location_aligned
+        ),
         "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
         "m15_fvg": m15_fvg, "m15_order_block": m15_ob,
         "m15_breaker_block": m15_breaker, "m15_premium_discount": m15_pd,
