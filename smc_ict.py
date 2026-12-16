@@ -16,7 +16,10 @@ def _valid_candles(candles: Any, minimum: int = 5) -> list[dict]:
         if not isinstance(candle, dict):
             return []
         try:
-            o, h, l, c = (float(candle[k]) for k in ("open", "high", "low", "close"))
+            raw_values = [candle[k] for k in ("open", "high", "low", "close")]
+            if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in raw_values):
+                return []
+            o, h, l, c = (float(value) for value in raw_values)
         except (KeyError, TypeError, ValueError, OverflowError):
             return []
         if not all(map(_finite, (o, h, l, c))) or l <= 0 or h < max(o, c, l) or l > min(o, c, h):
@@ -42,9 +45,11 @@ def _pivots(candles: list[dict], span: int = 2) -> tuple[list[tuple[int, float]]
 
 
 def detect_market_structure(raw: Any, span: int = 2) -> dict:
-    candles = _valid_candles(raw, minimum=2 * span + 4)
     empty = {"bias": "NEUTRAL", "bos": None, "choch": None, "swing_high": None, "swing_low": None}
-    if not candles or type(span) is not int or span < 1:
+    if type(span) is not int or span < 1:
+        return empty
+    candles = _valid_candles(raw, minimum=2 * span + 4)
+    if not candles:
         return empty
     highs, lows = _pivots(candles, span)
     if not highs or not lows:
@@ -98,8 +103,10 @@ def detect_market_structure(raw: Any, span: int = 2) -> dict:
 
 
 def detect_liquidity_sweep(raw: Any, span: int = 2) -> dict:
-    candles = _valid_candles(raw, minimum=2 * span + 4)
     result = {"bullish": False, "bearish": False, "level": None}
+    if type(span) is not int or span < 1:
+        return result
+    candles = _valid_candles(raw, minimum=2 * span + 4)
     if not candles:
         return result
     highs, lows = _pivots(candles[:-1], span)
@@ -218,7 +225,8 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     # A bullish breaker is a failed bearish OB reclaimed by a close, then retested.
     for i in range(len(data) - 3, 1, -1):
         ob = data[i]
-        if ob["close"] <= ob["open"]:
+        # A bullish breaker is a failed bearish order block.
+        if ob["close"] >= ob["open"]:
             continue
         low, high = ob["low"], ob["high"]
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] > high), None)
@@ -230,7 +238,8 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     # A bearish breaker is a failed bullish OB lost by a close, then retested.
     for i in range(len(data) - 3, 1, -1):
         ob = data[i]
-        if ob["close"] >= ob["open"]:
+        # A bearish breaker is a failed bullish order block.
+        if ob["close"] <= ob["open"]:
             continue
         low, high = ob["low"], ob["high"]
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] < low), None)
@@ -297,8 +306,12 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
         or (bias == "BEARISH" and m15_pd["zone"] == "PREMIUM")
     )
     aligned = list(m15_triggers)
-    if m5_structure["bias"] == bias and bias != "NEUTRAL":
-        aligned.append("M5_STRUCTURE")
+    m5_break_confirmed = (
+        bias != "NEUTRAL"
+        and (m5_structure.get("bos") == bias or m5_structure.get("choch") == bias)
+    )
+    if m5_break_confirmed:
+        aligned.append("M5_CHOCH" if m5_structure.get("choch") == bias else "M5_BOS")
     if location_aligned:
         aligned.append(m15_pd["zone"])
     return {
@@ -311,6 +324,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
             bias != "NEUTRAL"
             and bool(m15_triggers)
             and m5_structure["bias"] == bias
+            and m5_break_confirmed
             and location_aligned
         ),
         "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
