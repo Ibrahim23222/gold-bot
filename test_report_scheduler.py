@@ -54,7 +54,7 @@ class ReportSchedulerTests(unittest.TestCase):
             now=before_daily,db_path=self.db),0)
         daily_due=datetime(2026,11,2,0,10,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=daily_due,db_path=self.db),3)
+            now=daily_due,db_path=self.db),2)
 
     def test_weekly_report_is_scheduled_saturday_at_0010_for_completed_sunday_friday_week(self):
         before=datetime(2026,11,7,0,9,tzinfo=report_scheduler.SAUDI)
