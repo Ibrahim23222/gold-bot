@@ -25,8 +25,11 @@ def resolve_owner_console_config(env: Optional[Mapping[str, str]] = None,
         raise RuntimeError("GOLD_AI_ADMIN_DB_PATH must be an explicit absolute TEST database path")
     configured_db_path = os.path.normcase(os.path.realpath(raw_db_path))
     production_db_path = os.path.normcase(os.path.realpath(admin_database.DEFAULT_DB_PATH))
+    test_db_path = os.path.normcase(os.path.realpath("/data/gold_ai_admin_test.sqlite3"))
     if configured_db_path == production_db_path:
         raise RuntimeError("Owner console cannot use the production admin database path")
+    if configured_db_path != test_db_path:
+        raise RuntimeError("GOLD_AI_ADMIN_DB_PATH must point to the dedicated TEST database")
 
     raw_id = values.get("GOLD_AI_OWNER_TELEGRAM_ID", "")
     if not isinstance(raw_id, str) or not raw_id.isascii() or not raw_id.isdigit():
