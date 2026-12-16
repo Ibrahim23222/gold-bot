@@ -167,7 +167,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     stop_comparison_results = {"10": [], "20": []}
     active_until_by_stop = {"10": None, "20": None}
     skipped_active_by_stop = {"10": 0, "20": 0}
-    filter_names = ("ADX>=25", "ADX>=30", "FVG", "IFVG", "FVG+IFVG", "ADX>=25+FVG", "ADX>=25+IFVG", "ADX>=25+FVG+IFVG")
+    filter_names = ("ADX>=25", "ADX>=30", "FVG", "IFVG", "BREAKER_BLOCK", "FVG+IFVG", "FVG+BREAKER_BLOCK", "IFVG+BREAKER_BLOCK", "ADX>=25+BREAKER_BLOCK", "ADX>=25+FVG+BREAKER_BLOCK", "ADX>=25+IFVG+BREAKER_BLOCK", "ADX>=25+FVG+IFVG", "ADX>=25+FVG+IFVG+BREAKER_BLOCK")
     active_until_by_filter = {name: None for name in filter_names}
     filter_replays = {
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
@@ -292,16 +292,24 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         triggers = analysis.get("smc_ict", {}).get("m15_trigger_confirmations", [])
         has_fvg = "FVG" in triggers
         has_ifvg = "IFVG" in triggers
+        has_breaker = "BREAKER_BLOCK" in triggers
         strong_adx = adx_value is not None and adx_value >= 25
         filter_passes = {
             "ADX>=25": strong_adx,
             "ADX>=30": adx_value is not None and adx_value >= 30,
             "FVG": has_fvg,
             "IFVG": has_ifvg,
+            "BREAKER_BLOCK": has_breaker,
             "FVG+IFVG": has_fvg and has_ifvg,
+            "FVG+BREAKER_BLOCK": has_fvg and has_breaker,
+            "IFVG+BREAKER_BLOCK": has_ifvg and has_breaker,
+            "ADX>=25+BREAKER_BLOCK": strong_adx and has_breaker,
+            "ADX>=25+FVG+BREAKER_BLOCK": strong_adx and has_fvg and has_breaker,
+            "ADX>=25+IFVG+BREAKER_BLOCK": strong_adx and has_ifvg and has_breaker,
             "ADX>=25+FVG": strong_adx and has_fvg,
             "ADX>=25+IFVG": strong_adx and has_ifvg,
             "ADX>=25+FVG+IFVG": strong_adx and has_fvg and has_ifvg,
+            "ADX>=25+FVG+IFVG+BREAKER_BLOCK": strong_adx and has_fvg and has_ifvg and has_breaker,
         }
         for filter_name, passed in filter_passes.items():
             if not passed:
