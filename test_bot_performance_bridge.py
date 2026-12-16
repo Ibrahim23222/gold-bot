@@ -73,7 +73,7 @@ class LivePerformanceBridgeTests(unittest.TestCase):
         self.assertTrue(all(row["status"] == "sent" for row in final_messages))
         self.assertTrue(all(row["message_text"] == "EXACT FINAL RESULT" for row in final_messages))
 
-    def test_vip_only_entry_still_counts_public_final_result(self):
+    def test_vip_only_entry_result_forwarding_does_not_count_as_public_entry(self):
         trade_id = bot_performance_bridge.record_signal(
             self.signal(), "2026-12-15T06:05:00+00:00"
         )
@@ -91,10 +91,10 @@ class LivePerformanceBridgeTests(unittest.TestCase):
             channel_type="public", period_type="daily",
             now=datetime.now(timezone.utc),
         )
-        self.assertEqual(report["total_trades"], 1)
-        self.assertEqual(report["winning_trades"], 1)
-        self.assertEqual(report["profit_points"], 150)
-        self.assertEqual(report["net_points"], 150)
+        self.assertEqual(report["total_trades"], 0)
+        self.assertEqual(report["winning_trades"], 0)
+        self.assertEqual(report["profit_points"], 0)
+        self.assertEqual(report["net_points"], 0)
         history = bot_performance_bridge.list_trade_history(limit=10)
         self.assertEqual(history[0]["publications"], [
             {"channel_type": "vip", "entry_message_id": 501, "entry_published": 1}
