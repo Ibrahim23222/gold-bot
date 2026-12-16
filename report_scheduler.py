@@ -40,9 +40,31 @@ def _channels() -> dict:
     return {"public":PUBLIC_CHANNEL,"vip":VIP_CHANNEL}
 
 
+def _ensure_public_mirror_table(db_path: Optional[str]=None) -> None:
+    """Create an independent durable queue for publishing VIP reports publicly."""
+    with admin_database.connect(db_path) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS performance_report_public_mirrors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            report_id INTEGER NOT NULL UNIQUE REFERENCES performance_reports(id),
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','sending','sent','retryable','uncertain','dead')),
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            available_at_utc TEXT NOT NULL,
+            lease_until_utc TEXT,
+            claim_token TEXT,
+            telegram_message_id INTEGER,
+            last_error TEXT,
+            sent_at_utc TEXT,
+            created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        )""")
+        conn.execute("""CREATE INDEX IF NOT EXISTS idx_report_public_mirrors_delivery
+            ON performance_report_public_mirrors(status,available_at_utc,lease_until_utc)""")
+
+
 def schedule_completed_reports(*, now: Optional[datetime]=None,
                                db_path: Optional[str]=None) -> int:
-    """Create the previous completed daily, weekly, and monthly reports."""
+    """Create completed reports; VIP reports also get a public marketing copy."""
+    _ensure_public_mirror_table(db_path)
     instant=_now(now)
     local=instant.astimezone(SAUDI)
     local_time=local.timetz().replace(tzinfo=None)
@@ -76,6 +98,11 @@ def schedule_completed_reports(*, now: Optional[datetime]=None,
                     report_id,status,available_at_utc
                 ) VALUES(?,'pending',?)""",(saved["id"],instant.isoformat()))
                 created+=cur.rowcount
+                if channel_type=="vip":
+                    mirror=conn.execute("""INSERT OR IGNORE INTO performance_report_public_mirrors(
+                        report_id,status,available_at_utc
+                    ) VALUES(?,'pending',?)""",(saved["id"],instant.isoformat()))
+                    created+=mirror.rowcount
     return created
 
 
@@ -99,7 +126,26 @@ def claim_next_delivery(*, now: Optional[datetime]=None,
             WHERE status IN ('pending','retryable') AND available_at_utc<=?
             ORDER BY id LIMIT 1""",(now_text,)).fetchone()
         if row is None:
-            return None
+            mirror=conn.execute("""SELECT * FROM performance_report_public_mirrors
+                WHERE status IN ('pending','retryable') AND available_at_utc<=?
+                ORDER BY id LIMIT 1""",(now_text,)).fetchone()
+            if mirror is None:
+                return None
+            token=uuid.uuid4().hex
+            cur=conn.execute("""UPDATE performance_report_public_mirrors SET status='sending',
+                attempts=attempts+1,claim_token=?,lease_until_utc=?
+                WHERE id=? AND status IN ('pending','retryable')""",
+                (token,lease,mirror["id"]))
+            if cur.rowcount!=1:
+                return None
+            claimed=conn.execute("""SELECT m.*, 'public_mirror' AS delivery_kind,
+                r.channel_type,r.period_type,r.period_start_utc,r.period_end_utc,
+                r.total_trades,r.winning_trades,r.losing_trades,r.breakeven_trades,
+                r.profit_points,r.loss_points,r.net_points,r.win_rate
+                FROM performance_report_public_mirrors m
+                JOIN performance_reports r ON r.id=m.report_id WHERE m.id=?""",
+                (mirror["id"],)).fetchone()
+            return dict(claimed)
         token=uuid.uuid4().hex
         cur=conn.execute("""UPDATE performance_report_deliveries SET status='sending',
             attempts=attempts+1,claim_token=?,lease_until_utc=?
@@ -107,7 +153,7 @@ def claim_next_delivery(*, now: Optional[datetime]=None,
             (token,lease,row["id"]))
         if cur.rowcount!=1:
             return None
-        claimed=conn.execute("""SELECT d.*,r.channel_type,r.period_type,
+        claimed=conn.execute("""SELECT d.*, 'primary' AS delivery_kind,r.channel_type,r.period_type,
             r.period_start_utc,r.period_end_utc,r.total_trades,r.winning_trades,
             r.losing_trades,r.breakeven_trades,r.profit_points,r.loss_points,
             r.net_points,r.win_rate
@@ -143,9 +189,10 @@ def render_report(row: dict) -> str:
 def _mark_retryable(row: dict,error: str,*,now: Optional[datetime]=None,
                     db_path: Optional[str]=None) -> bool:
     instant=_now(now)
+    table="performance_report_public_mirrors" if row.get("delivery_kind")=="public_mirror" else "performance_report_deliveries"
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        current=conn.execute("""SELECT attempts FROM performance_report_deliveries
+        current=conn.execute(f"""SELECT attempts FROM {table}
             WHERE id=? AND status='sending' AND claim_token=?""",
             (row["id"],row["claim_token"])).fetchone()
         if current is None:
@@ -157,7 +204,7 @@ def _mark_retryable(row: dict,error: str,*,now: Optional[datetime]=None,
         else:
             status="retryable"
             available=instant+timedelta(seconds=min(30*(2**max(0,attempts-1)),3600))
-        cur=conn.execute("""UPDATE performance_report_deliveries SET status=?,
+        cur=conn.execute(f"""UPDATE {table} SET status=?,
             available_at_utc=?,last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status='sending' AND claim_token=?""",
             (status,available.isoformat(),_safe_delivery_error(error),row["id"],row["claim_token"]))
@@ -167,9 +214,10 @@ def _mark_retryable(row: dict,error: str,*,now: Optional[datetime]=None,
 def _mark_terminal(row: dict,status: str,error: str,*,db_path: Optional[str]=None) -> bool:
     if status not in {"uncertain","dead"}:
         raise ValueError("Unsupported terminal report delivery status")
+    table="performance_report_public_mirrors" if row.get("delivery_kind")=="public_mirror" else "performance_report_deliveries"
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        cur=conn.execute("""UPDATE performance_report_deliveries SET status=?,
+        cur=conn.execute(f"""UPDATE {table} SET status=?,
             last_error=?,claim_token=NULL,lease_until_utc=NULL
             WHERE id=? AND status='sending' AND claim_token=?""",
             (status,_safe_delivery_error(error),row["id"],row["claim_token"]))
@@ -181,9 +229,10 @@ def _mark_sent(row: dict,message_id: int,*,now: Optional[datetime]=None,
     instant=_now(now)
     if type(message_id) is not int or message_id<=0:
         raise ValueError("Telegram message ID must be a positive integer")
+    table="performance_report_public_mirrors" if row.get("delivery_kind")=="public_mirror" else "performance_report_deliveries"
     with admin_database.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        cur=conn.execute("""UPDATE performance_report_deliveries SET status='sent',
+        cur=conn.execute(f"""UPDATE {table} SET status='sent',
             telegram_message_id=?,sent_at_utc=?,claim_token=NULL,lease_until_utc=NULL,
             last_error=NULL WHERE id=? AND status='sending' AND claim_token=?""",
             (message_id,instant.isoformat(),row["id"],row["claim_token"]))
@@ -206,7 +255,7 @@ async def deliver_next_report(bot: Any,*,now: Optional[datetime]=None,
     row=claim_next_delivery(now=now,db_path=db_path)
     if row is None:
         return None
-    channel=_channels()[row["channel_type"]]
+    channel=PUBLIC_CHANNEL if row.get("delivery_kind")=="public_mirror" else _channels()[row["channel_type"]]
     try:
         message=await bot.send_message(chat_id=channel,text=render_report(row))
         message_id=getattr(message,"message_id",None)
