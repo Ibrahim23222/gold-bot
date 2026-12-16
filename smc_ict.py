@@ -55,14 +55,22 @@ def detect_market_structure(raw: Any, span: int = 2) -> dict:
     if not prior_high or not prior_low:
         return empty
     prior_bias = "NEUTRAL"
+    high_trend = "UNKNOWN"
+    low_trend = "UNKNOWN"
     if len(highs) >= 2 and len(lows) >= 2:
-        higher_high = highs[-1][1] > highs[-2][1]
-        higher_low = lows[-1][1] > lows[-2][1]
-        lower_high = highs[-1][1] < highs[-2][1]
-        lower_low = lows[-1][1] < lows[-2][1]
-        if higher_high and higher_low:
+        high_trend = (
+            "HIGHER" if highs[-1][1] > highs[-2][1]
+            else "LOWER" if highs[-1][1] < highs[-2][1]
+            else "EQUAL"
+        )
+        low_trend = (
+            "HIGHER" if lows[-1][1] > lows[-2][1]
+            else "LOWER" if lows[-1][1] < lows[-2][1]
+            else "EQUAL"
+        )
+        if high_trend == "HIGHER" and low_trend == "HIGHER":
             prior_bias = "BULLISH"
-        elif lower_high and lower_low:
+        elif high_trend == "LOWER" and low_trend == "LOWER":
             prior_bias = "BEARISH"
 
     bullish_break = last["close"] > prior_high[1]
@@ -76,6 +84,8 @@ def detect_market_structure(raw: Any, span: int = 2) -> dict:
     return {
         "bias": bias,
         "prior_bias": prior_bias,
+        "high_trend": high_trend,
+        "low_trend": low_trend,
         "bullish_break": bullish_break,
         "bearish_break": bearish_break,
         "high_pivot_count": len(highs),
