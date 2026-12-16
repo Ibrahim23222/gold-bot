@@ -63,8 +63,7 @@ def _ensure_public_mirror_table(db_path: Optional[str]=None) -> None:
 
 def schedule_completed_reports(*, now: Optional[datetime]=None,
                                db_path: Optional[str]=None) -> int:
-    """Create completed reports; VIP reports also get a public marketing copy."""
-    _ensure_public_mirror_table(db_path)
+    """Create separate completed reports for each channel's own published entries."""
     instant=_now(now)
     local=instant.astimezone(SAUDI)
     local_time=local.timetz().replace(tzinfo=None)
@@ -98,11 +97,6 @@ def schedule_completed_reports(*, now: Optional[datetime]=None,
                     report_id,status,available_at_utc
                 ) VALUES(?,'pending',?)""",(saved["id"],instant.isoformat()))
                 created+=cur.rowcount
-                if channel_type=="vip":
-                    mirror=conn.execute("""INSERT OR IGNORE INTO performance_report_public_mirrors(
-                        report_id,status,available_at_utc
-                    ) VALUES(?,'pending',?)""",(saved["id"],instant.isoformat()))
-                    created+=mirror.rowcount
     return created
 
 
@@ -122,34 +116,11 @@ def claim_next_delivery(*, now: Optional[datetime]=None,
             claim_token=NULL,lease_until_utc=NULL,
             last_error='delivery lease expired; Telegram acceptance is unknown'
             WHERE status='sending' AND lease_until_utc<=?""",(now_text,))
-        conn.execute("""UPDATE performance_report_public_mirrors SET status='uncertain',
-            claim_token=NULL,lease_until_utc=NULL,
-            last_error='delivery lease expired; Telegram acceptance is unknown'
-            WHERE status='sending' AND lease_until_utc<=?""",(now_text,))
         row=conn.execute("""SELECT * FROM performance_report_deliveries
             WHERE status IN ('pending','retryable') AND available_at_utc<=?
             ORDER BY id LIMIT 1""",(now_text,)).fetchone()
         if row is None:
-            mirror=conn.execute("""SELECT * FROM performance_report_public_mirrors
-                WHERE status IN ('pending','retryable') AND available_at_utc<=?
-                ORDER BY id LIMIT 1""",(now_text,)).fetchone()
-            if mirror is None:
-                return None
-            token=uuid.uuid4().hex
-            cur=conn.execute("""UPDATE performance_report_public_mirrors SET status='sending',
-                attempts=attempts+1,claim_token=?,lease_until_utc=?
-                WHERE id=? AND status IN ('pending','retryable')""",
-                (token,lease,mirror["id"]))
-            if cur.rowcount!=1:
-                return None
-            claimed=conn.execute("""SELECT m.*, 'public_mirror' AS delivery_kind,
-                r.channel_type,r.period_type,r.period_start_utc,r.period_end_utc,
-                r.total_trades,r.winning_trades,r.losing_trades,r.breakeven_trades,
-                r.profit_points,r.loss_points,r.net_points,r.win_rate
-                FROM performance_report_public_mirrors m
-                JOIN performance_reports r ON r.id=m.report_id WHERE m.id=?""",
-                (mirror["id"],)).fetchone()
-            return dict(claimed)
+            return None
         token=uuid.uuid4().hex
         cur=conn.execute("""UPDATE performance_report_deliveries SET status='sending',
             attempts=attempts+1,claim_token=?,lease_until_utc=?
