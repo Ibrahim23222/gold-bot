@@ -1,3 +1,4 @@
+# Regression coverage for conservative entry fills and single-position replay.
 import unittest
 from datetime import datetime, timezone
 
