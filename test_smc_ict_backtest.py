@@ -2,6 +2,7 @@
 import unittest
 from datetime import datetime, timezone
 
+from analysis_engine import calculate_risk_levels
 from smc_ict_backtest import closed_asof, simulate_outcome
 
 
@@ -101,6 +102,28 @@ class SmcIctBacktestTests(unittest.TestCase):
         future = [{"low": 102, "high": 103}]
         self.assertEqual(simulate_outcome(signal, future), {"outcome": "NOT_FILLED", "points": 0, "last_bar_index": None})
 
+
+    def test_stop_distance_comparison_scores_full_stop_as_100_or_200_points(self):
+        signal = {"signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5], "stop_loss": 90, "take_profit": [110, 115, 120]}
+        future = [{"low": 99, "high": 101}, {"low": 79, "high": 105}]
+        self.assertEqual(simulate_outcome(signal, future, stop_distance=10)["points"], -100)
+        self.assertEqual(simulate_outcome(signal, future, stop_distance=20)["points"], -200)
+
+    def test_tp2_protection_scores_150_points(self):
+        signal = {"signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5], "stop_loss": 90, "take_profit": [110, 115, 120]}
+        future = [{"low": 99, "high": 101}, {"low": 109, "high": 116}, {"low": 114, "high": 115}]
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "TP2_PROTECTED", "points": 150, "last_bar_index": 2})
+
+    def test_tp3_scores_200_points(self):
+        signal = {"signal": "SELL", "entry": 100, "entry_zone": [99.5, 100.5], "stop_loss": 110, "take_profit": [90, 85, 80]}
+        future = [{"low": 99, "high": 101}, {"low": 79, "high": 95}]
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "TP3", "points": 200, "last_bar_index": 1})
+
+    def test_engine_risk_levels_match_approved_fixed_price_distances(self):
+        buy = calculate_risk_levels(2000, 7.5, "BUY")
+        sell = calculate_risk_levels(2000, 7.5, "SELL")
+        self.assertEqual(buy, (1990, [2010, 2015, 2020], 10))
+        self.assertEqual(sell, (2010, [1990, 1985, 1980], 10))
 
 if __name__ == "__main__":
     unittest.main()
