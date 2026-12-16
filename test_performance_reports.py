@@ -31,6 +31,17 @@ class PerformanceReportTests(unittest.TestCase):
             "FRIDAY_PROTECTION":"FRIDAY_PROTECTION","NEWS_PROTECTION":"NEWS_PROTECTION",
             "CANCELLED_MAINTENANCE":"MAINTENANCE_CANCELLED",
         }[outcome]
+        target_stage = {"TP1_BE": 1, "TP2": 2, "TP3": 3}.get(outcome)
+        if target_stage is not None:
+            milestone_points = (100, 150, 200)[target_stage - 1]
+            trade_ledger.add_trade_event(
+                trade_id=trade["id"],
+                event_key=f"trade:{trade['id']}:target:{target_stage}",
+                event_type=f"tp{target_stage}_reached",
+                price=(2011, 2016, 2021)[target_stage - 1],
+                points=milestone_points,
+                db_path=self.db,
+            )
         trade_ledger.close_trade(trade_id=trade["id"],outcome=outcome,points=points,
             close_price=2001,close_reason=reason_code,closed_at_utc=close_time,db_path=self.db)
         note=trade_outbox.enqueue_notification(
@@ -80,6 +91,36 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(report["winning_trades"],3)
         self.assertEqual(report["profit_points"],450)
         self.assertEqual(report["net_points"],450)
+
+    def test_protected_exit_after_tp2_credits_150_not_100(self):
+        trade=trade_ledger.create_trade(
+            signal_key="tp2-protected-exit",direction="BUY",
+            entry_low=2000,entry_high=2002,reference_entry=2001,
+            stop_loss=1991,tp1=2011,tp2=2016,tp3=2021,
+            opened_at_utc="2026-12-01T00:00:00+00:00",db_path=self.db)
+        trade_ledger.add_trade_event(
+            trade_id=trade["id"],event_key=f"trade:{trade['id']}:target:1",
+            event_type="tp1_reached",price=2011,points=100,db_path=self.db)
+        trade_ledger.add_trade_event(
+            trade_id=trade["id"],event_key=f"trade:{trade['id']}:target:2",
+            event_type="tp2_reached",price=2016,points=150,db_path=self.db)
+        trade_ledger.close_trade(
+            trade_id=trade["id"],outcome="EARLY_EXIT",points=10,
+            close_price=2011,close_reason="EARLY_EXIT",
+            closed_at_utc="2026-12-14T10:00:00+00:00",db_path=self.db)
+        note=trade_outbox.enqueue_notification(
+            idempotency_key="tp2-protected-final",trade_id=trade["id"],
+            channel_type="vip",notification_type="final_result",
+            message_text="test final result",db_path=self.db)
+        claimed=trade_outbox.claim_notifications(db_path=self.db)
+        delivery=next(row for row in claimed if row["id"]==note["id"])
+        self.assertTrue(trade_outbox.mark_sent(
+            note["id"],delivery["claim_token"],999,db_path=self.db))
+        report=performance_reports.aggregate_report(
+            channel_type="vip",period_type="daily",
+            now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
+        self.assertEqual(report["profit_points"],150)
+        self.assertEqual(report["net_points"],150)
 
     def test_public_report_counts_result_without_public_entry_publication(self):
         trade=trade_ledger.create_trade(
