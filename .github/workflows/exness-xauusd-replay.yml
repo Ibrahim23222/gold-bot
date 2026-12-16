@@ -53,6 +53,15 @@ jobs:
           print("Prepared monthly archives:", [path.name for path in files])
           PY
 
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+          test -s forexfactory_calendar.csv
+          head -n 1 forexfactory_calendar.csv
+
       - name: Run side-aware Exness replay
         run: |
           set -euo pipefail
