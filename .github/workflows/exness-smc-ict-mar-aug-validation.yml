@@ -22,6 +22,14 @@ jobs:
     steps:
       - name: Checkout research branch
         uses: actions/checkout@v4
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+          test -s forexfactory_calendar.csv
+          head -n 1 forexfactory_calendar.csv
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -63,7 +71,7 @@ jobs:
       - name: Compile replay and run unit tests
         run: |
           set -euo pipefail
-          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py exness_tick_backtest_data.py smc_ict_exness_replay.py
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py news_calendar_filter.py test_news_calendar_filter.py exness_tick_backtest_data.py smc_ict_exness_replay.py
           python -m unittest discover -v
 
       - name: Run side-aware Exness March-August replay with Jan-Feb warm-up
@@ -84,7 +92,7 @@ jobs:
           summary={key:result.get(key) for key in (
               "provider","decision_window_utc","window_counts","evaluated_decisions",
               "signals","outcomes","resolved_trades","wins","win_rate_percent",
-              "net_approved_points","entry_filter_independent_chronological_replays"
+              "net_approved_points","entry_filter_independent_chronological_replays",\n              "news_calendar_events_used","news_calendar_unique_release_times",\n              "news_filter_independent_chronological_replays"
           )}
           print(json.dumps(summary, indent=2))
           PY
