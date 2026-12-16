@@ -75,6 +75,11 @@ def detect_market_structure(raw: Any, span: int = 2) -> dict:
         event = "CHoCH" if prior_bias == "BULLISH" else "BOS"
     return {
         "bias": bias,
+        "prior_bias": prior_bias,
+        "bullish_break": bullish_break,
+        "bearish_break": bearish_break,
+        "high_pivot_count": len(highs),
+        "low_pivot_count": len(lows),
         "bos": bias if event == "BOS" else None,
         "choch": bias if event == "CHoCH" else None,
         "swing_high": prior_high[1],
