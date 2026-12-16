@@ -144,5 +144,36 @@ class SupplyDemandTests(unittest.TestCase):
         self.assertIsNone(smc_ict.detect_supply_demand(data)["demand"])
 
 
+class FvgAndOrderBlockRetestTests(unittest.TestCase):
+    def test_bullish_fvg_requires_later_retest(self):
+        data = candles([
+            (10, 11, 9, 10.5), (10.5, 13, 10, 12.5),
+            (12, 14, 12, 13), (12.2, 13, 11.8, 12.5),
+            (11.8, 13, 11.5, 12.2),
+        ])
+        self.assertEqual(smc_ict.detect_fvg_retest(data)["bullish"], [11.0, 12.0])
+
+    def test_bearish_fvg_requires_later_retest(self):
+        data = candles([
+            (12, 13, 11, 12), (11, 12, 9, 9.5),
+            (9, 10, 8, 8.5), (8.8, 9.5, 8, 9),
+            (10.2, 10.5, 9, 9.8),
+        ])
+        self.assertEqual(smc_ict.detect_fvg_retest(data)["bearish"], [10.0, 11.0])
+
+    def test_fvg_invalidated_before_retest_is_rejected(self):
+        data = candles([
+            (10, 11, 9, 10.5), (10.5, 13, 10, 12.5),
+            (12, 14, 12, 13), (11, 11.5, 10, 10.5),
+            (11.8, 13, 11.5, 12.2),
+        ])
+        self.assertIsNone(smc_ict.detect_fvg_retest(data)["bullish"])
+
+    def test_order_block_requires_directional_rejection_at_zone(self):
+        candle = {"open": 100, "high": 103, "low": 98, "close": 102}
+        self.assertTrue(smc_ict._zone_retested(candle, [99, 101], "BULLISH"))
+        self.assertFalse(smc_ict._zone_retested(candle, [99, 101], "BEARISH"))
+
+
 if __name__ == "__main__":
     unittest.main()
