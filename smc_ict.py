@@ -251,6 +251,55 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     return result
 
 
+
+def detect_supply_demand(raw: Any, lookback: int = 60) -> dict:
+    """Detect a compact three-candle base, strong displacement, and confirmed retest.
+
+    A demand zone is a base followed by bullish displacement and later bullish
+    rejection from above its high. Supply is the mirrored bearish setup.
+    Invalidated zones and unretested bases are not returned.
+    """
+    candles = _valid_candles(raw, minimum=15)
+    result = {"demand": None, "supply": None}
+    if not candles or type(lookback) is not int or lookback < 15:
+        return result
+    data = candles[-lookback:]
+    # The last candle is reserved for the retest; displacement must precede it.
+    for index in range(len(data) - 2, 12, -1):
+        base_start = index - 3
+        base = data[base_start:index]
+        baseline = data[max(0, base_start - 10):base_start]
+        if len(base) != 3 or len(baseline) < 5:
+            continue
+        average_range = sum(x["high"] - x["low"] for x in baseline) / len(baseline)
+        if average_range <= 0:
+            continue
+        base_high = max(x["high"] for x in base)
+        base_low = min(x["low"] for x in base)
+        base_body = sum(abs(x["close"] - x["open"]) for x in base) / len(base)
+        if base_high - base_low > average_range * 2.0 or base_body > average_range * 0.6:
+            continue
+        displacement = data[index]
+        body = displacement["close"] - displacement["open"]
+        retest = data[-1]
+        later = data[index + 1:-1]
+        if body >= average_range * 1.5:
+            invalidated = any(x["close"] < base_low for x in later)
+            if (not invalidated and retest["low"] <= base_high
+                    and retest["close"] > base_high
+                    and retest["close"] > retest["open"]):
+                result["demand"] = [base_low, base_high]
+                break
+        elif body <= -average_range * 1.5:
+            invalidated = any(x["close"] > base_high for x in later)
+            if (not invalidated and retest["high"] >= base_low
+                    and retest["close"] < base_low
+                    and retest["close"] < retest["open"]):
+                result["supply"] = [base_low, base_high]
+                break
+    return result
+
+
 def premium_discount(raw: Any, lookback: int = 50) -> dict:
     candles = _valid_candles(raw, minimum=5)
     if not candles or type(lookback) is not int or lookback < 2:
@@ -279,6 +328,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     m15_ifvg = detect_ifvg(m15_data)
     m15_ob = detect_order_block(m15_data)
     m15_breaker = detect_breaker_block(m15_data)
+    m15_supply_demand = detect_supply_demand(m15_data)
     m15_pd = premium_discount(m15_data)
     m5_structure = detect_market_structure(m5_data)
     bullish = []
@@ -293,13 +343,15 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     if m15_ob["bearish"]: bearish.append("ORDER_BLOCK")
     if m15_breaker["bullish"]: bullish.append("BREAKER_BLOCK")
     if m15_breaker["bearish"]: bearish.append("BREAKER_BLOCK")
+    if m15_supply_demand["demand"]: bullish.append("DEMAND_RETEST")
+    if m15_supply_demand["supply"]: bearish.append("SUPPLY_RETEST")
     if m15_pd["zone"] == "DISCOUNT": bullish.append("DISCOUNT")
     if m15_pd["zone"] == "PREMIUM": bearish.append("PREMIUM")
     if m5_structure["bias"] == "BULLISH": bullish.append("M5_STRUCTURE")
     if m5_structure["bias"] == "BEARISH": bearish.append("M5_STRUCTURE")
     bias = h1_structure["bias"]
     aligned_context = bullish if bias == "BULLISH" else bearish if bias == "BEARISH" else []
-    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG", "IFVG", "ORDER_BLOCK", "BREAKER_BLOCK"}
+    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG", "IFVG", "ORDER_BLOCK", "BREAKER_BLOCK", "DEMAND_RETEST", "SUPPLY_RETEST"}
     m15_triggers = [item for item in aligned_context if item in m15_trigger_names]
     location_aligned = (
         (bias == "BULLISH" and m15_pd["zone"] == "DISCOUNT")
@@ -329,6 +381,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
         ),
         "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
         "m15_fvg": m15_fvg, "m15_ifvg": m15_ifvg, "m15_order_block": m15_ob,
-        "m15_breaker_block": m15_breaker, "m15_premium_discount": m15_pd,
+        "m15_breaker_block": m15_breaker, "m15_supply_demand": m15_supply_demand,
+        "m15_premium_discount": m15_pd,
         "m5_structure": m5_structure,
     }
