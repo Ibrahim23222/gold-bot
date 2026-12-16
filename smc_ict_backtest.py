@@ -1,0 +1,164 @@
+"""Short-window, no-lookahead SMC/ICT replay using BiQuote closed OHLC candles.
+
+This is a diagnostic backtest, not a broker-execution simulation. It uses the
+current GOLD AI ELITE signal engine and conservative M5 outcome handling.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from analysis_engine import analyze_gold
+from biquote_timeframes import fetch_backtest_timeframes
+
+DURATIONS = {"M1": timedelta(minutes=1), "M5": timedelta(minutes=5),
+             "M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
+MINIMUMS = {"H1": 20, "M15": 10, "M5": 10}
+
+
+def _time(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Candle time must be timezone-aware")
+    return parsed.astimezone(timezone.utc)
+
+
+def closed_asof(candles: list[dict], asof: datetime, duration: timedelta) -> list[dict]:
+    """Only return bars whose full interval had ended by the decision timestamp."""
+    return [bar for bar in candles if _time(bar["time"]) + duration <= asof]
+
+
+def _touches(bar: dict, level: float) -> bool:
+    return float(bar["low"]) <= level <= float(bar["high"])
+
+
+def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
+    """Conservative entry/exit replay; ambiguous same-bar stop/target resolves to stop."""
+    side = signal["signal"]
+    entry = float(signal["entry"])
+    zone_low, zone_high = map(float, signal["entry_zone"])
+    stop = float(signal["stop_loss"])
+    tp1, tp2, tp3 = map(float, signal["take_profit"])
+
+    fill_index = next(
+        (i for i, bar in enumerate(future_m5)
+         if float(bar["low"]) <= zone_high and float(bar["high"]) >= zone_low),
+        None,
+    )
+    if fill_index is None:
+        return {"outcome": "NOT_FILLED", "points": 0}
+
+    highest_target = 0
+    targets = [tp1, tp2, tp3]
+    for bar in future_m5[fill_index + 1:]:
+        low, high = float(bar["low"]), float(bar["high"])
+        if side == "BUY":
+            protective = stop if highest_target == 0 else (entry if highest_target == 1 else tp1)
+            stop_hit = low <= protective
+            next_target = targets[highest_target] if highest_target < 3 else None
+            target_hit = next_target is not None and high >= next_target
+        elif side == "SELL":
+            protective = stop if highest_target == 0 else (entry if highest_target == 1 else tp1)
+            stop_hit = high >= protective
+            next_target = targets[highest_target] if highest_target < 3 else None
+            target_hit = next_target is not None and low <= next_target
+        else:
+            raise ValueError("Unknown signal direction")
+
+        if stop_hit:
+            if highest_target == 0:
+                return {"outcome": "SL", "points": -100}
+            return {"outcome": f"TP{highest_target}_PROTECTED", "points": highest_target * 50 + 50}
+        if target_hit:
+            highest_target += 1
+            if highest_target == 3:
+                return {"outcome": "TP3", "points": 200}
+
+    if highest_target:
+        return {"outcome": f"TP{highest_target}_OPEN", "points": highest_target * 50 + 50}
+    return {"outcome": "UNRESOLVED", "points": 0}
+
+
+def run_backtest(data: dict) -> dict:
+    m1 = data["M1"]
+    m5 = data["M5"]
+    if len(m1) < 200:
+        raise ValueError(f"Need at least 200 closed M1 candles; received {len(m1)}")
+
+    counts = {"BUY": 0, "SELL": 0}
+    outcomes = {"TP1_PROTECTED": 0, "TP1_OPEN": 0, "TP2_PROTECTED": 0,
+                "TP2_OPEN": 0, "TP3": 0, "SL": 0, "NOT_FILLED": 0, "UNRESOLVED": 0}
+    points = 0
+    evaluated = 0
+    skipped_mtf = 0
+    trade_log = []
+
+    for index in range(199, len(m1)):
+        window = m1[max(0, index - 199):index + 1]
+        decision_time = _time(window[-1]["time"]) + DURATIONS["M1"]
+        h1 = closed_asof(data["H1"], decision_time, DURATIONS["H1"])
+        m15 = closed_asof(data["M15"], decision_time, DURATIONS["M15"])
+        m5_closed = closed_asof(data["M5"], decision_time, DURATIONS["M5"])
+        if any(len(rows) < MINIMUMS[name] for name, rows in
+               (("H1", h1), ("M15", m15), ("M5", m5_closed))):
+            skipped_mtf += 1
+            continue
+
+        evaluated += 1
+        analysis = analyze_gold(window, mtf_candles={"H1": h1, "M15": m15, "M5": m5_closed})
+        side = analysis.get("signal")
+        if side not in ("BUY", "SELL"):
+            continue
+        counts[side] += 1
+
+        future = [bar for bar in m5 if _time(bar["time"]) >= decision_time]
+        result = simulate_outcome(analysis, future)
+        outcomes[result["outcome"]] = outcomes.get(result["outcome"], 0) + 1
+        points += result["points"]
+        trade_log.append({
+            "decision_time": decision_time.isoformat(),
+            "direction": side,
+            "entry": analysis["entry"],
+            "entry_zone": analysis["entry_zone"],
+            "smc_ict_confirmations": analysis["smc_ict"].get("confirmations", []),
+            **result,
+        })
+
+    resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED"))
+    wins = sum(v for k, v in outcomes.items() if k.startswith("TP"))
+    return {
+        "symbol": "XAUUSD",
+        "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits",
+        "provider": "BiQuote",
+        "window_counts": {key: len(value) for key, value in data.items()},
+        "evaluated_decisions": evaluated,
+        "skipped_for_insufficient_timeframes": skipped_mtf,
+        "signals": counts,
+        "outcomes": outcomes,
+        "resolved_trades": resolved,
+        "wins": wins,
+        "win_rate_percent": round(100 * wins / resolved, 2) if resolved else None,
+        "net_approved_points": points,
+        "limitations": [
+            "BiQuote supplies rolling windows, not a multi-month archive.",
+            "Entry fills are approximated from M5 OHLC overlap with the entry zone.",
+            "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
+            "Spread, slippage, commissions and intra-candle tick order are not modelled.",
+            "A small recent sample is diagnostic only and cannot establish profitability.",
+        ],
+        "trades": trade_log,
+    }
+
+
+def main() -> None:
+    data = fetch_backtest_timeframes()
+    result = run_backtest(data)
+    output = Path("smc_ict_backtest_results.json")
+    output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps({k: v for k, v in result.items() if k != "trades"}, indent=2))
+    print(f"Full replay saved to {output}")
+
+
+if __name__ == "__main__":
+    main()
