@@ -130,7 +130,7 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(report["profit_points"],150)
         self.assertEqual(report["net_points"],150)
 
-    def test_public_report_counts_result_without_public_entry_publication(self):
+    def test_public_report_excludes_vip_only_entry_even_if_result_is_sent_publicly(self):
         trade=trade_ledger.create_trade(
             signal_key="vip-only-entry-public-result",direction="BUY",
             entry_low=2000,entry_high=2002,reference_entry=2001,
@@ -149,9 +149,9 @@ class PerformanceReportTests(unittest.TestCase):
         report=performance_reports.aggregate_report(
             channel_type="public",period_type="daily",
             now=datetime(2026,12,14,15,0,tzinfo=timezone.utc),db_path=self.db)
-        self.assertEqual(report["total_trades"],1)
-        self.assertEqual(report["winning_trades"],1)
-        self.assertEqual(report["net_points"],150)
+        self.assertEqual(report["total_trades"],0)
+        self.assertEqual(report["winning_trades"],0)
+        self.assertEqual(report["net_points"],0)
 
     def test_report_save_and_sent_marker_are_idempotent(self):
         self.add_closed("report-win","TP1_BE",10,"2026-12-14T10:00:00+00:00")
