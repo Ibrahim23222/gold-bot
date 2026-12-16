@@ -65,7 +65,7 @@ def _console_view(owner_id: int):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
     text=_dashboard_text(owner_id)
-    keyboard=[[InlineKeyboardButton("تحديث",callback_data="owner:refresh")]]
+    keyboard=[[InlineKeyboardButton("تحديث",callback_data="owner:refresh")], [InlineKeyboardButton("المشتركون",callback_data="users:list:0"), InlineKeyboardButton("الاشتراكات",callback_data="subs:list:0")]]
     payments=admin_panel.list_payment_requests(
         owner_id,status="verified_waiting_owner",limit=5)
     if payments:
@@ -192,6 +192,30 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             if data=="owner:refresh":
                 text,markup=_console_view(owner_telegram_id)
                 await query.edit_message_text(text,reply_markup=markup)
+                return
+            if data=="users:list:0":
+                users=admin_panel.list_users(owner_telegram_id,limit=20)
+                lines=["قائمة المشتركين والعملاء — آخر 20 حساباً"]
+                for user in users:
+                    label=("@" + user["username"]) if user.get("username") else "بدون اسم مستخدم"
+                    status="محظور" if user["is_blocked"] else "متاح"
+                    lines.append(f"\n{user['telegram_id']} | {label} | {status}")
+                if not users:
+                    lines.append("\nلا توجد حسابات مسجلة.")
+                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+                await query.edit_message_text("\\n".join(lines), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("رجوع",callback_data="owner:refresh")]]))
+                return
+            if data=="subs:list:0":
+                subs=admin_panel.list_subscriptions(owner_telegram_id,status="active",limit=15)
+                lines=["الاشتراكات النشطة والمجدولة — آخر 15 اشتراكاً"]
+                keyboard=[]
+                for sub in subs:
+                    lines.append(f"\nاشتراك #{sub['id']} | حساب {sub['telegram_id']} | {sub['package_code']} | ينتهي {sub['ends_at_utc']}")
+                    keyboard.append([InlineKeyboardButton(f"تمديد #{sub['id']}",callback_data=f"sub:extend:{sub['id']}"), InlineKeyboardButton(f"إلغاء #{sub['id']}",callback_data=f"sub:cancel:{sub['id']}")])
+                if not subs:
+                    lines.append("\nلا توجد اشتراكات نشطة أو مجدولة.")
+                keyboard.append([InlineKeyboardButton("رجوع",callback_data="owner:refresh")])
+                await query.edit_message_text("\\n".join(lines),reply_markup=InlineKeyboardMarkup(keyboard))
                 return
             parts=data.split(":")
             if len(parts)!=3:
