@@ -1,0 +1,58 @@
+name: SMC ICT long-window Dukascopy replay
+
+on:
+  push:
+    branches:
+      - codex/gold-ai-elite-integration
+    paths:
+      - "analysis_engine.py"
+      - "smc_ict.py"
+      - "smc_ict_backtest.py"
+      - "dukascopy_backtest_data.py"
+      - "smc_ict_dukascopy_replay.py"
+      - "test_dukascopy_backtest_data.py"
+      - ".github/workflows/dukascopy-smc-ict-backtest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download public XAUUSD BID history (three months)
+        run: |
+          mkdir -p historical-data
+          for timeframe in m1 m5 m15 h1; do
+            npx --yes dukascopy-node@1.52.0 \
+              -i xauusd \
+              -from 2026-09-01 \
+              -to 2026-12-15 \
+              -t "$timeframe" \
+              -p bid \
+              -f csv \
+              -dir historical-data \
+              -fn "xauusd-$timeframe" \
+              --cache \
+              --retries 3 \
+              --batch-pause 2000
+          done
+      - name: Compile historical replay modules
+        run: python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_replay.py
+      - name: Validate source files and run long-window replay
+        run: python smc_ict_dukascopy_replay.py
+      - name: Upload diagnostic replay report
+        uses: actions/upload-artifact@v4
+        with:
+          name: smc-ict-dukascopy-3-month-replay
+          path: smc_ict_dukascopy_results.json
+          if-no-files-found: error
