@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 BASE_URL = "https://biquote.io"
-TIMEFRAMES = {"H1": ("1h", 160), "M15": ("15m", 180), "M5": ("5m", 250)}
+TIMEFRAMES = {"H1": ("1h", 168), "M15": ("15m", 192), "M5": ("5m", 288)}
 
 
 def _utc(value):
@@ -63,7 +63,7 @@ def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
 
 
 def fetch_timeframe(interval, limit, *, symbol="XAUUSD", timeout=15):
-    if interval not in {"5m", "15m", "1h"}:
+    if interval not in {"1m", "5m", "15m", "1h"}:
         raise ValueError("Unsupported SMC/ICT timeframe")
     if type(limit) is not int or not 20 <= limit <= 300:
         raise ValueError("Invalid OHLC limit")
@@ -76,7 +76,7 @@ def fetch_timeframe(interval, limit, *, symbol="XAUUSD", timeout=15):
         if getattr(response, "status", 200) != 200:
             raise RuntimeError("BiQuote timeframe request failed")
         payload = json.loads(response.read().decode("utf-8"))
-    minimum = 20 if interval == "1h" else 10
+    minimum = {"1m": 200, "5m": 10, "15m": 10, "1h": 20}[interval]
     return parse_closed_timeframe(payload, symbol=symbol, interval=interval, minimum=minimum)
 
 
@@ -85,4 +85,11 @@ def fetch_smc_ict_timeframes(*, symbol="XAUUSD", timeout=15):
     result = {}
     for name, (interval, limit) in TIMEFRAMES.items():
         result[name] = fetch_timeframe(interval, limit, symbol=symbol, timeout=timeout)
+    return result
+
+
+def fetch_backtest_timeframes(*, symbol="XAUUSD", timeout=20):
+    """Fetch the maximum documented rolling windows for a short historical replay."""
+    result = {"M1": fetch_timeframe("1m", 300, symbol=symbol, timeout=timeout)}
+    result.update(fetch_smc_ict_timeframes(symbol=symbol, timeout=timeout))
     return result
