@@ -1,10 +1,11 @@
 import unittest
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import owner_console
 
-from owner_console_runtime import resolve_owner_console_config
+from owner_console_runtime import activate_owner_console, resolve_owner_console_config
 
 
 class OwnerConsoleRuntimeTests(unittest.TestCase):
@@ -39,6 +40,22 @@ class OwnerConsoleRuntimeTests(unittest.TestCase):
 
     def test_disabled_by_default(self):
         self.assertIsNone(resolve_owner_console_config({}, "test"))
+
+    def test_activation_disabled_by_default_does_not_initialize_database(self):
+        with patch("owner_console_runtime.admin_panel.initialize_database") as initialize:
+            self.assertIsNone(activate_owner_console(object(), env={}))
+            initialize.assert_not_called()
+
+    def test_activation_rejects_production_before_database_access(self):
+        env = {
+            "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
+            "GOLD_AI_OWNER_TELEGRAM_ID": "123456",
+        }
+        with patch("owner_console_runtime.CHANNEL_MODE", "production"):
+            with patch("owner_console_runtime.admin_panel.initialize_database") as initialize:
+                with self.assertRaisesRegex(RuntimeError, "only in"):
+                    activate_owner_console(object(), env=env)
+                initialize.assert_not_called()
 
     def test_enabled_requires_test_mode(self):
         with self.assertRaisesRegex(RuntimeError, "only in"):
