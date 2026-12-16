@@ -146,5 +146,33 @@ class LivePerformanceBridgeTests(unittest.TestCase):
             )
 
 
+    def test_maintenance_cancellation_is_recorded_without_customer_result_notifications(self):
+        trade_id = bot_performance_bridge.record_signal(
+            self.signal(), "2026-12-15T06:20:00+00:00"
+        )
+        bot_performance_bridge.record_publication(
+            trade_id, "vip", 701, "EXACT ENTRY TEMPLATE"
+        )
+        bot_performance_bridge.finalize_trade(
+            trade_id=trade_id, outcome="CANCELLED_MAINTENANCE",
+            realized_pnl_usd=0, close_price=2001.0,
+            close_reason="MAINTENANCE_CANCELLED",
+            message_text="", event_key=f"trade:{trade_id}:final:CANCELLED_MAINTENANCE",
+            deliveries=[],
+        )
+        history = bot_performance_bridge.list_trade_history(limit=10)
+        self.assertEqual(history[0]["status"], "cancelled_maintenance")
+        self.assertEqual(history[0]["final_outcome"], "CANCELLED_MAINTENANCE")
+        self.assertEqual(history[0]["points"], 0)
+        self.assertEqual(
+            [event["event_type"] for event in history[0]["events"]],
+            ["signal_created", "signal_published", "maintenance_cancelled"],
+        )
+        self.assertFalse([
+            row for row in history[0]["notifications"]
+            if row["notification_type"] == "final_result"
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
