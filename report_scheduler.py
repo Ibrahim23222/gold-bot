@@ -122,6 +122,10 @@ def claim_next_delivery(*, now: Optional[datetime]=None,
             claim_token=NULL,lease_until_utc=NULL,
             last_error='delivery lease expired; Telegram acceptance is unknown'
             WHERE status='sending' AND lease_until_utc<=?""",(now_text,))
+        conn.execute("""UPDATE performance_report_public_mirrors SET status='uncertain',
+            claim_token=NULL,lease_until_utc=NULL,
+            last_error='delivery lease expired; Telegram acceptance is unknown'
+            WHERE status='sending' AND lease_until_utc<=?""",(now_text,))
         row=conn.execute("""SELECT * FROM performance_report_deliveries
             WHERE status IN ('pending','retryable') AND available_at_utc<=?
             ORDER BY id LIMIT 1""",(now_text,)).fetchone()
@@ -238,15 +242,16 @@ def _mark_sent(row: dict,message_id: int,*,now: Optional[datetime]=None,
             (message_id,instant.isoformat(),row["id"],row["claim_token"]))
         if cur.rowcount!=1:
             return False
-        report=conn.execute("SELECT sent_at_utc,telegram_message_id FROM performance_reports WHERE id=?",
-            (row["report_id"],)).fetchone()
-        if report is None:
-            raise ValueError("Performance report disappeared before delivery acknowledgement")
-        if report["sent_at_utc"] is not None and report["telegram_message_id"]!=message_id:
-            raise ValueError("Report already acknowledged with a different Telegram message ID")
-        conn.execute("""UPDATE performance_reports SET sent_at_utc=?,telegram_message_id=?
-            WHERE id=? AND sent_at_utc IS NULL""",
-            (instant.isoformat(),message_id,row["report_id"]))
+        if row.get("delivery_kind")!="public_mirror":
+            report=conn.execute("SELECT sent_at_utc,telegram_message_id FROM performance_reports WHERE id=?",
+                (row["report_id"],)).fetchone()
+            if report is None:
+                raise ValueError("Performance report disappeared before delivery acknowledgement")
+            if report["sent_at_utc"] is not None and report["telegram_message_id"]!=message_id:
+                raise ValueError("Report already acknowledged with a different Telegram message ID")
+            conn.execute("""UPDATE performance_reports SET sent_at_utc=?,telegram_message_id=?
+                WHERE id=? AND sent_at_utc IS NULL""",
+                (instant.isoformat(),message_id,row["report_id"]))
         return True
 
 
