@@ -1,0 +1,214 @@
+"""Deterministic, closed-candle SMC/ICT diagnostics for XAUUSD.
+
+All functions are side-effect free. Only completed OHLC candles may be passed.
+This module reports confluence; it does not place trades or alter risk levels.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+
+def _valid_candles(candles: Any, minimum: int = 5) -> list[dict]:
+    if not isinstance(candles, list) or len(candles) < minimum:
+        return []
+    result = []
+    for candle in candles:
+        if not isinstance(candle, dict):
+            return []
+        try:
+            o, h, l, c = (float(candle[k]) for k in ("open", "high", "low", "close"))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return []
+        if not all(map(_finite, (o, h, l, c))) or l <= 0 or h < max(o, c, l) or l > min(o, c, h):
+            return []
+        result.append({"open": o, "high": h, "low": l, "close": c})
+    return result
+
+
+def _finite(value: float) -> bool:
+    return value == value and abs(value) != float("inf")
+
+
+def _pivots(candles: list[dict], span: int = 2) -> tuple[list[tuple[int, float]], list[tuple[int, float]]]:
+    highs, lows = [], []
+    for i in range(span, len(candles) - span):
+        window = candles[i-span:i+span+1]
+        high, low = candles[i]["high"], candles[i]["low"]
+        if high == max(x["high"] for x in window) and sum(x["high"] == high for x in window) == 1:
+            highs.append((i, high))
+        if low == min(x["low"] for x in window) and sum(x["low"] == low for x in window) == 1:
+            lows.append((i, low))
+    return highs, lows
+
+
+def detect_market_structure(raw: Any, span: int = 2) -> dict:
+    candles = _valid_candles(raw, minimum=2 * span + 4)
+    empty = {"bias": "NEUTRAL", "bos": None, "choch": None, "swing_high": None, "swing_low": None}
+    if not candles or type(span) is not int or span < 1:
+        return empty
+    highs, lows = _pivots(candles, span)
+    if not highs or not lows:
+        return empty
+    last = candles[-1]
+    prior_high = next((p for p in reversed(highs) if p[0] < len(candles) - 1), None)
+    prior_low = next((p for p in reversed(lows) if p[0] < len(candles) - 1), None)
+    if not prior_high or not prior_low:
+        return empty
+    bullish_break = last["close"] > prior_high[1]
+    bearish_break = last["close"] < prior_low[1]
+    bias = "BULLISH" if bullish_break else "BEARISH" if bearish_break else "NEUTRAL"
+    return {
+        "bias": bias,
+        "bos": bias if bias != "NEUTRAL" else None,
+        "choch": bias if bias != "NEUTRAL" else None,
+        "swing_high": prior_high[1],
+        "swing_low": prior_low[1],
+    }
+
+
+def detect_liquidity_sweep(raw: Any, span: int = 2) -> dict:
+    candles = _valid_candles(raw, minimum=2 * span + 4)
+    result = {"bullish": False, "bearish": False, "level": None}
+    if not candles:
+        return result
+    highs, lows = _pivots(candles[:-1], span)
+    last = candles[-1]
+    if highs:
+        level = highs[-1][1]
+        if last["high"] > level and last["close"] < level:
+            return {"bullish": False, "bearish": True, "level": level}
+    if lows:
+        level = lows[-1][1]
+        if last["low"] < level and last["close"] > level:
+            return {"bullish": True, "bearish": False, "level": level}
+    return result
+
+
+def detect_fvg(raw: Any) -> dict:
+    candles = _valid_candles(raw, minimum=3)
+    result = {"bullish": None, "bearish": None}
+    if not candles:
+        return result
+    a, _, c = candles[-3:]
+    if c["low"] > a["high"]:
+        result["bullish"] = [a["high"], c["low"]]
+    if c["high"] < a["low"]:
+        result["bearish"] = [c["high"], a["low"]]
+    return result
+
+
+def detect_order_block(raw: Any, lookback: int = 30) -> dict:
+    candles = _valid_candles(raw, minimum=5)
+    result = {"bullish": None, "bearish": None}
+    if not candles or type(lookback) is not int or lookback < 3:
+        return result
+    window = candles[-(lookback + 1):]
+    baseline = window[:-1]
+    last = window[-1]
+    ranges = [x["high"] - x["low"] for x in baseline[-14:]]
+    atr = sum(ranges) / len(ranges) if ranges else 0.0
+    if atr <= 0:
+        return result
+    displacement = last["close"] - last["open"]
+    if displacement >= atr * 1.5:
+        for candle in reversed(baseline):
+            if candle["close"] < candle["open"]:
+                result["bullish"] = [candle["low"], candle["high"]]
+                break
+    elif -displacement >= atr * 1.5:
+        for candle in reversed(baseline):
+            if candle["close"] > candle["open"]:
+                result["bearish"] = [candle["low"], candle["high"]]
+                break
+    return result
+
+
+def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
+    """Find a prior opposite OB invalidated by a close, then retested and rejected."""
+    candles = _valid_candles(raw, minimum=8)
+    result = {"bullish": None, "bearish": None}
+    if not candles or type(lookback) is not int or lookback < 5:
+        return result
+    data = candles[-lookback:]
+    # A bullish breaker is a failed bearish OB reclaimed by a close, then retested.
+    for i in range(len(data) - 3, 1, -1):
+        ob = data[i]
+        if ob["close"] <= ob["open"]:
+            continue
+        low, high = ob["low"], ob["high"]
+        broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] > high), None)
+        if broken is not None:
+            retest = data[-1]
+            if retest["low"] <= high and retest["close"] > high and retest["close"] > retest["open"]:
+                result["bullish"] = [low, high]
+                break
+    # A bearish breaker is a failed bullish OB lost by a close, then retested.
+    for i in range(len(data) - 3, 1, -1):
+        ob = data[i]
+        if ob["close"] >= ob["open"]:
+            continue
+        low, high = ob["low"], ob["high"]
+        broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] < low), None)
+        if broken is not None:
+            retest = data[-1]
+            if retest["high"] >= low and retest["close"] < low and retest["close"] < retest["open"]:
+                result["bearish"] = [low, high]
+                break
+    return result
+
+
+def premium_discount(raw: Any, lookback: int = 50) -> dict:
+    candles = _valid_candles(raw, minimum=5)
+    if not candles or type(lookback) is not int or lookback < 2:
+        return {"range_high": None, "range_low": None, "equilibrium": None, "zone": "UNKNOWN"}
+    window = candles[-lookback:]
+    high = max(x["high"] for x in window)
+    low = min(x["low"] for x in window)
+    mid = (high + low) / 2
+    close = window[-1]["close"]
+    return {
+        "range_high": high, "range_low": low, "equilibrium": mid,
+        "zone": "DISCOUNT" if close < mid else "PREMIUM" if close > mid else "EQUILIBRIUM",
+    }
+
+
+def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
+    """Return multi-timeframe confluence. Missing/invalid TFs fail closed."""
+    h1_data = _valid_candles(h1, minimum=20)
+    m15_data = _valid_candles(m15, minimum=10)
+    m5_data = _valid_candles(m5, minimum=10)
+    if not (h1_data and m15_data and m5_data):
+        return {"ready": False, "bias": "NEUTRAL", "confirmations": [], "reason": "Insufficient closed H1/M15/M5 candles"}
+    h1_structure = detect_market_structure(h1_data)
+    m15_sweep = detect_liquidity_sweep(m15_data)
+    m15_fvg = detect_fvg(m15_data)
+    m15_ob = detect_order_block(m15_data)
+    m15_breaker = detect_breaker_block(m15_data)
+    m15_pd = premium_discount(m15_data)
+    m5_structure = detect_market_structure(m5_data)
+    bullish = []
+    bearish = []
+    if m15_sweep["bullish"]: bullish.append("LIQUIDITY_SWEEP")
+    if m15_sweep["bearish"]: bearish.append("LIQUIDITY_SWEEP")
+    if m15_fvg["bullish"]: bullish.append("FVG")
+    if m15_fvg["bearish"]: bearish.append("FVG")
+    if m15_ob["bullish"]: bullish.append("ORDER_BLOCK")
+    if m15_ob["bearish"]: bearish.append("ORDER_BLOCK")
+    if m15_breaker["bullish"]: bullish.append("BREAKER_BLOCK")
+    if m15_breaker["bearish"]: bearish.append("BREAKER_BLOCK")
+    if m15_pd["zone"] == "DISCOUNT": bullish.append("DISCOUNT")
+    if m15_pd["zone"] == "PREMIUM": bearish.append("PREMIUM")
+    if m5_structure["bias"] == "BULLISH": bullish.append("M5_STRUCTURE")
+    if m5_structure["bias"] == "BEARISH": bearish.append("M5_STRUCTURE")
+    bias = h1_structure["bias"]
+    aligned = bullish if bias == "BULLISH" else bearish if bias == "BEARISH" else []
+    return {
+        "ready": True, "bias": bias,
+        "bullish_confirmations": bullish, "bearish_confirmations": bearish,
+        "confirmations": aligned,
+        "confirmed": bias != "NEUTRAL" and len(aligned) >= 2 and m5_structure["bias"] == bias,
+        "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
+        "m15_fvg": m15_fvg, "m15_order_block": m15_ob,
+        "m15_breaker_block": m15_breaker, "m15_premium_discount": m15_pd,
+        "m5_structure": m5_structure,
+    }
