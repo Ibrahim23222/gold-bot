@@ -149,7 +149,7 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     # A bullish breaker is a failed bearish OB reclaimed by a close, then retested.
     for i in range(len(data) - 3, 1, -1):
         ob = data[i]
-        if ob["close"] <= ob["open"]:
+        if ob["close"] >= ob["open"]:
             continue
         low, high = ob["low"], ob["high"]
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] > high), None)
@@ -161,7 +161,7 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
     # A bearish breaker is a failed bullish OB lost by a close, then retested.
     for i in range(len(data) - 3, 1, -1):
         ob = data[i]
-        if ob["close"] >= ob["open"]:
+        if ob["close"] <= ob["open"]:
             continue
         low, high = ob["low"], ob["high"]
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] < low), None)
