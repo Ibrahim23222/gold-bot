@@ -27,6 +27,7 @@ import trade_ledger
 import report_scheduler
 from analysis_engine import analyze_gold
 from biquote_history import fetch_biquote_ohlc_backfill
+from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
 from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
@@ -1527,7 +1528,19 @@ async def process_price(data, app):
     )
 
     if len(CANDLES) >= 200:
-        analysis = analyze_gold(CANDLES)
+        try:
+            mtf_candles = await asyncio.to_thread(fetch_smc_ict_timeframes)
+            analysis = analyze_gold(CANDLES, mtf_candles=mtf_candles)
+        except Exception as exc:
+            logging.warning(
+                "SMC/ICT timeframe data unavailable; entry analysis fails closed; error_type=%s",
+                type(exc).__name__,
+            )
+            analysis = {
+                "symbol": "XAUUSD",
+                "signal": "WAIT",
+                "reason": "SMC/ICT multi-timeframe data unavailable",
+            }
         print(
             f"Gold analysis: {analysis}",
             flush=True
