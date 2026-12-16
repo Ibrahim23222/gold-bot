@@ -147,12 +147,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "fvg_bullish": set(), "fvg_bearish": set(),
         "order_block_bullish": set(), "order_block_bearish": set(),
         "breaker_bullish": set(), "breaker_bearish": set(),
+        "ifvg_bullish": set(), "ifvg_bearish": set(),
     }
     trade_log = []
     stop_comparison_results = {"10": [], "20": []}
     active_until_by_stop = {"10": None, "20": None}
     skipped_active_by_stop = {"10": 0, "20": 0}
-    filter_names = ("ADX>=25", "ADX>=30", "FVG", "ADX>=25+FVG")
+    filter_names = ("ADX>=25", "ADX>=30", "FVG", "IFVG", "FVG+IFVG", "ADX>=25+FVG", "ADX>=25+IFVG", "ADX>=25+FVG+IFVG")
     active_until_by_filter = {name: None for name in filter_names}
     filter_replays = {
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
@@ -215,6 +216,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
             fvg = smc.get("m15_fvg", {})
             order_block = smc.get("m15_order_block", {})
             breaker = smc.get("m15_breaker_block", {})
+            ifvg = smc.get("m15_ifvg", {})
             raw_conditions = {
                 "liquidity_bullish": sweep.get("bullish"),
                 "liquidity_bearish": sweep.get("bearish"),
@@ -224,6 +226,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
                 "order_block_bearish": order_block.get("bearish") is not None,
                 "breaker_bullish": breaker.get("bullish") is not None,
                 "breaker_bearish": breaker.get("bearish") is not None,
+                "ifvg_bullish": ifvg.get("bullish") is not None,
+                "ifvg_bearish": ifvg.get("bearish") is not None,
             }
             for event_name, detected in raw_conditions.items():
                 if detected:
@@ -258,11 +262,18 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         adx_value = analysis.get("adx")
         adx_value = float(adx_value) if adx_value is not None else None
         triggers = analysis.get("smc_ict", {}).get("m15_trigger_confirmations", [])
+        has_fvg = "FVG" in triggers
+        has_ifvg = "IFVG" in triggers
+        strong_adx = adx_value is not None and adx_value >= 25
         filter_passes = {
-            "ADX>=25": adx_value is not None and adx_value >= 25,
+            "ADX>=25": strong_adx,
             "ADX>=30": adx_value is not None and adx_value >= 30,
-            "FVG": "FVG" in triggers,
-            "ADX>=25+FVG": adx_value is not None and adx_value >= 25 and "FVG" in triggers,
+            "FVG": has_fvg,
+            "IFVG": has_ifvg,
+            "FVG+IFVG": has_fvg and has_ifvg,
+            "ADX>=25+FVG": strong_adx and has_fvg,
+            "ADX>=25+IFVG": strong_adx and has_ifvg,
+            "ADX>=25+FVG+IFVG": strong_adx and has_fvg and has_ifvg,
         }
         for filter_name, passed in filter_passes.items():
             if not passed:
