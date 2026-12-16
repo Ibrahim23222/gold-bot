@@ -20,9 +20,10 @@ from telegram.ext import (
     ContextTypes
 )
 
-from config import PUBLIC_CHANNEL, VIP_CHANNEL
+from config import PUBLIC_CHANNEL, VIP_CHANNEL, CHANNEL_MODE
 from owner_console_runtime import activate_owner_console
 import bot_performance_bridge
+import trade_ledger
 import report_scheduler
 from analysis_engine import analyze_gold
 from biquote_history import fetch_biquote_ohlc_backfill
@@ -259,6 +260,74 @@ def log_read_only_persistence_diagnostics():
             type(exc).__name__,
         )
 
+
+def recover_approved_test_trade_maintenance():
+    """One-time, tightly scoped recovery for the owner-approved TEST trade #1."""
+    marker_path = STATE_FILE + ".persistence_failed"
+    if not os.path.lexists(marker_path):
+        return
+    if CHANNEL_MODE != "test":
+        raise RuntimeError("Maintenance recovery is restricted to TEST channel mode.")
+
+    def require_regular_file(path, label):
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError(f"Maintenance recovery blocked: {label} is not a regular file.")
+
+    require_regular_file(STATE_FILE, "state")
+    require_regular_file(marker_path, "failure marker")
+    with open(marker_path, "r", encoding="utf-8") as stream:
+        marker = json.load(stream)
+    if marker != {
+        "status": "PERSISTENCE_FAILURE",
+        "reason": "Trading halted; owner reconciliation is required",
+    }:
+        raise RuntimeError("Maintenance recovery blocked: failure marker is not recognized.")
+
+    preview = inspect_state_file(STATE_FILE)
+    with open(STATE_FILE, "rb") as stream:
+        raw_state = json.loads(stream.read().decode("utf-8"))
+    ledger_row = bot_performance_bridge.trade_status(1)
+    if ledger_row is None:
+        raise RuntimeError("Maintenance recovery blocked: TEST trade #1 is missing from ledger.")
+
+    if preview["active_trade"] is not None:
+        if preview["source_sha256"] != "f15e5dc6190c8493cedeeb97a8f670d82c78b5ec272868adcbc4e463aa72d550":
+            raise RuntimeError("Maintenance recovery blocked: state fingerprint differs from the approved diagnostic.")
+        trade = preview["active_trade"]
+        if (
+            trade.get("ledger_trade_id") != 1
+            or trade.get("entry_delivery_status") != "pending"
+            or trade.get("message_ids") != {}
+            or ledger_row.get("status") != "open"
+            or not math.isclose(float(ledger_row.get("reference_entry") or 0),
+                                float(trade.get("entry") or 0), rel_tol=0.0, abs_tol=1e-8)
+        ):
+            raise RuntimeError("Maintenance recovery blocked: TEST trade #1 no longer matches the approved diagnostic.")
+
+        # Close the ledger first; if state persistence fails, the marker remains.
+        trade_ledger.close_trade(
+            trade_id=1, outcome="CANCELLED_MAINTENANCE", points=0,
+            close_price=float(trade["entry"]), close_reason="MAINTENANCE_CANCELLED",
+        )
+        raw_state["active_trade"] = None
+        atomic_write_json(STATE_FILE, raw_state)
+        logging.warning("Approved TEST trade #1 recorded as CANCELLED_MAINTENANCE (0 points).")
+    else:
+        if (
+            ledger_row.get("status") != "cancelled_maintenance"
+            or ledger_row.get("final_outcome") != "CANCELLED_MAINTENANCE"
+            or float(ledger_row.get("points") or 0) != 0
+            or ledger_row.get("close_reason") != "MAINTENANCE_CANCELLED"
+        ):
+            raise RuntimeError("Maintenance recovery blocked: cleared state has no matching maintenance cancellation.")
+
+    verified_state = inspect_state_file(STATE_FILE)
+    if verified_state["active_trade"] is not None:
+        raise RuntimeError("Maintenance recovery blocked: active trade remains after state save.")
+    require_regular_file(marker_path, "failure marker")
+    os.unlink(marker_path)
+    logging.warning("Approved TEST maintenance recovery completed; persistence marker removed.")
 
 def load_state():
 
@@ -1700,6 +1769,7 @@ def main():
 
     bot_performance_bridge.initialize()
     logging.info("Persistent performance ledger initialized.")
+    recover_approved_test_trade_maintenance()
     load_state()
 
     app = (
