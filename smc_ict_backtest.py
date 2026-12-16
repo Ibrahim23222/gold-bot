@@ -92,6 +92,11 @@ def run_backtest(data: dict) -> dict:
     points = 0
     evaluated = 0
     skipped_mtf = 0
+    engine_reasons = {}
+    h1_bias_counts = {}
+    m5_bias_counts = {}
+    smc_confirmed_count = 0
+    smc_confirmation_counts = {}
     trade_log = []
 
     for index in range(199, len(m1)):
@@ -108,6 +113,17 @@ def run_backtest(data: dict) -> dict:
         evaluated += 1
         analysis = analyze_gold(window, mtf_candles={"H1": h1, "M15": m15, "M5": m5_closed})
         side = analysis.get("signal")
+        reason = analysis.get("reason", "SIGNAL")
+        engine_reasons[reason] = engine_reasons.get(reason, 0) + 1
+        smc = analysis.get("smc_ict", {})
+        h1_bias = smc.get("h1_structure", {}).get("bias", "UNAVAILABLE")
+        m5_bias = smc.get("m5_structure", {}).get("bias", "UNAVAILABLE")
+        h1_bias_counts[h1_bias] = h1_bias_counts.get(h1_bias, 0) + 1
+        m5_bias_counts[m5_bias] = m5_bias_counts.get(m5_bias, 0) + 1
+        if smc.get("confirmed") is True:
+            smc_confirmed_count += 1
+        confirmation_count = len(smc.get("confirmations", []))
+        smc_confirmation_counts[str(confirmation_count)] = smc_confirmation_counts.get(str(confirmation_count), 0) + 1
         if side not in ("BUY", "SELL"):
             continue
         counts[side] += 1
@@ -135,6 +151,11 @@ def run_backtest(data: dict) -> dict:
         "evaluated_decisions": evaluated,
         "skipped_for_insufficient_timeframes": skipped_mtf,
         "signals": counts,
+        "engine_wait_reasons": engine_reasons,
+        "h1_structure_bias_counts": h1_bias_counts,
+        "m5_structure_bias_counts": m5_bias_counts,
+        "smc_ict_confirmed_decisions": smc_confirmed_count,
+        "aligned_confirmation_count_distribution": smc_confirmation_counts,
         "outcomes": outcomes,
         "resolved_trades": resolved,
         "wins": wins,
