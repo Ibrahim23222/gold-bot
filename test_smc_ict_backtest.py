@@ -30,7 +30,7 @@ class SmcIctBacktestTests(unittest.TestCase):
         ]
         self.assertEqual(
             simulate_outcome(signal, future),
-            {"outcome": "TP1_PROTECTED", "points": 100},
+            {"outcome": "TP1_PROTECTED", "points": 100, "last_bar_index": 2},
         )
 
     def test_ambiguous_stop_and_target_resolves_to_stop(self):
@@ -42,7 +42,7 @@ class SmcIctBacktestTests(unittest.TestCase):
             {"low": 99, "high": 101},
             {"low": 89, "high": 111},
         ]
-        self.assertEqual(simulate_outcome(signal, future), {"outcome": "SL", "points": -100})
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "SL", "points": -100, "last_bar_index": 1})
 
     def test_sell_tp1_then_break_even_scores_100(self):
         signal = {
@@ -67,7 +67,7 @@ class SmcIctBacktestTests(unittest.TestCase):
         fill_bar_hits_entry_and_stop = [{"low": 89, "high": 111}]
         self.assertEqual(
             simulate_outcome(signal, fill_bar_hits_entry_and_stop),
-            {"outcome": "SL", "points": -100},
+            {"outcome": "SL", "points": -100, "last_bar_index": 0},
         )
 
     def test_entry_candle_target_is_not_credited_without_tick_order(self):
@@ -78,7 +78,7 @@ class SmcIctBacktestTests(unittest.TestCase):
         fill_bar_hits_entry_and_target = [{"low": 99, "high": 111}]
         self.assertEqual(
             simulate_outcome(signal, fill_bar_hits_entry_and_target),
-            {"outcome": "UNRESOLVED", "points": 0},
+            {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": 0},
         )
 
     def test_unfilled_signal_is_not_counted_as_trade(self):
@@ -87,7 +87,7 @@ class SmcIctBacktestTests(unittest.TestCase):
             "stop_loss": 90, "take_profit": [110, 115, 120],
         }
         future = [{"low": 102, "high": 103}]
-        self.assertEqual(simulate_outcome(signal, future), {"outcome": "NOT_FILLED", "points": 0})
+        self.assertEqual(simulate_outcome(signal, future), {"outcome": "NOT_FILLED", "points": 0, "last_bar_index": None})
 
 
 if __name__ == "__main__":
