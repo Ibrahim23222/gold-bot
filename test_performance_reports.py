@@ -212,7 +212,7 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertEqual(frozen["net_points"],150)
 
 
-    def test_one_dollar_equals_ten_points_in_daily_weekly_and_monthly_reports(self):
+    def test_target_milestones_override_dollar_conversion_in_all_report_periods(self):
         close_times = [
             "2026-12-14T10:00:00+00:00",
             "2026-12-14T10:01:00+00:00",
@@ -239,9 +239,9 @@ class PerformanceReportTests(unittest.TestCase):
             "winning_trades": 6,
             "losing_trades": 1,
             "breakeven_trades": 0,
-            "profit_points": 610,
+            "profit_points": 810,
             "loss_points": 100,
-            "net_points": 510,
+            "net_points": 710,
         }
         now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
         for period in ("daily", "weekly", "monthly"):
