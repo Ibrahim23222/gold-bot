@@ -19,9 +19,9 @@ class ExnessTickBacktestDataTests(unittest.TestCase):
         for minute in range(22 * 60 + 1):
             stamp = start + timedelta(minutes=minute)
             writer.writerow(["Exness", "XAUUSD", stamp.strftime("%Y-%m-%d %H:%M:%S.%f")[:23] + "Z", 2000 + minute / 100, 2000.2 + minute / 100])
-        # Equal timestamps are legal in tick data and must be retained in file order.
-        duplicate_stamp = start + timedelta(minutes=30)
-        writer.writerow(["Exness", "XAUUSD", duplicate_stamp.strftime("%Y-%m-%d %H:%M:%S.%f")[:23] + "Z", 2001, 2001.2])
+            if minute == 30:
+                # Equal timestamps are legal and retained in file order.
+                writer.writerow(["Exness", "XAUUSD", stamp.strftime("%Y-%m-%d %H:%M:%S.%f")[:23] + "Z", 2001, 2001.2])
 
         inner_buffer = io.BytesIO()
         with zipfile.ZipFile(inner_buffer, "w", zipfile.ZIP_DEFLATED) as inner:
