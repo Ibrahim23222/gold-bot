@@ -463,7 +463,7 @@ class BotPersistenceFailureTests(unittest.TestCase):
                 with mock.patch.object(bot.asyncio, "create_task") as create_task:
                     asyncio.run(bot.post_init(app))
         notice.assert_not_awaited()
-        self.assertEqual(create_task.call_count, 2)
+        self.assertEqual(create_task.call_count, 3)
 
     def test_post_init_sends_channel_notice_only_when_explicitly_enabled(self):
         app = types.SimpleNamespace(bot_data={})
