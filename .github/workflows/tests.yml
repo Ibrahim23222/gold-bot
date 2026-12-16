@@ -27,10 +27,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
       - name: Install encrypted-backup dependency
         run: python -m pip install 'cryptography>=42,<47'
       - name: Compile Python modules
-        run: python -m py_compile bot.py startup_guard.py admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py encrypted_backup.py test_encrypted_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py market_candles.py market_feed_contract.py market_data.py biquote_history.py legacy_state_importer.py state_reconciliation.py startup_guard.py market_gap_guard.py state_persistence.py report_scheduler.py smc_ict.py biquote_timeframes.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_replay.py test_dukascopy_backtest_data.py owner_console.py owner_console_runtime.py bot_performance_bridge.py test_bot_performance_bridge.py legacy_state_migrator.py retention_manager.py sanitize_state_review.py test_owner_console_runtime.py test_legacy_state_migrator.py test_trade_recovery_integration.py test_sanitize_state_review.py
+        run: python -m py_compile bot.py startup_guard.py admin_database.py admin_panel.py tron_verifier.py tron_admin_adapter.py trade_outbox.py trade_ledger.py performance_reports.py database_backup.py encrypted_backup.py test_encrypted_backup.py discount_referrals.py vip_membership.py background_jobs.py trade_runtime.py market_candles.py market_feed_contract.py market_data.py biquote_history.py legacy_state_importer.py state_reconciliation.py startup_guard.py market_gap_guard.py state_persistence.py report_scheduler.py smc_ict.py biquote_timeframes.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_replay.py test_dukascopy_backtest_data.py mt5_backtest_data.py test_mt5_backtest_data.py owner_console.py owner_console_runtime.py bot_performance_bridge.py test_bot_performance_bridge.py legacy_state_migrator.py retention_manager.py sanitize_state_review.py test_owner_console_runtime.py test_legacy_state_migrator.py test_trade_recovery_integration.py test_sanitize_state_review.py
       - name: Run unit tests
         run: python -m unittest discover -v
