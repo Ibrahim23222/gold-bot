@@ -47,7 +47,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
         None,
     )
     if fill_index is None:
-        return {"outcome": "NOT_FILLED", "points": 0}
+        return {"outcome": "NOT_FILLED", "points": 0, "last_bar_index": None}
 
     # OHLC cannot reveal whether the entry-zone touch happened before a
     # target touch inside the same M5 candle. Apply the conservative rule:
@@ -55,13 +55,13 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
     fill_bar = future_m5[fill_index]
     fill_low, fill_high = float(fill_bar["low"]), float(fill_bar["high"])
     if side == "BUY" and fill_low <= stop:
-        return {"outcome": "SL", "points": -100}
+        return {"outcome": "SL", "points": -100, "last_bar_index": fill_index}
     if side == "SELL" and fill_high >= stop:
         return {"outcome": "SL", "points": -100}
 
     highest_target = 0
     targets = [tp1, tp2, tp3]
-    for bar in future_m5[fill_index + 1:]:
+    for bar_index, bar in enumerate(future_m5[fill_index + 1:], start=fill_index + 1):
         low, high = float(bar["low"]), float(bar["high"])
         if side == "BUY":
             protective = stop if highest_target == 0 else (entry if highest_target == 1 else tp1)
@@ -79,15 +79,15 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
         if stop_hit:
             if highest_target == 0:
                 return {"outcome": "SL", "points": -100}
-            return {"outcome": f"TP{highest_target}_PROTECTED", "points": highest_target * 50 + 50}
+            return {"outcome": f"TP{highest_target}_PROTECTED", "points": highest_target * 50 + 50, "last_bar_index": bar_index}
         if target_hit:
             highest_target += 1
             if highest_target == 3:
-                return {"outcome": "TP3", "points": 200}
+                return {"outcome": "TP3", "points": 200, "last_bar_index": bar_index}
 
     if highest_target:
-        return {"outcome": f"TP{highest_target}_OPEN", "points": highest_target * 50 + 50}
-    return {"outcome": "UNRESOLVED", "points": 0}
+        return {"outcome": f"TP{highest_target}_OPEN", "points": 0, "last_bar_index": len(future_m5) - 1}
+    return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
 
 
 def run_backtest(data: dict) -> dict:
@@ -120,6 +120,8 @@ def run_backtest(data: dict) -> dict:
         "breaker_bullish": set(), "breaker_bearish": set(),
     }
     trade_log = []
+    active_until = None
+    skipped_active_trade = 0
 
     for index in range(199, len(m1)):
         window = m1[max(0, index - 199):index + 1]
@@ -130,6 +132,10 @@ def run_backtest(data: dict) -> dict:
         if any(len(rows) < MINIMUMS[name] for name, rows in
                (("H1", h1), ("M15", m15), ("M5", m5_closed))):
             skipped_mtf += 1
+            continue
+
+        if active_until is not None and decision_time < active_until:
+            skipped_active_trade += 1
             continue
 
         evaluated += 1
@@ -186,6 +192,9 @@ def run_backtest(data: dict) -> dict:
         result = simulate_outcome(analysis, future)
         outcomes[result["outcome"]] = outcomes.get(result["outcome"], 0) + 1
         points += result["points"]
+        last_bar_index = result.get("last_bar_index")
+        if last_bar_index is not None and 0 <= last_bar_index < len(future):
+            active_until = _time(future[last_bar_index]["time"]) + DURATIONS["M5"]
         trade_log.append({
             "decision_time": decision_time.isoformat(),
             "direction": side,
@@ -195,8 +204,8 @@ def run_backtest(data: dict) -> dict:
             **result,
         })
 
-    resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED"))
-    wins = sum(v for k, v in outcomes.items() if k.startswith("TP"))
+    resolved = sum(v for k, v in outcomes.items() if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+    wins = sum(v for k, v in outcomes.items() if k.endswith("_PROTECTED") or k == "TP3")
     return {
         "symbol": "XAUUSD",
         "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits",
@@ -204,6 +213,7 @@ def run_backtest(data: dict) -> dict:
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
         "skipped_for_insufficient_timeframes": skipped_mtf,
+        "skipped_while_trade_active": skipped_active_trade,
         "signals": counts,
         "engine_wait_reasons": engine_reasons,
         "baseline_indicator_setups": base_setup_counts,
