@@ -1,0 +1,78 @@
+name: Exness XAUUSD archive connectivity test
+
+on:
+  push:
+    branches:
+      - codex/gold-ai-elite-integration
+    paths:
+      - ".github/workflows/exness-xauusd-archive-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  archive-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Discover available XAUUSD variants
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 45 \
+            https://ticks.ex2archive.com/ticks/ \
+            --output instruments.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("instruments.json").read_text())
+          names = {item["name"] if isinstance(item, dict) else str(item) for item in data}
+          matches = sorted(name for name in names if name.upper().startswith("XAUUSD"))
+          print("XAUUSD variants:", matches)
+          if not matches:
+              raise SystemExit("No XAUUSD instrument variants found in archive listing")
+          required = {"XAUUSD", "XAUUSD_Raw_Spread"}
+          missing = sorted(required - names)
+          if missing:
+              raise SystemExit(f"Required variants missing: {missing}")
+          PY
+      - name: Download September 2026 sample archives
+        run: |
+          set -euo pipefail
+          mkdir -p exness-sample
+          for symbol in XAUUSD XAUUSD_Raw_Spread; do
+            url="https://ticks.ex2archive.com/ticks/${symbol}/2026/09/Exness_${symbol}_2026_09.zip"
+            echo "Checking ${url}"
+            curl --fail --location --retry 2 --max-time 180 \
+              "${url}" -o "exness-sample/${symbol}_2026_09.zip"
+            test "$(file -b "exness-sample/${symbol}_2026_09.zip" | grep -ic 'zip archive')" -ge 1
+            unzip -t "exness-sample/${symbol}_2026_09.zip"
+          done
+      - name: Validate CSV schema and symbol
+        run: |
+          python - <<'PY'
+          import csv, io, zipfile
+          from pathlib import Path
+          expected = ["Exness", "Symbol", "Timestamp", "Bid", "Ask"]
+          for archive in sorted(Path("exness-sample").glob("*.zip")):
+              with zipfile.ZipFile(archive) as zf:
+                  csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+                  if not csv_names:
+                      raise SystemExit(f"No CSV inside {archive.name}")
+                  with zf.open(csv_names[0]) as raw:
+                      text = io.TextIOWrapper(raw, encoding="utf-8-sig", newline="")
+                      reader = csv.reader(text)
+                      header = next(reader, None)
+                      if header != expected:
+                          raise SystemExit(f"Unexpected header in {archive.name}: {header}")
+                      first = next(reader, None)
+                      if not first or first[1] not in {"XAUUSD", "XAUUSD_Raw_Spread"}:
+                          raise SystemExit(f"Unexpected first data row in {archive.name}: {first}")
+                      print(f"VALID {archive.name}: header={header}; first_symbol={first[1]}; first_timestamp={first[2]}")
+          PY
+      - name: Upload verified sample archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: exness-xauusd-archive-connectivity-sample
+          path: exness-sample/*.zip
+          if-no-files-found: error
+          retention-days: 7
