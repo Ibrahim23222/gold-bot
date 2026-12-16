@@ -13,12 +13,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, help="Downloaded multi-month Exness archive ZIP")
     parser.add_argument("--output", default="smc_ict_exness_results.json")
+    parser.add_argument("--decision-start", help="Inclusive UTC decision window start, e.g. 2026-03-01T00:00:00+00:00")
+    parser.add_argument("--decision-end", help="Exclusive UTC decision window end, e.g. 2026-09-01T00:00:00+00:00")
     args = parser.parse_args()
 
     data, metadata = load_exness_archive(args.archive)
     result = run_backtest(
         data,
         provider="Exness XAUUSD Standard Bid/Ask tick quotes (research-only)",
+        decision_start=args.decision_start,
+        decision_end=args.decision_end,
     )
     result["data_source"] = metadata
     result["data_source_note"] = (
