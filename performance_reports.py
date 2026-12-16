@@ -67,12 +67,17 @@ def aggregate_report(*, channel_type: str, period_type: str,
               AND t.final_outcome!='CANCELLED_MAINTENANCE'
               AND t.closed_at_utc>=? AND t.closed_at_utc<?
               AND EXISTS (
+                  SELECT 1 FROM trade_publications p
+                  WHERE p.trade_id=t.id AND p.channel_type=?
+                    AND p.entry_published=1
+              )
+              AND EXISTS (
                   SELECT 1 FROM trade_notifications n
                   WHERE n.trade_id=t.id AND n.channel_type=?
                     AND n.notification_type='final_result' AND n.status='sent'
               )
             ORDER BY t.closed_at_utc,t.id""",
-            (start_iso,end_iso,channel_type)).fetchall()
+            (start_iso,end_iso,channel_type,channel_type)).fetchall()
     total = wins = losses = breakeven = profit = loss = net = 0.0
     for row in rows:
         outcome = row["final_outcome"]
