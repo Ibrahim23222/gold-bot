@@ -97,6 +97,11 @@ class TradeRuntimeTests(unittest.TestCase):
                     if outcome == "CANCELLED_MAINTENANCE" else "closed"
                 )
                 self.assertEqual(result["trade"]["status"], expected_status)
+                expected_channels = (
+                    [] if outcome == "CANCELLED_MAINTENANCE"
+                    else ["vip", "public"]
+                )
+                self.assertEqual(result["queued_channels"], expected_channels)
                 with admin_database.connect(self.db) as conn:
                     event = conn.execute(
                         "SELECT event_type,details_json FROM trade_events "
@@ -110,7 +115,7 @@ class TradeRuntimeTests(unittest.TestCase):
                     ).fetchone()[0]
                 self.assertIsNotNone(event)
                 self.assertIn(outcome, event["details_json"])
-                self.assertEqual(queued, 2)
+                self.assertEqual(queued, 0 if outcome == "CANCELLED_MAINTENANCE" else 2)
 
     def test_finalize_rejects_close_reason_that_conflicts_with_outcome(self):
         record = trade_runtime.create_signal_record(
