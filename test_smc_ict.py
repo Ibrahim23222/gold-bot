@@ -173,6 +173,24 @@ class FvgAndOrderBlockRetestTests(unittest.TestCase):
         candle = {"open": 100, "high": 103, "low": 98, "close": 102}
         self.assertTrue(smc_ict._zone_retested(candle, [99, 101], "BULLISH"))
         self.assertFalse(smc_ict._zone_retested(candle, [99, 101], "BEARISH"))
+    def test_order_block_displacement_candle_cannot_count_as_its_own_retest(self):
+        data = candles([
+            (100, 101, 99, 100.5), (100, 101, 99, 100.5),
+            (100, 101, 99, 100.5), (100, 101, 99, 100.5),
+            (100, 101, 99, 100.5), (100.5, 101, 99, 99.5),
+            (99.5, 104, 99, 103.5),
+        ])
+        self.assertIsNone(smc_ict.detect_order_block_retest(data)["bullish"])
+
+    def test_order_block_retest_requires_a_later_rejection_candle(self):
+        data = candles([
+            (100, 101, 99, 100.5), (100, 101, 99, 100.5),
+            (100, 101, 99, 100.5), (100, 101, 99, 100.5),
+            (100, 101, 99, 100.5), (100.5, 101, 99, 99.5),
+            (99.5, 104, 99, 103.5), (103, 104, 101, 103),
+        ])
+        self.assertEqual(smc_ict.detect_order_block_retest(data)["bullish"], [99.0, 101.0])
+
 
 
 class InvalidatedRetestTests(unittest.TestCase):
