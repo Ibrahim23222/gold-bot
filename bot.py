@@ -302,17 +302,38 @@ def recover_approved_test_trade_maintenance():
             trade.get("ledger_trade_id") != 1
             or trade.get("entry_delivery_status") != "pending"
             or trade.get("message_ids") != {}
-            or ledger_row.get("status") != "open"
             or not math.isclose(float(ledger_row.get("reference_entry") or 0),
                                 float(trade.get("entry") or 0), rel_tol=0.0, abs_tol=1e-8)
         ):
             raise RuntimeError("Maintenance recovery blocked: TEST trade #1 no longer matches the approved diagnostic.")
 
-        # Close the ledger first; if state persistence fails, the marker remains.
-        trade_ledger.close_trade(
-            trade_id=1, outcome="CANCELLED_MAINTENANCE", points=0,
-            close_price=float(trade["entry"]), close_reason="MAINTENANCE_CANCELLED",
-        )
+        # A prior attempt may have closed the ledger but failed to persist the
+        # cleared state. Accept only that exact maintenance-cancelled outcome
+        # and finish the state write without closing or changing the ledger again.
+        if ledger_row.get("status") == "open":
+            trade_ledger.close_trade(
+                trade_id=1, outcome="CANCELLED_MAINTENANCE", points=0,
+                close_price=float(trade["entry"]), close_reason="MAINTENANCE_CANCELLED",
+            )
+        elif ledger_row.get("status") == "cancelled_maintenance":
+            try:
+                prior_cancel_matches = (
+                    ledger_row.get("final_outcome") == "CANCELLED_MAINTENANCE"
+                    and float(ledger_row.get("points") or 0) == 0
+                    and math.isclose(
+                        float(ledger_row.get("close_price") or 0),
+                        float(trade["entry"]), rel_tol=0.0, abs_tol=1e-8,
+                    )
+                    and ledger_row.get("close_reason") == "MAINTENANCE_CANCELLED"
+                )
+            except (TypeError, ValueError, OverflowError):
+                prior_cancel_matches = False
+            if not prior_cancel_matches:
+                raise RuntimeError("Maintenance recovery blocked: prior ledger cancellation does not match the approved maintenance action.")
+        else:
+            raise RuntimeError("Maintenance recovery blocked: TEST trade #1 is not open or correctly maintenance-cancelled.")
+
+        # Keep the marker until the state write and subsequent validation succeed.
         raw_state["active_trade"] = None
         atomic_write_json(STATE_FILE, raw_state)
         logging.warning("Approved TEST trade #1 recorded as CANCELLED_MAINTENANCE (0 points).")
