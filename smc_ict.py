@@ -54,13 +54,29 @@ def detect_market_structure(raw: Any, span: int = 2) -> dict:
     prior_low = next((p for p in reversed(lows) if p[0] < len(candles) - 1), None)
     if not prior_high or not prior_low:
         return empty
+    prior_bias = "NEUTRAL"
+    if len(highs) >= 2 and len(lows) >= 2:
+        higher_high = highs[-1][1] > highs[-2][1]
+        higher_low = lows[-1][1] > lows[-2][1]
+        lower_high = highs[-1][1] < highs[-2][1]
+        lower_low = lows[-1][1] < lows[-2][1]
+        if higher_high and higher_low:
+            prior_bias = "BULLISH"
+        elif lower_high and lower_low:
+            prior_bias = "BEARISH"
+
     bullish_break = last["close"] > prior_high[1]
     bearish_break = last["close"] < prior_low[1]
-    bias = "BULLISH" if bullish_break else "BEARISH" if bearish_break else "NEUTRAL"
+    bias = "BULLISH" if bullish_break else "BEARISH" if bearish_break else prior_bias
+    event = None
+    if bullish_break:
+        event = "CHoCH" if prior_bias == "BEARISH" else "BOS"
+    elif bearish_break:
+        event = "CHoCH" if prior_bias == "BULLISH" else "BOS"
     return {
         "bias": bias,
-        "bos": bias if bias != "NEUTRAL" else None,
-        "choch": bias if bias != "NEUTRAL" else None,
+        "bos": bias if event == "BOS" else None,
+        "choch": bias if event == "CHoCH" else None,
         "swing_high": prior_high[1],
         "swing_low": prior_low[1],
     }
