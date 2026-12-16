@@ -28,6 +28,7 @@ from biquote_history import fetch_biquote_ohlc_backfill
 from market_candles import MinuteCandleBuilder
 from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
+from legacy_state_importer import inspect_state_file
 from state_persistence import (
     PersistenceError,
     TradingPersistenceGuard,
@@ -161,6 +162,57 @@ def _ledger_call(function, *args, **kwargs):
         raise error from exc
 
 
+def log_read_only_persistence_diagnostics():
+    """Log safe persistence diagnostics without changing files or allowing startup."""
+    marker_path = STATE_FILE + ".persistence_failed"
+    for label, path in (("STATE", STATE_FILE), ("FAILURE_MARKER", marker_path)):
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            logging.error("PERSISTENCE_DIAGNOSTIC %s=MISSING", label)
+            continue
+        except OSError as exc:
+            logging.error("PERSISTENCE_DIAGNOSTIC %s=INSPECTION_ERROR:%s", label, type(exc).__name__)
+            continue
+        if not __import__("stat").S_ISREG(info.st_mode):
+            logging.error("PERSISTENCE_DIAGNOSTIC %s=UNSAFE_FILE_TYPE", label)
+        else:
+            logging.error("PERSISTENCE_DIAGNOSTIC %s=PRESENT size_bytes=%s", label, info.st_size)
+
+    try:
+        preview = inspect_state_file(STATE_FILE)
+        logging.error(
+            "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=OK active_trade=%s "
+            "public_signals_sent=%s public_signals_date=%s sha256=%s",
+            preview["active_trade"] is not None,
+            preview["public_signals_sent"],
+            preview["public_signals_date"],
+            preview["source_sha256"],
+        )
+    except Exception as exc:
+        logging.error(
+            "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=FAILED error_type=%s detail=%s",
+            type(exc).__name__,
+            str(exc)[:240],
+        )
+
+    try:
+        marker = json.loads(open(marker_path, "r", encoding="utf-8").read())
+        marker_valid = (
+            isinstance(marker, dict)
+            and marker.get("status") == "PERSISTENCE_FAILURE"
+            and marker.get("reason") == "Trading halted; owner reconciliation is required"
+        )
+        logging.error("PERSISTENCE_DIAGNOSTIC MARKER_CONTENT_VALID=%s", marker_valid)
+    except FileNotFoundError:
+        logging.error("PERSISTENCE_DIAGNOSTIC MARKER_CONTENT=MISSING")
+    except Exception as exc:
+        logging.error(
+            "PERSISTENCE_DIAGNOSTIC MARKER_CONTENT=UNREADABLE error_type=%s",
+            type(exc).__name__,
+        )
+
+
 def load_state():
 
     global active_trade
@@ -172,6 +224,7 @@ def load_state():
     # The owner must explicitly set GOLD_AI_ALLOW_EMPTY_STATE=1 for that case.
     allow_empty_state = os.getenv("GOLD_AI_ALLOW_EMPTY_STATE") == "1"
 
+    log_read_only_persistence_diagnostics()
     ensure_no_failure_marker(STATE_FILE)
 
     try:
