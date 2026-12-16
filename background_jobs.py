@@ -230,7 +230,7 @@ async def run_maintenance_cycle(bot: Any, *, db_path: Optional[str]=None,
     synced_publications=sync_entry_publications(db_path=db_path)
     delivery_integrity=inspect_trade_delivery_integrity(db_path=db_path)
     reports=await report_scheduler.run_report_cycle(
-        bot,now=report_now,limit=min(limit,6),db_path=db_path)
+        bot,now=report_now,limit=min(limit,20),db_path=db_path)
     return {
         "expired_subscriptions":expired_subscriptions,
         "expired_payment_requests":expired_payment_requests,
