@@ -73,7 +73,7 @@ class OwnerConsoleRuntimeTests(unittest.TestCase):
             "GOLD_AI_ENABLE_OWNER_CONSOLE": "1",
             "GOLD_AI_OWNER_TELEGRAM_ID": "123456",
         }
-        for path in ("", "relative/test.sqlite3"):
+        for path in ("", "relative/test.sqlite3", "/tmp/unrelated.sqlite3"):
             with self.subTest(path=path):
                 env = {**base, "GOLD_AI_ADMIN_DB_PATH": path}
                 with self.assertRaisesRegex(RuntimeError, "absolute TEST database path"):
