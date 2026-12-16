@@ -44,7 +44,7 @@ class SmcIctAdditionalTests(unittest.TestCase):
             (20.5, 22, 20, 21), (18.5, 21, 18, 20.5),
             (21, 21.5, 19, 19), (17.5, 20, 17, 18),
             (20, 20.5, 18, 18), (16.5, 19, 16, 18),
-            (16, 18, 15, 17),
+            (16, 18, 15, 16.5),
         ])
         result = smc_ict.detect_market_structure(data, span=1)
         self.assertEqual(result["prior_bias"], "BEARISH")
