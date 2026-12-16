@@ -94,6 +94,8 @@ def run_backtest(data: dict) -> dict:
     skipped_mtf = 0
     engine_reasons = {}
     h1_bias_counts = {}
+    h1_prior_bias_counts = {}
+    h1_pivot_counts = {}
     m5_bias_counts = {}
     smc_confirmed_count = 0
     smc_confirmation_counts = {}
@@ -119,6 +121,11 @@ def run_backtest(data: dict) -> dict:
         h1_bias = smc.get("h1_structure", {}).get("bias", "UNAVAILABLE")
         m5_bias = smc.get("m5_structure", {}).get("bias", "UNAVAILABLE")
         h1_bias_counts[h1_bias] = h1_bias_counts.get(h1_bias, 0) + 1
+        h1_structure = smc.get("h1_structure", {})
+        prior_bias = h1_structure.get("prior_bias", "UNAVAILABLE")
+        h1_prior_bias_counts[prior_bias] = h1_prior_bias_counts.get(prior_bias, 0) + 1
+        pivot_count = f'{h1_structure.get("high_pivot_count", 0)}/{h1_structure.get("low_pivot_count", 0)}'
+        h1_pivot_counts[pivot_count] = h1_pivot_counts.get(pivot_count, 0) + 1
         m5_bias_counts[m5_bias] = m5_bias_counts.get(m5_bias, 0) + 1
         if smc.get("confirmed") is True:
             smc_confirmed_count += 1
@@ -153,6 +160,8 @@ def run_backtest(data: dict) -> dict:
         "signals": counts,
         "engine_wait_reasons": engine_reasons,
         "h1_structure_bias_counts": h1_bias_counts,
+        "h1_prior_structure_bias_counts": h1_prior_bias_counts,
+        "h1_pivot_count_distribution": h1_pivot_counts,
         "m5_structure_bias_counts": m5_bias_counts,
         "smc_ict_confirmed_decisions": smc_confirmed_count,
         "aligned_confirmation_count_distribution": smc_confirmation_counts,
