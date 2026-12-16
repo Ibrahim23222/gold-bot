@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dukascopy_backtest_data import load_dukascopy_timeframes
@@ -16,6 +17,8 @@ def main() -> None:
     result = run_backtest(
         data,
         provider="Dukascopy public BID candles (research-only; not the live broker feed)",
+        decision_start=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        decision_end=datetime(2026, 9, 1, tzinfo=timezone.utc),
     )
     result["data_source_note"] = (
         "Independent public Dukascopy BID history. Prices may differ from the live "
