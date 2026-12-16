@@ -98,7 +98,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
 
 
-def run_backtest(data: dict) -> dict:
+def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
     if len(m1) < 200:
@@ -242,7 +242,7 @@ def run_backtest(data: dict) -> dict:
     return {
         "symbol": "XAUUSD",
         "method": "closed-candle multi-timeframe replay; no lookahead; conservative M5 exits; independent stop-variant trade locks",
-        "provider": "BiQuote",
+        "provider": provider,
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
         "skipped_for_insufficient_timeframes": skipped_mtf,
