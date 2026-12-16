@@ -192,7 +192,15 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         mtf_key = (ends["H1"], ends["M15"], ends["M5"])
         if mtf_key != last_mtf_key:
             phase_started = perf_counter()
-            cached_smc = analyze_smc_ict(h1, m15, m5_closed)
+            # Research replay only: cap structural history to a rolling window.
+            # Pattern detectors use at most 50-bar lookbacks; 500 bars retains
+            # substantial recent swing context without rescanning full history.
+            smc_lookbacks = {"H1": 500, "M15": 500, "M5": 500}
+            cached_smc = analyze_smc_ict(
+                h1[-smc_lookbacks["H1"]:],
+                m15[-smc_lookbacks["M15"]:],
+                m5_closed[-smc_lookbacks["M5"]:],
+            )
             phase_seconds["smc_recompute"] += perf_counter() - phase_started
             smc_recomputations += 1
             last_mtf_key = mtf_key
@@ -390,8 +398,9 @@ def run_backtest(data: dict, *, provider: str = "BiQuote") -> dict:
         "performance_diagnostics": {
             "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
             "smc_recomputations": smc_recomputations,
+            "smc_rolling_lookbacks": {"H1": 500, "M15": 500, "M5": 500},
             "m1_decisions_considered": max(0, len(m1) - 199),
-            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, and cached SMC/ICT per unchanged H1/M15/M5 candle set",
+            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, cached SMC/ICT per unchanged H1/M15/M5 candle set, and bounded 500-bar structural windows",
         },
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
