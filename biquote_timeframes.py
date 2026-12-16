@@ -21,8 +21,8 @@ def _utc(value):
 
 
 def _number(value, field):
-    if isinstance(value, bool):
-        raise ValueError(f"{field} must be finite")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a JSON number")
     result = float(value)
     if not math.isfinite(result) or result <= 0:
         raise ValueError(f"{field} must be positive and finite")
