@@ -27,6 +27,8 @@ on:
       - "analysis_engine.py"
       - "smc_ict.py"
       - "smc_ict_backtest.py"
+      - "news_calendar_filter.py"
+      - "test_news_calendar_filter.py"
       - "dukascopy_backtest_data.py"
       - "smc_ict_dukascopy_replay.py"
       - "test_dukascopy_backtest_data.py"
