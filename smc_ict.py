@@ -207,7 +207,9 @@ def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
                            if data[j]["close"] > lower), None)
             if broken is not None:
                 retest = data[-1]
-                if retest["low"] <= lower and retest["close"] > lower and retest["close"] > retest["open"]:
+                invalidated = any(x["close"] < upper for x in data[broken + 1:-1])
+                if (not invalidated and retest["low"] <= lower
+                        and retest["close"] > lower and retest["close"] > retest["open"]):
                     result["bullish"] = [upper, lower]
                     break
         if c["low"] > a["high"]:  # bullish FVG
@@ -216,7 +218,9 @@ def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
                            if data[j]["close"] < upper), None)
             if broken is not None:
                 retest = data[-1]
-                if retest["high"] >= upper and retest["close"] < upper and retest["close"] < retest["open"]:
+                invalidated = any(x["close"] > lower for x in data[broken + 1:-1])
+                if (not invalidated and retest["high"] >= upper
+                        and retest["close"] < upper and retest["close"] < retest["open"]):
                     result["bearish"] = [lower, upper]
                     break
     return result
@@ -282,7 +286,9 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] > high), None)
         if broken is not None:
             retest = data[-1]
-            if retest["low"] <= high and retest["close"] > high and retest["close"] > retest["open"]:
+            invalidated = any(x["close"] < low for x in data[broken + 1:-1])
+            if (not invalidated and retest["low"] <= high
+                    and retest["close"] > high and retest["close"] > retest["open"]):
                 result["bullish"] = [low, high]
                 break
     # A bearish breaker is a failed bullish OB lost by a close, then retested.
@@ -295,7 +301,9 @@ def detect_breaker_block(raw: Any, lookback: int = 50) -> dict:
         broken = next((j for j in range(i + 1, len(data) - 1) if data[j]["close"] < low), None)
         if broken is not None:
             retest = data[-1]
-            if retest["high"] >= low and retest["close"] < low and retest["close"] < retest["open"]:
+            invalidated = any(x["close"] > high for x in data[broken + 1:-1])
+            if (not invalidated and retest["high"] >= low
+                    and retest["close"] < low and retest["close"] < retest["open"]):
                 result["bearish"] = [low, high]
                 break
     return result
