@@ -49,6 +49,7 @@ class BiQuoteTimeframeTests(unittest.TestCase):
 
     def test_parser_rejects_duplicate_closed_timestamps(self):
         payload = self.payload()
+        payload["bars"][0]["isOpen"] = False
         payload["bars"][0]["openTime"] = payload["bars"][1]["openTime"]
         with self.assertRaises(ValueError):
             biquote_timeframes.parse_closed_timeframe(payload, interval="5m", minimum=1)
