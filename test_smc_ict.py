@@ -175,5 +175,32 @@ class FvgAndOrderBlockRetestTests(unittest.TestCase):
         self.assertFalse(smc_ict._zone_retested(candle, [99, 101], "BEARISH"))
 
 
+class InvalidatedRetestTests(unittest.TestCase):
+    def test_bullish_ifvg_is_rejected_after_rebreak_below_zone(self):
+        data = candles([
+            (11, 12, 10, 11), (11, 11.5, 10.5, 11),
+            (8.5, 9, 7, 8), (10, 11, 9.8, 10.5),
+            (9.8, 10, 9.5, 9.7), (10.4, 10.8, 9.9, 10.6),
+        ])
+        self.assertIsNone(smc_ict.detect_ifvg(data)["bullish"])
+
+    def test_bearish_ifvg_is_rejected_after_rebreak_above_zone(self):
+        data = candles([
+            (9, 10, 8, 9), (9, 10, 8.5, 9.5),
+            (12, 13, 12, 12.5), (9.5, 10, 9, 9.2),
+            (10.2, 10.5, 10, 10.3), (9.8, 10.2, 9.5, 9.7),
+        ])
+        self.assertIsNone(smc_ict.detect_ifvg(data)["bearish"])
+
+    def test_bullish_breaker_is_rejected_after_full_zone_failure(self):
+        data = candles([
+            (10, 11, 9, 10.5), (10.5, 11.5, 10, 11),
+            (10, 10.5, 8, 8.5), (8.5, 9.5, 8, 9),
+            (10.5, 12, 10, 11.5), (11.5, 12, 11, 11.8),
+            (7.5, 8, 7, 7.5), (11.0, 11.7, 9.8, 11.2),
+        ])
+        self.assertIsNone(smc_ict.detect_breaker_block(data)["bullish"])
+
+
 if __name__ == "__main__":
     unittest.main()
