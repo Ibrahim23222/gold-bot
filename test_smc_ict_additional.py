@@ -27,6 +27,30 @@ class SmcIctAdditionalTests(unittest.TestCase):
         self.assertEqual(smc_ict.detect_breaker_block(data)["bearish"], [9.4, 11.0])
 
 
+    def test_bullish_order_block_persists_after_displacement(self):
+        data = candles([
+            (10, 11, 9.8, 10.5), (10.5, 11.5, 10.3, 11),
+            (11, 11.2, 9.8, 10), (10.1, 13.5, 10, 13),
+            (13, 13.3, 12.2, 12.8),
+        ])
+        self.assertEqual(smc_ict.detect_order_block(data)["bullish"], [9.8, 11.2])
+
+    def test_bearish_order_block_persists_after_displacement(self):
+        data = candles([
+            (10, 11, 9.8, 10.5), (10.5, 11.5, 10.3, 11),
+            (10, 11.2, 9.8, 11), (10.9, 11, 8.2, 8.5),
+            (8.5, 9, 8.1, 8.3),
+        ])
+        self.assertEqual(smc_ict.detect_order_block(data)["bearish"], [9.8, 11.2])
+
+    def test_invalidated_bullish_order_block_is_not_returned(self):
+        data = candles([
+            (10, 11, 9.8, 10.5), (10.5, 11.5, 10.3, 11),
+            (11, 11.2, 9.8, 10), (10.1, 13.5, 10, 13),
+            (9.7, 10, 9.4, 9.5),
+        ])
+        self.assertIsNone(smc_ict.detect_order_block(data)["bullish"])
+
     def test_bullish_market_structure_requires_higher_high_and_higher_low(self):
         data = candles([
             (9, 10, 8, 9.5), (9.5, 12, 9, 11.5),
