@@ -154,6 +154,34 @@ class BackgroundJobTests(unittest.TestCase):
             after = conn.execute("SELECT COUNT(*) FROM trade_notifications").fetchone()[0]
         self.assertEqual(before, after)
 
+    def test_maintenance_cancelled_trade_does_not_require_final_result_messages(self):
+        record = trade_runtime.create_signal_record(
+            {"signal":"BUY","entry":2001,"entry_zone":[2000,2002],
+             "stop_loss":1991,"take_profit":[2011,2016,2021]},
+            "2026-12-14T10:00:00Z", "original entry", public_allowed=False,
+            db_path=self.db,
+        )
+        trade_id = record["trade"]["id"]
+        trade_ledger.close_trade(
+            trade_id=trade_id, outcome="CANCELLED_MAINTENANCE", points=0,
+            close_price=2001, close_reason="MAINTENANCE_CANCELLED",
+            db_path=self.db,
+        )
+
+        report = background_jobs.inspect_trade_delivery_integrity(db_path=self.db)
+
+        self.assertTrue(report["healthy"])
+        self.assertEqual(report["counts"]["open_trades"], 0)
+        self.assertEqual(report["counts"]["closed_trades"], 1)
+        self.assertFalse(any(
+            item.get("trade_id") == trade_id
+            and item["type"] in {
+                "missing_final_result_notification",
+                "final_result_not_confirmed_sent",
+            }
+            for item in report["anomalies"]
+        ))
+
     def test_integrity_report_is_healthy_for_open_trade_with_creation_event(self):
         trade_runtime.create_signal_record(
             {"signal":"BUY","entry":2001,"entry_zone":[2000,2002],
