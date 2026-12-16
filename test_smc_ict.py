@@ -52,5 +52,67 @@ class SmcIctTests(unittest.TestCase):
         self.assertTrue(result["bullish"])
 
 
+class SmcIctHardeningTests(unittest.TestCase):
+    def test_boolean_ohlc_is_rejected(self):
+        data = [{"open": 1, "high": 2, "low": 0.5, "close": True}] * 5
+        self.assertEqual(smc_ict.detect_fvg(data), {"bullish": None, "bearish": None})
+
+    def test_bullish_breaker_uses_failed_bearish_order_block(self):
+        data = candles([
+            (10, 11, 9, 10.5), (10.5, 11.5, 10, 11),
+            (10, 10.5, 8, 8.5), (8.5, 9.5, 8, 9),
+            (10.5, 12, 10, 11.5), (11.5, 12, 11, 11.8),
+            (11.8, 12, 11.2, 11.5), (11.3, 11.7, 9.8, 11.2),
+        ])
+        self.assertEqual(smc_ict.detect_breaker_block(data)["bullish"], [8.0, 10.5])
+
+    def test_bearish_breaker_uses_failed_bullish_order_block(self):
+        data = candles([
+            (10, 11, 9, 10.5), (10.5, 11.5, 10, 11),
+            (8.5, 10.5, 8, 10), (9, 10, 8.5, 9.5),
+            (7, 8, 6.5, 7.5), (7.5, 8, 7, 7.3),
+            (7.2, 7.8, 6.9, 7.1), (7.5, 8.2, 7, 7.2),
+        ])
+        self.assertEqual(smc_ict.detect_breaker_block(data)["bearish"], [8.0, 10.5])
+
+    def _analyze_with_m5_structure(self, m5_structure):
+        from unittest.mock import patch
+        with patch.object(smc_ict, "detect_market_structure", side_effect=[
+            {"bias": "BULLISH", "bos": None, "choch": None},
+            m5_structure,
+        ]), patch.object(smc_ict, "detect_liquidity_sweep", return_value={
+            "bullish": True, "bearish": False, "level": 100.0,
+        }), patch.object(smc_ict, "detect_fvg", return_value={
+            "bullish": None, "bearish": None,
+        }), patch.object(smc_ict, "detect_ifvg", return_value={
+            "bullish": None, "bearish": None,
+        }), patch.object(smc_ict, "detect_order_block", return_value={
+            "bullish": None, "bearish": None,
+        }), patch.object(smc_ict, "detect_breaker_block", return_value={
+            "bullish": None, "bearish": None,
+        }), patch.object(smc_ict, "premium_discount", return_value={
+            "range_high": 110.0, "range_low": 90.0,
+            "equilibrium": 100.0, "zone": "DISCOUNT",
+        }):
+            return smc_ict.analyze_smc_ict(
+                candles([(100, 101, 99, 100)] * 20),
+                candles([(100, 101, 99, 100)] * 10),
+                candles([(100, 101, 99, 100)] * 10),
+            )
+
+    def test_m5_bias_without_current_bos_or_choch_does_not_confirm(self):
+        result = self._analyze_with_m5_structure({
+            "bias": "BULLISH", "bos": None, "choch": None,
+        })
+        self.assertFalse(result["confirmed"])
+
+    def test_m5_bos_in_h1_direction_confirms_structure_trigger(self):
+        result = self._analyze_with_m5_structure({
+            "bias": "BULLISH", "bos": "BULLISH", "choch": None,
+        })
+        self.assertTrue(result["confirmed"])
+        self.assertIn("M5_BOS", result["confirmations"])
+
+
 if __name__ == "__main__":
     unittest.main()
