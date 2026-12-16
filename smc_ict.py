@@ -129,28 +129,46 @@ def detect_fvg(raw: Any) -> dict:
 
 
 def detect_order_block(raw: Any, lookback: int = 30) -> dict:
+    """Find the latest valid OB preceding displacement; retain it until invalidated."""
     candles = _valid_candles(raw, minimum=5)
     result = {"bullish": None, "bearish": None}
     if not candles or type(lookback) is not int or lookback < 3:
         return result
-    window = candles[-(lookback + 1):]
-    baseline = window[:-1]
-    last = window[-1]
-    ranges = [x["high"] - x["low"] for x in baseline[-14:]]
-    atr = sum(ranges) / len(ranges) if ranges else 0.0
-    if atr <= 0:
-        return result
-    displacement = last["close"] - last["open"]
-    if displacement >= atr * 1.5:
-        for candle in reversed(baseline):
-            if candle["close"] < candle["open"]:
-                result["bullish"] = [candle["low"], candle["high"]]
-                break
-    elif -displacement >= atr * 1.5:
-        for candle in reversed(baseline):
-            if candle["close"] > candle["open"]:
-                result["bearish"] = [candle["low"], candle["high"]]
-                break
+    window = candles[-lookback:]
+    for index in range(len(window) - 1, 0, -1):
+        displacement_candle = window[index]
+        baseline = window[max(0, index - 14):index]
+        ranges = [item["high"] - item["low"] for item in baseline]
+        average_range = sum(ranges) / len(ranges) if ranges else 0.0
+        if average_range <= 0:
+            continue
+        body = displacement_candle["close"] - displacement_candle["open"]
+        if body >= average_range * 1.5:
+            ob_index = next(
+                (j for j in range(index - 1, -1, -1)
+                 if window[j]["close"] < window[j]["open"]),
+                None,
+            )
+            if ob_index is None:
+                continue
+            low, high = window[ob_index]["low"], window[ob_index]["high"]
+            if any(item["close"] < low for item in window[ob_index + 1:]):
+                continue
+            result["bullish"] = [low, high]
+            break
+        if body <= -average_range * 1.5:
+            ob_index = next(
+                (j for j in range(index - 1, -1, -1)
+                 if window[j]["close"] > window[j]["open"]),
+                None,
+            )
+            if ob_index is None:
+                continue
+            low, high = window[ob_index]["low"], window[ob_index]["high"]
+            if any(item["close"] > high for item in window[ob_index + 1:]):
+                continue
+            result["bearish"] = [low, high]
+            break
     return result
 
 
