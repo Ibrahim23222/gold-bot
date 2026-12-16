@@ -56,6 +56,8 @@ logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 CANDLES = []
+SMC_ICT_CANDLES = None
+SMC_ICT_LAST_REFRESH = None
 current_candle = None
 
 # Provider timestamps, not local receive time, define UTC candle boundaries.
@@ -1528,19 +1530,12 @@ async def process_price(data, app):
     )
 
     if len(CANDLES) >= 200:
-        try:
-            mtf_candles = await asyncio.to_thread(fetch_smc_ict_timeframes)
-            analysis = analyze_gold(CANDLES, mtf_candles=mtf_candles)
-        except Exception as exc:
-            logging.warning(
-                "SMC/ICT timeframe data unavailable; entry analysis fails closed; error_type=%s",
-                type(exc).__name__,
-            )
-            analysis = {
-                "symbol": "XAUUSD",
-                "signal": "WAIT",
-                "reason": "SMC/ICT multi-timeframe data unavailable",
-            }
+        mtf_candles = None
+        if SMC_ICT_CANDLES is not None and SMC_ICT_LAST_REFRESH is not None:
+            age_seconds = (datetime.now(timezone.utc) - SMC_ICT_LAST_REFRESH).total_seconds()
+            if 0 <= age_seconds <= 180:
+                mtf_candles = SMC_ICT_CANDLES
+        analysis = analyze_gold(CANDLES, mtf_candles=mtf_candles)
         print(
             f"Gold analysis: {analysis}",
             flush=True
@@ -1556,6 +1551,25 @@ async def process_price(data, app):
             f"Waiting for candles: {len(CANDLES)}/200",
             flush=True
         )
+
+
+async def smc_ict_timeframe_loop():
+    """Refresh provider-built closed H1/M15/M5 candles off the tick-processing path."""
+    global SMC_ICT_CANDLES, SMC_ICT_LAST_REFRESH
+    while True:
+        try:
+            refreshed = await asyncio.to_thread(fetch_smc_ict_timeframes)
+            SMC_ICT_CANDLES = refreshed
+            SMC_ICT_LAST_REFRESH = datetime.now(timezone.utc)
+            logging.info("SMC/ICT closed H1/M15/M5 candle cache refreshed")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning(
+                "SMC/ICT timeframe refresh failed; cached data expires after 180 seconds; error_type=%s",
+                type(exc).__name__,
+            )
+        await asyncio.sleep(60)
 
 
 # MARKET DATA MONITOR
@@ -1740,6 +1754,9 @@ async def post_init(app):
         app.bot_data["report_task"] = asyncio.create_task(
             performance_report_loop(app)
         )
+    app.bot_data["smc_ict_task"] = asyncio.create_task(
+        smc_ict_timeframe_loop()
+    )
     app.bot_data["market_task"] = asyncio.create_task(
         monitor_market_data(app)
     )
@@ -1754,6 +1771,11 @@ async def post_shutdown(app):
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+    smc_task = app.bot_data.get("smc_ict_task")
+    if smc_task:
+        smc_task.cancel()
+        await asyncio.gather(smc_task, return_exceptions=True)
 
     report_task = app.bot_data.get("report_task")
     if report_task:
