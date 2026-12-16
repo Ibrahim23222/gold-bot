@@ -128,6 +128,42 @@ def detect_fvg(raw: Any) -> dict:
     return result
 
 
+
+def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
+    """Detect an inverted FVG only after a close-through and a later rejection retest.
+
+    A bullish IFVG is a former bearish gap reclaimed by a close above its upper
+    boundary, then retested and held from above. A bearish IFVG is the mirror.
+    Only completed candles are accepted; the final candle is the retest candle.
+    """
+    candles = _valid_candles(raw, minimum=5)
+    result = {"bullish": None, "bearish": None}
+    if not candles or type(lookback) is not int or lookback < 5:
+        return result
+    data = candles[-lookback:]
+    # Three-candle FVG formation, later close-through, then current retest.
+    for i in range(len(data) - 1, 2, -1):
+        a, c = data[i - 2], data[i]
+        if c["high"] < a["low"]:  # bearish FVG: [upper, lower]
+            lower, upper = a["low"], c["high"]
+            broken = next((j for j in range(i + 1, len(data) - 1)
+                           if data[j]["close"] > lower), None)
+            if broken is not None:
+                retest = data[-1]
+                if retest["low"] <= lower and retest["close"] > lower and retest["close"] > retest["open"]:
+                    result["bullish"] = [upper, lower]
+                    break
+        if c["low"] > a["high"]:  # bullish FVG
+            lower, upper = a["high"], c["low"]
+            broken = next((j for j in range(i + 1, len(data) - 1)
+                           if data[j]["close"] < upper), None)
+            if broken is not None:
+                retest = data[-1]
+                if retest["high"] >= upper and retest["close"] < upper and retest["close"] < retest["open"]:
+                    result["bearish"] = [lower, upper]
+                    break
+    return result
+
 def detect_order_block(raw: Any, lookback: int = 30) -> dict:
     """Find the latest valid OB preceding displacement; retain it until invalidated."""
     candles = _valid_candles(raw, minimum=5)
@@ -231,6 +267,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     h1_structure = detect_market_structure(h1_data)
     m15_sweep = detect_liquidity_sweep(m15_data)
     m15_fvg = detect_fvg(m15_data)
+    m15_ifvg = detect_ifvg(m15_data)
     m15_ob = detect_order_block(m15_data)
     m15_breaker = detect_breaker_block(m15_data)
     m15_pd = premium_discount(m15_data)
@@ -241,6 +278,8 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     if m15_sweep["bearish"]: bearish.append("LIQUIDITY_SWEEP")
     if m15_fvg["bullish"]: bullish.append("FVG")
     if m15_fvg["bearish"]: bearish.append("FVG")
+    if m15_ifvg["bullish"]: bullish.append("IFVG")
+    if m15_ifvg["bearish"]: bearish.append("IFVG")
     if m15_ob["bullish"]: bullish.append("ORDER_BLOCK")
     if m15_ob["bearish"]: bearish.append("ORDER_BLOCK")
     if m15_breaker["bullish"]: bullish.append("BREAKER_BLOCK")
@@ -251,7 +290,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     if m5_structure["bias"] == "BEARISH": bearish.append("M5_STRUCTURE")
     bias = h1_structure["bias"]
     aligned_context = bullish if bias == "BULLISH" else bearish if bias == "BEARISH" else []
-    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG", "ORDER_BLOCK", "BREAKER_BLOCK"}
+    m15_trigger_names = {"LIQUIDITY_SWEEP", "FVG", "IFVG", "ORDER_BLOCK", "BREAKER_BLOCK"}
     m15_triggers = [item for item in aligned_context if item in m15_trigger_names]
     location_aligned = (
         (bias == "BULLISH" and m15_pd["zone"] == "DISCOUNT")
@@ -275,7 +314,7 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
             and location_aligned
         ),
         "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
-        "m15_fvg": m15_fvg, "m15_order_block": m15_ob,
+        "m15_fvg": m15_fvg, "m15_ifvg": m15_ifvg, "m15_order_block": m15_ob,
         "m15_breaker_block": m15_breaker, "m15_premium_discount": m15_pd,
         "m5_structure": m5_structure,
     }
