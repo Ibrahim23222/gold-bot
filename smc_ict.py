@@ -207,7 +207,7 @@ def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
                            if data[j]["close"] > lower), None)
             if broken is not None:
                 retest = data[-1]
-                invalidated = any(x["close"] < upper for x in data[broken + 1:-1])
+                invalidated = any(x["close"] < lower for x in data[broken + 1:-1])
                 if (not invalidated and retest["low"] <= lower
                         and retest["close"] > lower and retest["close"] > retest["open"]):
                     result["bullish"] = [upper, lower]
@@ -218,7 +218,7 @@ def detect_ifvg(raw: Any, lookback: int = 50) -> dict:
                            if data[j]["close"] < upper), None)
             if broken is not None:
                 retest = data[-1]
-                invalidated = any(x["close"] > lower for x in data[broken + 1:-1])
+                invalidated = any(x["close"] > upper for x in data[broken + 1:-1])
                 if (not invalidated and retest["high"] >= upper
                         and retest["close"] < upper and retest["close"] < retest["open"]):
                     result["bearish"] = [lower, upper]
