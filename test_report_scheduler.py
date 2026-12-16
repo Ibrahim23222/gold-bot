@@ -78,7 +78,7 @@ class ReportSchedulerTests(unittest.TestCase):
             now=before,db_path=self.db),0)
         due=datetime(2026,11,1,0,10,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=due,db_path=self.db),4)
+            now=due,db_path=self.db),6)
 
     def test_report_delivery_success_acknowledges_both_rows_atomically(self):
         report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
