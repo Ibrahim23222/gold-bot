@@ -95,7 +95,11 @@ def aggregate_report(*, channel_type: str, period_type: str,
         # reached determines the trade's credited points (TP1=100, TP2=150,
         # TP3=200), including trades later closed by protection/early exit.
         highest_target_points = row["highest_target_points"]
-        if highest_target_points is not None:
+        if outcome == "SL":
+            # The bot's stop-loss scoring is a fixed milestone, independent
+            # of the realized gold-price distance stored in the legacy field.
+            gold_points = -100.0
+        elif highest_target_points is not None:
             if highest_target_points not in {100, 150, 200}:
                 raise ValueError(f"Invalid target milestone points for trade {row['id']}")
             gold_points = float(highest_target_points)
