@@ -89,7 +89,7 @@ class LivePerformanceBridgeTests(unittest.TestCase):
         )
         report = performance_reports.aggregate_report(
             channel_type="public", period_type="daily",
-            now=datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc),
+            now=datetime.now(timezone.utc),
         )
         self.assertEqual(report["total_trades"], 1)
         self.assertEqual(report["winning_trades"], 1)
