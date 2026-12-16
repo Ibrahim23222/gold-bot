@@ -49,6 +49,16 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
     if fill_index is None:
         return {"outcome": "NOT_FILLED", "points": 0}
 
+    # OHLC cannot reveal whether the entry-zone touch happened before a
+    # target touch inside the same M5 candle. Apply the conservative rule:
+    # a stop touch on the fill candle is a loss; do not credit targets on it.
+    fill_bar = future_m5[fill_index]
+    fill_low, fill_high = float(fill_bar["low"]), float(fill_bar["high"])
+    if side == "BUY" and fill_low <= stop:
+        return {"outcome": "SL", "points": -100}
+    if side == "SELL" and fill_high >= stop:
+        return {"outcome": "SL", "points": -100}
+
     highest_target = 0
     targets = [tp1, tp2, tp3]
     for bar in future_m5[fill_index + 1:]:
