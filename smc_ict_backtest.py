@@ -101,6 +101,8 @@ def run_backtest(data: dict) -> dict:
     m5_bias_counts = {}
     smc_confirmed_count = 0
     smc_confirmation_counts = {}
+    m15_trigger_distribution = {}
+    location_aligned_count = 0
     trade_log = []
 
     for index in range(199, len(m1)):
@@ -136,6 +138,10 @@ def run_backtest(data: dict) -> dict:
         if smc.get("confirmed") is True:
             smc_confirmed_count += 1
         confirmation_count = len(smc.get("confirmations", []))
+        trigger_count = len(smc.get("m15_trigger_confirmations", []))
+        m15_trigger_distribution[str(trigger_count)] = m15_trigger_distribution.get(str(trigger_count), 0) + 1
+        if smc.get("location_aligned") is True:
+            location_aligned_count += 1
         smc_confirmation_counts[str(confirmation_count)] = smc_confirmation_counts.get(str(confirmation_count), 0) + 1
         if side not in ("BUY", "SELL"):
             continue
@@ -173,6 +179,8 @@ def run_backtest(data: dict) -> dict:
         "m5_structure_bias_counts": m5_bias_counts,
         "smc_ict_confirmed_decisions": smc_confirmed_count,
         "aligned_confirmation_count_distribution": smc_confirmation_counts,
+        "m15_trigger_count_distribution": m15_trigger_distribution,
+        "location_aligned_decisions": location_aligned_count,
         "outcomes": outcomes,
         "resolved_trades": resolved,
         "wins": wins,
