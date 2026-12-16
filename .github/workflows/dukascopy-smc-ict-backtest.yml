@@ -1,4 +1,4 @@
-name: SMC ICT long-window Dukascopy replay
+name: SMC ICT out-of-sample Dukascopy replay (Jun-Aug 2026)
 
 on:
   pull_request:
@@ -64,6 +64,6 @@ jobs:
       - name: Upload diagnostic replay report
         uses: actions/upload-artifact@v4
         with:
-          name: smc-ict-dukascopy-3-month-replay
+          name: smc-ict-dukascopy-oos-jun-aug-2026
           path: smc_ict_dukascopy_results.json
           if-no-files-found: error
