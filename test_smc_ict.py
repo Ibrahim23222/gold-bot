@@ -114,5 +114,35 @@ class SmcIctHardeningTests(unittest.TestCase):
         self.assertIn("M5_BOS", result["confirmations"])
 
 
+class SupplyDemandTests(unittest.TestCase):
+    def _base_data(self, direction):
+        baseline = [(100, 101, 99, 100.5)] * 10
+        base = [(100.2, 101, 99, 100.1)] * 3
+        if direction == "demand":
+            displacement = (100, 104.5, 99.8, 104)
+            continuation = (104, 105, 103.5, 104.3)
+            retest = (100.2, 101.5, 99.5, 101.2)
+        else:
+            displacement = (100, 100.2, 95.5, 96)
+            continuation = (96, 96.5, 95, 95.7)
+            retest = (99.8, 100.5, 98.5, 98.8)
+        return candles(baseline + base + [displacement, continuation, retest])
+
+    def test_demand_requires_displacement_and_bullish_retest(self):
+        result = smc_ict.detect_supply_demand(self._base_data("demand"))
+        self.assertEqual(result["demand"], [99.0, 101.0])
+        self.assertIsNone(result["supply"])
+
+    def test_supply_requires_displacement_and_bearish_retest(self):
+        result = smc_ict.detect_supply_demand(self._base_data("supply"))
+        self.assertEqual(result["supply"], [99.0, 101.0])
+        self.assertIsNone(result["demand"])
+
+    def test_invalidated_demand_zone_is_rejected(self):
+        data = self._base_data("demand")
+        data[-2] = {"open": 100, "high": 100.5, "low": 97, "close": 98}
+        self.assertIsNone(smc_ict.detect_supply_demand(data)["demand"])
+
+
 if __name__ == "__main__":
     unittest.main()
