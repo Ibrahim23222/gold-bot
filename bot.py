@@ -193,6 +193,44 @@ def log_read_only_persistence_diagnostics():
                 preview["public_signals_date"],
                 preview["source_sha256"],
             )
+
+            diagnostic_trade = preview["active_trade"]
+            if diagnostic_trade is not None:
+                diagnostic_ledger_id = diagnostic_trade.get("ledger_trade_id")
+                logging.error(
+                    "PERSISTENCE_DIAGNOSTIC ACTIVE_TRADE_METADATA ledger_trade_id=%s "
+                    "entry_delivery_status=%s message_channels=%s",
+                    diagnostic_ledger_id,
+                    diagnostic_trade.get("entry_delivery_status", "completed"),
+                    sorted(diagnostic_trade.get("message_ids", {}).keys()),
+                )
+                try:
+                    bot_performance_bridge.assert_active_trade_reconciles(diagnostic_trade)
+                    logging.error(
+                        "PERSISTENCE_DIAGNOSTIC ACTIVE_TRADE_LEDGER_RECONCILIATION=OK"
+                    )
+                except Exception as ledger_exc:
+                    logging.error(
+                        "PERSISTENCE_DIAGNOSTIC ACTIVE_TRADE_LEDGER_RECONCILIATION=FAILED "
+                        "error_type=%s detail=%s",
+                        type(ledger_exc).__name__,
+                        str(ledger_exc)[:180],
+                    )
+                if type(diagnostic_ledger_id) is int and diagnostic_ledger_id > 0:
+                    try:
+                        diagnostic_row = bot_performance_bridge.trade_status(
+                            diagnostic_ledger_id
+                        )
+                        logging.error(
+                            "PERSISTENCE_DIAGNOSTIC LEDGER_ROW status=%s exists=%s",
+                            diagnostic_row.get("status") if diagnostic_row else None,
+                            diagnostic_row is not None,
+                        )
+                    except Exception as ledger_exc:
+                        logging.error(
+                            "PERSISTENCE_DIAGNOSTIC LEDGER_ROW=UNREADABLE error_type=%s",
+                            type(ledger_exc).__name__,
+                        )
         except Exception as exc:
             logging.error(
                 "PERSISTENCE_DIAGNOSTIC STATE_VALIDATION=FAILED error_type=%s detail=%s",
