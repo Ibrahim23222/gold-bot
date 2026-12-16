@@ -18,6 +18,16 @@ def resolve_owner_console_config(env: Optional[Mapping[str, str]] = None,
     mode = (channel_mode or CHANNEL_MODE).strip().lower()
     if mode != "test":
         raise RuntimeError("Owner console is permitted only in GOLD_AI_CHANNEL_MODE=test")
+
+    # Never let a test deployment silently fall back to the production DB path.
+    raw_db_path = values.get("GOLD_AI_ADMIN_DB_PATH", "")
+    if not isinstance(raw_db_path, str) or not raw_db_path.strip() or not os.path.isabs(raw_db_path):
+        raise RuntimeError("GOLD_AI_ADMIN_DB_PATH must be an explicit absolute TEST database path")
+    configured_db_path = os.path.normcase(os.path.realpath(raw_db_path))
+    production_db_path = os.path.normcase(os.path.realpath(admin_database.DEFAULT_DB_PATH))
+    if configured_db_path == production_db_path:
+        raise RuntimeError("Owner console cannot use the production admin database path")
+
     raw_id = values.get("GOLD_AI_OWNER_TELEGRAM_ID", "")
     if not isinstance(raw_id, str) or not raw_id.isascii() or not raw_id.isdigit():
         raise RuntimeError("GOLD_AI_OWNER_TELEGRAM_ID must be a positive numeric Telegram ID")
