@@ -57,7 +57,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
     if side == "BUY" and fill_low <= stop:
         return {"outcome": "SL", "points": -100, "last_bar_index": fill_index}
     if side == "SELL" and fill_high >= stop:
-        return {"outcome": "SL", "points": -100}
+        return {"outcome": "SL", "points": -100, "last_bar_index": fill_index}
 
     highest_target = 0
     targets = [tp1, tp2, tp3]
@@ -78,7 +78,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict]) -> dict:
 
         if stop_hit:
             if highest_target == 0:
-                return {"outcome": "SL", "points": -100}
+                return {"outcome": "SL", "points": -100, "last_bar_index": bar_index}
             return {"outcome": f"TP{highest_target}_PROTECTED", "points": highest_target * 50 + 50, "last_bar_index": bar_index}
         if target_hit:
             highest_target += 1
