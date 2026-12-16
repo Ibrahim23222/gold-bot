@@ -30,7 +30,7 @@ class NewsCalendarFilterTests(unittest.TestCase):
     def test_blackout_is_pre_release_and_excludes_release_time(self):
         event = datetime(2026, 4, 21, 12, 30, tzinfo=timezone.utc)
         self.assertTrue(is_in_news_blackout(event.replace(minute=1), [event], 30))
-        self.assertFalse(is_in_news_blackout(event.replace(minute=59), [event], 30))
+        self.assertFalse(is_in_news_blackout(event.replace(hour=11, minute=59), [event], 30))
         self.assertFalse(is_in_news_blackout(event, [event], 30))
         self.assertFalse(is_in_news_blackout(event.replace(minute=1), [event], 10))
 
