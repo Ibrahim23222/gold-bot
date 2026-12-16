@@ -1209,7 +1209,7 @@ async def check_active_trade(app, price):
 
         else:
 
-            protected_points = 100 if trade["protection_stage"] >= 1 else 0
+            protected_points = (0, 100, 150)[min(int(trade["protection_stage"]), 2)]
             message = (
                 "🛡️ تم إغلاق متابعة الصفقة عند مستوى الحماية.\n"
                 "الصفقة حققت أهدافاً سابقة وتمت حماية أرباحها.\n"
