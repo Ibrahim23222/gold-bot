@@ -205,7 +205,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 if not users:
                     lines.append("\nلا توجد حسابات مسجلة.")
                 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-                await query.edit_message_text("\\n".join(lines), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("رجوع",callback_data="owner:refresh")]]))
+                await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("رجوع",callback_data="owner:refresh")]]))
                 return
             if data=="subs:list:0":
                 subs=admin_panel.list_subscriptions(owner_telegram_id,status="active",limit=15)
@@ -217,7 +217,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 if not subs:
                     lines.append("\nلا توجد اشتراكات نشطة أو مجدولة.")
                 keyboard.append([InlineKeyboardButton("رجوع",callback_data="owner:refresh")])
-                await query.edit_message_text("\\n".join(lines),reply_markup=InlineKeyboardMarkup(keyboard))
+                await query.edit_message_text("\n".join(lines),reply_markup=InlineKeyboardMarkup(keyboard))
                 return
             parts=data.split(":")
             if len(parts)!=3:
