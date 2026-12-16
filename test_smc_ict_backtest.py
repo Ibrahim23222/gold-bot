@@ -59,6 +59,28 @@ class SmcIctBacktestTests(unittest.TestCase):
             {"outcome": "TP1_PROTECTED", "points": 100},
         )
 
+    def test_entry_candle_stop_is_counted_conservatively(self):
+        signal = {
+            "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 90, "take_profit": [110, 115, 120],
+        }
+        fill_bar_hits_entry_and_stop = [{"low": 89, "high": 111}]
+        self.assertEqual(
+            simulate_outcome(signal, fill_bar_hits_entry_and_stop),
+            {"outcome": "SL", "points": -100},
+        )
+
+    def test_entry_candle_target_is_not_credited_without_tick_order(self):
+        signal = {
+            "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 90, "take_profit": [110, 115, 120],
+        }
+        fill_bar_hits_entry_and_target = [{"low": 99, "high": 111}]
+        self.assertEqual(
+            simulate_outcome(signal, fill_bar_hits_entry_and_target),
+            {"outcome": "UNRESOLVED", "points": 0},
+        )
+
     def test_unfilled_signal_is_not_counted_as_trade(self):
         signal = {
             "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
