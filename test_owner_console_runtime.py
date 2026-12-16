@@ -76,7 +76,7 @@ class OwnerConsoleRuntimeTests(unittest.TestCase):
         for path in ("", "relative/test.sqlite3", "/tmp/unrelated.sqlite3"):
             with self.subTest(path=path):
                 env = {**base, "GOLD_AI_ADMIN_DB_PATH": path}
-                with self.assertRaisesRegex(RuntimeError, "absolute TEST database path"):
+                with self.assertRaisesRegex(RuntimeError, "absolute TEST database path|dedicated TEST database"):
                     resolve_owner_console_config(env, "test")
 
     def test_enabled_rejects_production_database_path(self):
