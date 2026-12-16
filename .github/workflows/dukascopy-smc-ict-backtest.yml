@@ -11,6 +11,7 @@ on:
       - "dukascopy_backtest_data.py"
       - "smc_ict_dukascopy_replay.py"
       - "test_dukascopy_backtest_data.py"
+      - "test_smc_ict_backtest.py"
       - ".github/workflows/dukascopy-smc-ict-backtest.yml"
   push:
     branches:
@@ -40,13 +41,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Download independent public XAUUSD BID holdout history (June-August 2026)
+      - name: Download public XAUUSD BID history with April-May warm-up and June-August 2026 holdout
         run: |
           mkdir -p historical-data
           for timeframe in m1 m5 m15 h1; do
             npx --yes dukascopy-node@1.52.0 \
               -i xauusd \
-              -from 2026-06-01 \
+              -from 2026-04-01 \
               -to 2026-08-31 \
               -t "$timeframe" \
               -p bid \
