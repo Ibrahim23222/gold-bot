@@ -461,11 +461,17 @@ def finalize_trade(*, trade_id: int, outcome: str, points: float,
                event_key=f"trade:{trade_id}:outcome:{outcome}",
                event_type=event_type, price=price, points=point_value,
                details={"outcome": outcome, "reason_code": reason})
-        publications = _publication_map(conn, trade_id)
-        for channel in ("vip", "public"):
-            _enqueue(conn, idempotency_key=f"trade:{trade_id}:final:{outcome}:{channel}",
-                     trade_id=trade_id, channel_type=channel,
-                     notification_type="final_result", message_text=message,
-                     reply_to_message_id=publications.get(channel))
+        # Maintenance cancellation is an internal/test lifecycle action,
+        # not a customer trading outcome. Keep its immutable audit event and
+        # closed ledger status, but do not create customer-facing result notices.
+        queued_channels = []
+        if outcome != "CANCELLED_MAINTENANCE":
+            publications = _publication_map(conn, trade_id)
+            for channel in ("vip", "public"):
+                _enqueue(conn, idempotency_key=f"trade:{trade_id}:final:{outcome}:{channel}",
+                         trade_id=trade_id, channel_type=channel,
+                         notification_type="final_result", message_text=message,
+                         reply_to_message_id=publications.get(channel))
+            queued_channels = ["vip", "public"]
         final_row = conn.execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
-        return {"trade": dict(final_row), "queued_channels": ["vip", "public"]}
+        return {"trade": dict(final_row), "queued_channels": queued_channels}
