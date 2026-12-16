@@ -92,7 +92,9 @@ jobs:
           summary={key:result.get(key) for key in (
               "provider","decision_window_utc","window_counts","evaluated_decisions",
               "signals","outcomes","resolved_trades","wins","win_rate_percent",
-              "net_approved_points","entry_filter_independent_chronological_replays",\n              "news_calendar_events_used","news_calendar_unique_release_times",\n              "news_filter_independent_chronological_replays"
+              "net_approved_points","entry_filter_independent_chronological_replays",
+              "news_calendar_events_used","news_calendar_unique_release_times",
+              "news_filter_independent_chronological_replays"
           )}
           print(json.dumps(summary, indent=2))
           PY
