@@ -56,7 +56,18 @@ class SmcIctBacktestTests(unittest.TestCase):
         ]
         self.assertEqual(
             simulate_outcome(signal, future),
-            {"outcome": "TP1_PROTECTED", "points": 100},
+            {"outcome": "TP1_PROTECTED", "points": 100, "last_bar_index": 2},
+        )
+
+    def test_sell_entry_candle_stop_is_counted_conservatively(self):
+        signal = {
+            "signal": "SELL", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 110, "take_profit": [90, 85, 80],
+        }
+        fill_bar_hits_entry_and_stop = [{"low": 89, "high": 111}]
+        self.assertEqual(
+            simulate_outcome(signal, fill_bar_hits_entry_and_stop),
+            {"outcome": "SL", "points": -100, "last_bar_index": 0},
         )
 
     def test_entry_candle_stop_is_counted_conservatively(self):
