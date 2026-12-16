@@ -15,6 +15,7 @@ from pathlib import Path
 from analysis_engine import analyze_gold
 from smc_ict import analyze_smc_ict
 from biquote_timeframes import fetch_backtest_timeframes
+from news_calendar_filter import is_in_news_blackout
 
 DURATIONS = {"M1": timedelta(minutes=1), "M5": timedelta(minutes=5),
              "M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
@@ -129,7 +130,7 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
 
 
-def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None) -> dict:
+def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
     start_bound = _time(decision_start) if isinstance(decision_start, str) else decision_start
@@ -173,6 +174,15 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
                "outcomes": {}, "net_approved_points": 0}
         for name in filter_names
+    }
+    news_event_times = sorted(news_event_times or [])
+    news_minutes = (10, 30, 60)
+    news_active_until = {minutes: None for minutes in news_minutes}
+    news_filter_portfolios = {
+        minutes: {"signals_considered": 0, "skipped_for_news": 0,
+                  "skipped_while_trade_active": 0, "outcomes": {},
+                  "net_approved_points": 0}
+        for minutes in news_minutes
     }
 
     m1_times = [_time(bar["time"]) for bar in m1]
@@ -284,6 +294,25 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         future_start = bisect_left(m5_times, decision_time)
         future_end = closed_bar_end_index(m5_close_times, end_bound)
         future = m5[future_start:future_end]
+
+        # Each news window has its own chronological portfolio and active-trade lock.
+        for minutes in news_minutes:
+            portfolio = news_filter_portfolios[minutes]
+            if is_in_news_blackout(decision_time, news_event_times, minutes):
+                portfolio["skipped_for_news"] += 1
+                continue
+            active_until = news_active_until[minutes]
+            if active_until is not None and decision_time < active_until:
+                portfolio["skipped_while_trade_active"] += 1
+                continue
+            news_result = simulate_outcome(analysis, future, stop_distance=10.0)
+            portfolio["signals_considered"] += 1
+            news_outcome = news_result["outcome"]
+            portfolio["outcomes"][news_outcome] = portfolio["outcomes"].get(news_outcome, 0) + 1
+            portfolio["net_approved_points"] += news_result["points"]
+            news_last_bar = news_result.get("last_bar_index")
+            if news_last_bar is not None and 0 <= news_last_bar < len(future):
+                news_active_until[minutes] = _time(future[news_last_bar]["time"]) + DURATIONS["M5"]
 
         # Independent chronological portfolios: each candidate filter has its
         # own active-trade lock, so excluded entries do not inherit baseline locks.
@@ -402,6 +431,27 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "stop_distance_usd": 10,
             "portfolio_lock": "independent chronological lock per filter",
         }
+    news_filter_summary = {}
+    for minutes, portfolio in news_filter_portfolios.items():
+        news_outcomes = portfolio["outcomes"]
+        news_resolved = sum(v for k, v in news_outcomes.items()
+                            if k not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"))
+        news_wins = sum(v for k, v in news_outcomes.items()
+                        if k.endswith("_PROTECTED") or k == "TP3")
+        news_filter_summary[str(minutes)] = {
+            "minutes_before_high_impact_usd_release": minutes,
+            "signals_considered": portfolio["signals_considered"],
+            "skipped_for_news": portfolio["skipped_for_news"],
+            "skipped_while_trade_active": portfolio["skipped_while_trade_active"],
+            "outcomes": news_outcomes,
+            "resolved_trades": news_resolved,
+            "wins": news_wins,
+            "losses": news_resolved - news_wins,
+            "win_rate_percent": round(100 * news_wins / news_resolved, 2) if news_resolved else None,
+            "net_approved_points": portfolio["net_approved_points"],
+            "stop_distance_usd": 10,
+            "portfolio_lock": "independent chronological lock per news window",
+        }
     stop_comparison = {}
     for distance, results in stop_comparison_results.items():
         counts_by_outcome = {}
@@ -458,6 +508,10 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "net_approved_points": points,
         "stop_distance_comparison_independent_replays": stop_comparison,
         "entry_filter_independent_chronological_replays": filter_replay_summary,
+        "news_calendar_events_used": len(news_event_times),
+        "news_calendar_unique_release_times": len(set(news_event_times)),
+        "news_calendar_timezone": "UTC (source calendar labels times GMT)",
+        "news_filter_independent_chronological_replays": news_filter_summary,
         "limitations": [
             "Each stop-distance variant and entry filter uses its own independent active-trade lock and eligible trade sequence.",
             "When decision_end is supplied, M5 outcome candles are truncated to bars fully closed by that boundary; no post-window price data is used to resolve trades.",
