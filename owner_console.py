@@ -180,6 +180,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
         data=query.data or ""
         import logging
         logging.info("Owner console callback received: %s", data)
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         try:
             for pending_key in (
                 "owner_console_trade_sent_id","owner_console_report_sent_id",
