@@ -77,11 +77,11 @@ def _console_view(owner_id: int):
     ai_mode_label = {
         AIMode.OFF: "متوقف",
         AIMode.SHADOW: "اختبار خلفي",
-        AIMode.PRIMARY: "أساسي (تحكم فقط)",
+        AIMode.PRIMARY: "أساسي (مقيد ببوابة المخاطر)",
     }[ai_snapshot.mode]
     text += (
         "\n\nتحكم محلل الذكاء الاصطناعي: " + ai_mode_label
-        + "\nتنبيه: تغيير الوضع يغيّر وحدة التحكم فقط؛ ربطه بمسار التحليل والإشارات لم يُفعّل بعد."
+        + "\nتنبيه: PRIMARY لا يرسل إشارات AI حتى اعتماد بوابة المخاطر وتغطية الجلسات الرسمية."
     )
     keyboard=[
         [InlineKeyboardButton("إيقاف AI",callback_data="ai:mode:OFF"),
@@ -226,7 +226,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 }
                 await query.edit_message_text(
                     mode_names[snapshot.mode]
-                    + "\nملاحظة: هذا يغيّر حالة وحدة التحكم فقط، ولا يشغّل تحليل AI أو ينشر إشارات."
+                    + "\nملاحظة: PRIMARY يبقى WAIT حتى اعتماد بوابة المخاطر وتغطية الجلسات الرسمية."
                     + "\n\n" + text,
                     reply_markup=markup,
                 )
