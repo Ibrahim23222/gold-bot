@@ -56,11 +56,11 @@ def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
         stamp = _utc(bar.get("openTime"))
         interval_minutes = INTERVAL_MINUTES[interval]
         aligned = (
-            stamp.minute == 0 and stamp.second == 0 and stamp.microsecond == 0
+            stamp.second == 0 and stamp.microsecond == 0
             and stamp.minute % interval_minutes == 0
         )
         if interval == "1d":
-            aligned = aligned and stamp.hour == 0
+            aligned = aligned and stamp.hour == 0 and stamp.minute == 0
         elif interval == "1h":
             aligned = aligned and stamp.minute == 0
         if not aligned:
