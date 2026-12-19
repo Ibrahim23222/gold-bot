@@ -6,6 +6,14 @@ from ai_analyst.context_adapter import build_analyst_context
 from ai_analyst.market_context import InvalidMarketContext
 
 
+def complete_coverage():
+    names = ("D1", "H1", "M15", "M5", "M1")
+    return {
+        "complete": True, "gaps_detected": False, "calendar_version": "fixture-v1",
+        "timeframes": {name: {"complete": True, "gaps_detected": False} for name in names},
+    }
+
+
 def candles(count, step, start):
     result = []
     for index in range(count):
@@ -47,7 +55,7 @@ class TestContextAdapter(unittest.TestCase):
         context = build_analyst_context(
             self.m1, self.timeframes,
             as_of_utc="2026-12-18T12:01:00Z",
-            source_quality_verified=True,
+            coverage_report=complete_coverage(),
         )
         self.assertEqual(set(context["timeframes"]), {"D1", "H1", "M15", "M5"})
         self.assertEqual(context["timeframes"]["D1"][0]["timestamp_utc"], "2026-11-28T00:00:00Z")
@@ -59,11 +67,12 @@ class TestContextAdapter(unittest.TestCase):
         analyze.assert_called_once()
 
     @patch("ai_analyst.context_adapter.analyze_gold")
-    def test_unverified_source_quality_fails_closed(self, analyze):
+    def test_missing_session_coverage_fails_closed(self, analyze):
         analyze.return_value = self.analysis
         with self.assertRaises(InvalidMarketContext):
             build_analyst_context(
-                self.m1, self.timeframes, as_of_utc="2026-12-18T12:01:00Z"
+                self.m1, self.timeframes, as_of_utc="2026-12-18T12:01:00Z",
+                coverage_report=None,
             )
 
     @patch("ai_analyst.context_adapter.analyze_gold")
@@ -74,7 +83,7 @@ class TestContextAdapter(unittest.TestCase):
             build_analyst_context(
                 self.m1, incomplete,
                 as_of_utc="2026-12-18T12:01:00Z",
-                source_quality_verified=True,
+                coverage_report=complete_coverage(),
             )
         analyze.assert_not_called()
 
@@ -87,7 +96,7 @@ class TestContextAdapter(unittest.TestCase):
             build_analyst_context(
                 self.m1, malformed,
                 as_of_utc="2026-12-18T12:01:00Z",
-                source_quality_verified=True,
+                coverage_report=complete_coverage(),
             )
         analyze.assert_not_called()
 
