@@ -12,6 +12,9 @@ subscription/payment systems.
 
 ## Current implementation
 
+- `biquote_timeframes.py`: retrieves validated closed candles from BiQuote
+  for D1, H1, M15, and M5. D1 uses the documented `1d` interval and up to
+  500 rolling bars; unfinished candles are excluded.
 - `ai_analyst/market_context.py`: validates XAUUSD snapshots across D1, H1,
   M15, and M5; requires closed candles and explicit source-quality approval.
 - `ai_analyst/prompts.py`: versioned analyst instructions.
