@@ -26,7 +26,7 @@ class TestContextAdapter(unittest.TestCase):
         now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
         self.m1 = candles(200, timedelta(minutes=1), now - timedelta(minutes=200))
         self.timeframes = {
-            "D1": candles(20, timedelta(days=1), now - timedelta(days=20)),
+            "D1": candles(20, timedelta(days=1), datetime(2026, 11, 28, 0, tzinfo=timezone.utc)),
             "H1": candles(20, timedelta(hours=1), now - timedelta(hours=20)),
             "M15": candles(10, timedelta(minutes=15), now - timedelta(minutes=150)),
             "M5": candles(10, timedelta(minutes=5), now - timedelta(minutes=50)),
