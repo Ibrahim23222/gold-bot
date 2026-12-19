@@ -74,6 +74,7 @@ class TestContextAdapter(unittest.TestCase):
                 self.m1, self.timeframes, as_of_utc="2026-12-18T12:01:00Z",
                 coverage_report=None,
             )
+        analyze.assert_not_called()
 
     @patch("ai_analyst.context_adapter.analyze_gold")
     def test_missing_d1_fails_before_deterministic_analysis(self, analyze):
