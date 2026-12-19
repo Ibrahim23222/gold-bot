@@ -6,14 +6,16 @@ This is a fail-closed readiness check only. It does not load ticks, build candle
 
 1. The OFFLINE_SHADOW_PREFLIGHT report for XAUUSD / 2026-11, with zero invalid source rows and non-empty November tick data.
 2. An explicit positive --max-spread-usd approved by the operator. It is checked against the report's maximum observed minute spread.
-3. An operator-reviewed calendar attestation JSON containing:
+3. An operator-reviewed official historical XAUUSD calendar attestation containing:
    - verification = official_historical_xauusd_calendar
    - symbol = XAUUSD, period = 2026-11, timezone = UTC
-   - official_source_verified = true and a non-empty source_reference
-   - a non-empty calendar_version
-   - coverage_complete = true and unexplained_gaps = 0
+   - official_source_verified = true, a non-empty source_reference, and a non-empty calendar_version
+   - coverage_complete = true
+   - gap_reconciliation: one entry for EVERY observed_minute_gaps item in the preflight report, matching its exact after_utc and before_utc values. Each entry must include an allowed classification (scheduled_daily_break, weekend_closure, holiday_closure, or special_trading_hours) and a non-empty official_source_reference.
 
-The attestation is an operator-supplied claim and is not cryptographically authenticated by this script. The source reference and calendar must be independently reviewed before use.
+The gate rejects missing, extra, duplicate, or unreferenced gap mappings. This prevents a general statement that gaps are explained from silently passing all 21 observed November gaps.
+
+The attestation is an operator-supplied claim and is not cryptographically authenticated by this script. The source reference, official calendar, and every gap classification must be independently reviewed before use.
 
 ## Example
 
