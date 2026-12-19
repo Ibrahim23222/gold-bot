@@ -1,0 +1,68 @@
+import unittest
+from datetime import datetime, timezone
+
+from ai_analyst.session_coverage import (
+    CoverageError, SessionCalendar, UtcWindow, WeeklySession,
+    verify_timeframe_coverage,
+)
+
+
+class SessionCoverageTests(unittest.TestCase):
+    def setUp(self):
+        # Test-only calendar: Monday 00:00 through Friday 23:59 UTC.
+        self.calendar = SessionCalendar(
+            sessions=(WeeklySession(0, 0, 4, 1439),),
+            maintenance=(UtcWindow(1, 120, 180),),
+            version="test-calendar-v1",
+        )
+
+    def bar(self, stamp):
+        return {
+            "time": stamp.isoformat().replace("+00:00", "Z"),
+            "is_closed": True, "open": 2600.0, "high": 2601.0,
+            "low": 2599.0, "close": 2600.5,
+        }
+
+    def test_expected_maintenance_break_is_not_a_gap(self):
+        stamps = [
+            datetime(2026, 12, 14, 1, 55, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 3, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 3, 5, tzinfo=timezone.utc),
+        ]
+        # The scheduled 02:00-03:00 Tuesday break is intentionally omitted.
+        bars = [self.bar(stamp) for stamp in stamps]
+        report = verify_timeframe_coverage(bars, "M5", self.calendar)
+        self.assertTrue(report["complete"])
+
+    def test_missing_open_session_bar_is_detected(self):
+        stamps = [
+            datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 10, 10, tzinfo=timezone.utc),
+        ]
+        report = verify_timeframe_coverage(
+            [self.bar(stamp) for stamp in stamps], "M5", self.calendar
+        )
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["missing_count"], 1)
+
+    def test_weekend_is_not_counted_as_missing(self):
+        stamps = [
+            datetime(2026, 12, 18, 23, 55, tzinfo=timezone.utc),
+            datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc),
+        ]
+        report = verify_timeframe_coverage(
+            [self.bar(stamp) for stamp in stamps], "M5", self.calendar
+        )
+        self.assertTrue(report["complete"])
+
+    def test_duplicate_timestamps_rejected(self):
+        stamp = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+        with self.assertRaises(CoverageError):
+            verify_timeframe_coverage(
+                [self.bar(stamp), self.bar(stamp)], "M5", self.calendar
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
