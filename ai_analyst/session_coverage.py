@@ -1,8 +1,9 @@
 """Session-calendar-aware candle coverage validation for XAUUSD.
 
 No broker hours are hard-coded. A caller must supply a provider-verified UTC
-calendar, including seasonal changes and market holidays, before coverage can
-be certified.
+calendar and explicit evidence that the provider emits a candle for every
+scheduled interval. BiQuote does not guarantee this: quiet intervals can have
+no candle, so this module must not certify BiQuote candle completeness.
 """
 from __future__ import annotations
 
@@ -50,10 +51,15 @@ class SessionCalendar:
     maintenance: tuple[UtcWindow, ...] = ()
     holidays_utc: frozenset[date] = frozenset()
     version: str = ""
+    provider_guarantees_bar_each_interval: bool = False
 
     def __post_init__(self):
         if not self.sessions or not self.version.strip():
             raise CoverageError("provider-verified calendar and version are required")
+        if self.provider_guarantees_bar_each_interval is not True:
+            raise CoverageError(
+                "provider must explicitly guarantee one candle per scheduled interval"
+            )
 
     def is_open(self, stamp: datetime) -> bool:
         if stamp.tzinfo is None or stamp.utcoffset() is None:
@@ -91,7 +97,11 @@ def verify_timeframe_coverage(
     *,
     max_expected_bars: int = 10000,
 ) -> dict:
-    """Compare candle open times with all scheduled bars between first and last."""
+    """Compare bars only when the provider guarantees emission for every interval.
+
+    This is not suitable for BiQuote's tick-built candles, where quiet intervals
+    may legitimately have no candle.
+    """
     interval_minutes = {"D1": 1440, "H1": 60, "M15": 15, "M5": 5, "M1": 1}
     if timeframe not in interval_minutes:
         raise CoverageError("unsupported timeframe")
