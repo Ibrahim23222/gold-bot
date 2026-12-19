@@ -1,4 +1,8 @@
-"""Strict CSV loader for Dukascopy historical XAUUSD OHLC candles."""
+"""Strict CSV loader for Dukascopy historical XAUUSD OHLC candles.
+
+Supports the JForex Historical Data Manager export format (UTC wall-clock
+timestamps) and the legacy normalized epoch-millisecond CSV format.
+"""
 from __future__ import annotations
 
 import csv
@@ -9,26 +13,66 @@ from pathlib import Path
 TIMEFRAMES = {"M1": "xauusd-m1.csv", "M5": "xauusd-m5.csv",
               "M15": "xauusd-m15.csv", "H1": "xauusd-h1.csv"}
 MINIMUMS = {"M1": 200, "M5": 10, "M15": 10, "H1": 20}
+TIME_HEADERS = ("timestamp", "time (utc)", "time utc")
+
+
+def _parse_utc_timestamp(raw: str, header: str) -> tuple[int, datetime]:
+    value = (raw or "").strip()
+    if not value:
+        raise ValueError("empty timestamp")
+    # Existing normalized input: Unix epoch milliseconds.
+    try:
+        stamp_ms = int(value)
+        if str(stamp_ms) == value:
+            stamp = datetime.fromtimestamp(stamp_ms / 1000, tz=timezone.utc)
+            return stamp_ms, stamp
+    except (ValueError, OverflowError, OSError):
+        pass
+
+    # JForex CSV export uses a UTC date/time string, e.g. 2015.06.18 00:00:00.
+    # Only accept naive timestamps when the column explicitly identifies UTC.
+    normalized = value.replace("Z", "+00:00")
+    try:
+        stamp = datetime.fromisoformat(normalized)
+    except ValueError:
+        stamp = None
+    if stamp is None:
+        for pattern in ("%Y.%m.%d %H:%M:%S.%f", "%Y.%m.%d %H:%M:%S",
+                        "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+            try:
+                stamp = datetime.strptime(value, pattern)
+                break
+            except ValueError:
+                continue
+    if stamp is None:
+        raise ValueError("unsupported timestamp format")
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        if header not in ("time (utc)", "time utc"):
+            raise ValueError("naive timestamp requires an explicit UTC column")
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    stamp = stamp.astimezone(timezone.utc)
+    stamp_ms = int(stamp.timestamp() * 1000)
+    return stamp_ms, stamp
 
 
 def load_dukascopy_csv(path: str | Path) -> list[dict]:
-    """Load timestamp/open/high/low/close CSV; timestamps are epoch milliseconds UTC."""
+    """Load OHLC CSV; timestamps must be UTC or explicit epoch milliseconds."""
     rows = []
     seen = set()
     previous = None
     with Path(path).open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        required = {"timestamp", "open", "high", "low", "close"}
-        if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
-            raise ValueError("Dukascopy CSV is missing required OHLC columns")
+        if not reader.fieldnames:
+            raise ValueError("Dukascopy CSV has no header")
+        headers = {name.strip().lower(): name for name in reader.fieldnames if name}
+        time_header = next((headers[name] for name in TIME_HEADERS if name in headers), None)
+        required = {"open", "high", "low", "close"}
+        if time_header is None or not required.issubset(headers):
+            raise ValueError("Dukascopy CSV requires UTC timestamp and OHLC columns")
         for line_number, row in enumerate(reader, start=2):
             try:
-                raw_stamp = row["timestamp"]
-                stamp_ms = int(raw_stamp)
-                if str(stamp_ms) != str(raw_stamp).strip():
-                    raise ValueError("timestamp must be an integer epoch-millisecond value")
-                stamp = datetime.fromtimestamp(stamp_ms / 1000, tz=timezone.utc)
-                prices = {key: float(row[key]) for key in ("open", "high", "low", "close")}
+                stamp_ms, stamp = _parse_utc_timestamp(row[time_header], time_header.strip().lower())
+                prices = {key: float(row[headers[key]]) for key in ("open", "high", "low", "close")}
             except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
                 raise ValueError(f"Invalid Dukascopy CSV row {line_number}") from exc
             if stamp_ms in seen:
