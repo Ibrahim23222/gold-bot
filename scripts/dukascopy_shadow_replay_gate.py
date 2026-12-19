@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Fail-closed readiness gate for historical Shadow replay. Never invokes AI."""
+from __future__ import annotations
+import argparse
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+
+def evaluate_gate(preflight: dict[str, Any], calendar: dict[str, Any] | None,
+                  max_spread_usd: float | None) -> dict[str, Any]:
+    reasons: list[str] = []
+    if preflight.get("report_type") != "OFFLINE_SHADOW_PREFLIGHT":
+        reasons.append("INVALID_PREFLIGHT_REPORT")
+    if preflight.get("symbol") != "XAUUSD" or preflight.get("period") != "2026-11":
+        reasons.append("PREFLIGHT_SCOPE_MISMATCH")
+    if preflight.get("invalid_rows") != 0:
+        reasons.append("INVALID_SOURCE_ROWS_PRESENT")
+    if not isinstance(preflight.get("november_tick_rows"), int) or preflight["november_tick_rows"] <= 0:
+        reasons.append("NO_VALID_NOVEMBER_TICKS")
+
+    if (isinstance(max_spread_usd, bool) or not isinstance(max_spread_usd, (int, float))
+            or not math.isfinite(float(max_spread_usd)) or float(max_spread_usd) <= 0):
+        reasons.append("SPREAD_LIMIT_NOT_CONFIGURED")
+        spread_passed = False
+    else:
+        spread = preflight.get("spread_usd")
+        maximum = spread.get("maximum_observed_minute_spread") if isinstance(spread, dict) else None
+        spread_passed = (isinstance(maximum, (int, float)) and not isinstance(maximum, bool)
+                         and math.isfinite(float(maximum)) and float(maximum) <= float(max_spread_usd))
+        if not spread_passed:
+            reasons.append("SPREAD_LIMIT_EXCEEDED_OR_UNAVAILABLE")
+
+    if not isinstance(calendar, dict):
+        reasons.append("OFFICIAL_SESSION_CALENDAR_NOT_PROVIDED")
+    else:
+        required = {"verification": "official_historical_xauusd_calendar",
+                    "symbol": "XAUUSD", "period": "2026-11", "timezone": "UTC"}
+        for key, expected in required.items():
+            if calendar.get(key) != expected:
+                reasons.append("CALENDAR_" + key.upper() + "_INVALID")
+        if calendar.get("official_source_verified") is not True:
+            reasons.append("CALENDAR_OFFICIAL_SOURCE_NOT_VERIFIED")
+        if not isinstance(calendar.get("calendar_version"), str) or not calendar["calendar_version"].strip():
+            reasons.append("CALENDAR_VERSION_MISSING")
+        if not isinstance(calendar.get("source_reference"), str) or not calendar["source_reference"].strip():
+            reasons.append("CALENDAR_SOURCE_REFERENCE_MISSING")
+        if calendar.get("coverage_complete") is not True:
+            reasons.append("CALENDAR_COVERAGE_INCOMPLETE")
+        if calendar.get("unexplained_gaps") != 0:
+            reasons.append("UNEXPLAINED_DATA_GAPS_REMAIN")
+
+    return {
+        "report_type": "HISTORICAL_SHADOW_REPLAY_GATE",
+        "symbol": "XAUUSD", "period": "2026-11",
+        "status": "READY_FOR_MANUAL_REVIEW" if not reasons else "SHADOW_BLOCKED",
+        "blocking_reasons": reasons,
+        "configured_spread_limit_usd": max_spread_usd,
+        "spread_limit_passed": spread_passed,
+        "calendar_attestation_received": isinstance(calendar, dict),
+        "ai_invoked": False, "signals_published": False, "trade_execution": False,
+        "next_step": ("Manual review only; this gate does not start replay or invoke the AI."
+                      if not reasons else
+                      "Resolve every blocking reason, then rerun this gate. No replay was started."),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preflight", required=True)
+    parser.add_argument("--calendar-attestation")
+    parser.add_argument("--max-spread-usd", type=float)
+    parser.add_argument("--output", default="shadow-replay-gate.json")
+    args = parser.parse_args()
+    preflight = json.loads(Path(args.preflight).read_text(encoding="utf-8"))
+    calendar = (json.loads(Path(args.calendar_attestation).read_text(encoding="utf-8"))
+                if args.calendar_attestation else None)
+    result = evaluate_gate(preflight, calendar, args.max_spread_usd)
+    Path(args.output).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
