@@ -27,7 +27,7 @@ subscription/payment systems.
   report before the adapter can approve source quality.
 - `ai_analyst/shadow_mode.py`: runs one advisory analysis and records the
   assessment with explicit `published=false` and `trade_execution=false`;
-  it has no Telegram or broker interface.
+  it has no Telegram or broker interface. `run_biquote_shadow_assessment` first requires a valid, fresh, open BiQuote quote and fails to WAIT without calling the model if the quote is closed, stale, or unavailable.
 - `ai_analyst/prompts.py`: versioned analyst instructions.
 - `ai_analyst/schemas.py`: strict output contract and validation.
 - `ai_analyst/agent.py`: optional OpenAI Agents SDK adapter; no tools exposed.
