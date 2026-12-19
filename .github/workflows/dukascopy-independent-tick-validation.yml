@@ -2,6 +2,11 @@ name: Independent Dukascopy XAUUSD Tick Validation
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/ai-primary-analyst
+    paths:
+      - ".github/workflows/dukascopy-independent-tick-validation.yml"
 
 permissions:
   contents: read
