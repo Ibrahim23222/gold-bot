@@ -116,15 +116,27 @@ def build_analyst_context(
     )
     required_coverage = {"D1", "H1", "M15", "M5", "M1"}
     reports = coverage_report.get("timeframes") if isinstance(coverage_report, dict) else None
+    calendar_version = (
+        coverage_report.get("calendar_version")
+        if isinstance(coverage_report, dict) else None
+    )
     quality_approved = (
         isinstance(reports, dict)
         and set(reports) == required_coverage
+        and isinstance(calendar_version, str)
+        and bool(calendar_version.strip())
         and coverage_report.get("complete") is True
         and coverage_report.get("gaps_detected") is False
         and all(
             isinstance(reports[name], dict)
+            and reports[name].get("timeframe", name) == name
             and reports[name].get("complete") is True
             and reports[name].get("gaps_detected") is False
+            and reports[name].get("calendar_version", calendar_version) == calendar_version
+            and (
+                reports[name].get("expected_count") is None
+                or reports[name].get("expected_count") == reports[name].get("observed_count")
+            )
             for name in required_coverage
         )
     )
@@ -167,7 +179,7 @@ def build_analyst_context(
             "complete": True,
             "gaps_detected": False,
             "verification": "session-calendar coverage verified",
-            "calendar_version": coverage_report.get("calendar_version"),
+            "calendar_version": calendar_version,
             "timeframes": reports,
         },
     }
