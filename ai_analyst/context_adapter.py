@@ -1,7 +1,8 @@
 """Read-only bridge from verified BiQuote candles to the isolated AI analyst."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import math
 from typing import Any
 
 from analysis_engine import analyze_gold
@@ -9,45 +10,76 @@ from ai_analyst.market_context import InvalidMarketContext, validate_market_cont
 
 
 TIMEFRAME_MINIMUMS = {"D1": 20, "H1": 20, "M15": 10, "M5": 10}
+TIMEFRAME_MINUTES = {"D1": 1440, "H1": 60, "M15": 15, "M5": 5}
 INDICATOR_FIELDS = (
     "adx", "plus_di", "minus_di", "rsi", "rsi_divergence", "atr",
     "ema9", "ema21", "ema50", "ema100", "ema200", "base_setup",
 )
 
 
-def _utc_iso(value: Any) -> str:
+def _utc(value: Any, field: str) -> datetime:
     if not isinstance(value, str):
-        raise InvalidMarketContext("candle time must be ISO-8601 text")
+        raise InvalidMarketContext(f"{field} must be ISO-8601 text")
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise InvalidMarketContext("invalid candle time") from exc
+        raise InvalidMarketContext(f"{field} is invalid") from exc
     if stamp.tzinfo is None or stamp.utcoffset() is None:
-        raise InvalidMarketContext("candle time must include a timezone")
-    return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        raise InvalidMarketContext(f"{field} must include a timezone")
+    return stamp.astimezone(timezone.utc)
 
 
-def _convert_candles(candles: Any, timeframe: str, minimum: int) -> list[dict]:
+def _convert_candles(
+    candles: Any,
+    timeframe: str,
+    minimum: int,
+    *,
+    as_of: datetime,
+    require_contiguous: bool = False,
+) -> list[dict]:
     if not isinstance(candles, list) or len(candles) < minimum:
         raise InvalidMarketContext(f"{timeframe} requires at least {minimum} closed candles")
     converted = []
     previous = None
-    for candle in candles:
+    interval = TIMEFRAME_MINUTES.get(timeframe, 1)
+    for index, candle in enumerate(candles):
         if not isinstance(candle, dict):
             raise InvalidMarketContext(f"{timeframe} candle must be an object")
         if candle.get("is_closed") is not True:
             raise InvalidMarketContext(f"{timeframe} candle is not explicitly confirmed closed")
-        stamp = _utc_iso(candle.get("time", candle.get("timestamp_utc")))
-        if previous is not None and stamp <= previous:
-            raise InvalidMarketContext(f"{timeframe} timestamps must be strictly increasing")
+        stamp = _utc(candle.get("time", candle.get("timestamp_utc")), f"{timeframe}[{index}].time")
+        if stamp >= as_of:
+            raise InvalidMarketContext(f"{timeframe} contains a candle not closed by as_of_utc")
+        if stamp.second or stamp.microsecond or stamp.minute % interval:
+            raise InvalidMarketContext(f"{timeframe} candle timestamp is not interval-aligned")
+        if timeframe == "D1" and (stamp.hour != 0 or stamp.minute != 0):
+            raise InvalidMarketContext("D1 candle timestamp must be UTC midnight")
+        if timeframe == "H1" and stamp.minute != 0:
+            raise InvalidMarketContext("H1 candle timestamp must be on the hour")
+        if previous is not None:
+            if stamp <= previous:
+                raise InvalidMarketContext(f"{timeframe} timestamps must be strictly increasing")
+            if require_contiguous and stamp - previous != timedelta(minutes=interval):
+                raise InvalidMarketContext(f"{timeframe} history contains a time gap")
         previous = stamp
+
+        values = {}
+        for key in ("open", "high", "low", "close"):
+            value = candle.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise InvalidMarketContext(f"{timeframe}[{index}].{key} must be numeric")
+            value = float(value)
+            if not math.isfinite(value) or value <= 0:
+                raise InvalidMarketContext(f"{timeframe}[{index}].{key} is invalid")
+            values[key] = value
+        if (values["high"] < max(values["open"], values["close"], values["low"])
+                or values["low"] > min(values["open"], values["close"], values["high"])):
+            raise InvalidMarketContext(f"{timeframe}[{index}] has inconsistent OHLC")
+
         converted.append({
-            "timestamp_utc": stamp,
+            "timestamp_utc": stamp.isoformat().replace("+00:00", "Z"),
             "is_closed": True,
-            "open": candle.get("open"),
-            "high": candle.get("high"),
-            "low": candle.get("low"),
-            "close": candle.get("close"),
+            **values,
         })
     return converted
 
@@ -59,22 +91,29 @@ def build_analyst_context(
     as_of_utc: str,
     source_quality_verified: bool = False,
 ) -> dict:
-    """Build an advisory snapshot; quality must be attested by a session-aware upstream guard.
+    """Build an advisory snapshot; quality requires session-aware upstream attestation.
 
-    This function does not infer gap-free history from candle count or timestamps.
-    Until an upstream guard verifies provider coverage against the gold-market
-    session calendar, the default quality state remains unapproved and the AI
-    context validator will reject it.
+    This adapter validates timestamp ordering, interval alignment, closed state,
+    OHLC integrity, and M1 continuity. It intentionally does not infer that
+    higher-timeframe history is gap-free: weekends and gold-market sessions
+    require a separate session-calendar-aware provider coverage check.
     """
+    as_of = _utc(as_of_utc, "as_of_utc")
     if not isinstance(timeframe_candles, dict):
         raise InvalidMarketContext("timeframe_candles must be an object")
+
     converted = {
         name: _convert_candles(
-            timeframe_candles.get(name), name, TIMEFRAME_MINIMUMS[name]
+            timeframe_candles.get(name), name, TIMEFRAME_MINIMUMS[name],
+            as_of=as_of,
         )
         for name in TIMEFRAME_MINIMUMS
     }
-    m1 = _convert_candles(m1_candles, "M1", 200)
+    if not isinstance(m1_candles, list) or len(m1_candles) != 200:
+        raise InvalidMarketContext("M1 requires exactly 200 verified candles")
+    m1 = _convert_candles(
+        m1_candles, "M1", 200, as_of=as_of, require_contiguous=True,
+    )
     mtf = {
         name: [
             {key: candle[key] for key in ("open", "high", "low", "close")}
@@ -99,7 +138,7 @@ def build_analyst_context(
     quality_approved = source_quality_verified is True
     context = {
         "symbol": "XAUUSD",
-        "as_of_utc": _utc_iso(as_of_utc),
+        "as_of_utc": as_of.isoformat().replace("+00:00", "Z"),
         "timeframes": converted,
         "technical_indicators": indicators,
         "smc_ict": smc_ict,
