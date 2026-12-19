@@ -1,0 +1,58 @@
+name: Dukascopy November 2026 Shadow Preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_spread_usd:
+        description: "Optional explicit maximum tick spread in USD (leave blank to block)"
+        required: false
+        type: string
+        default: ""
+  push:
+    branches:
+      - feature/ai-primary-analyst
+    paths:
+      - ".github/workflows/dukascopy-november-shadow-preflight.yml"
+      - "scripts/dukascopy_november_shadow_preflight.py"
+
+permissions:
+  contents: read
+
+jobs:
+  offline-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out development branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/ai-primary-analyst
+
+      - name: Download November source tick archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dukascopy-november-2026
+          base="https://raw.githubusercontent.com/Touhid-HZ/xauusd-tick-data-2026/main/data/tick"
+          for week in 44 45 46 47 48; do
+            file="XAUUSD_2026_w${week}.csv.gz"
+            curl --fail --location --retry 3 --retry-delay 2 --max-time 300 "${base}/${file}" -o "dukascopy-november-2026/${file}"
+            gzip -t "dukascopy-november-2026/${file}"
+          done
+
+      - name: Run offline data-quality preflight only
+        env:
+          MAX_SPREAD_USD: ${{ inputs.max_spread_usd }}
+        run: |
+          python scripts/dukascopy_november_shadow_preflight.py \
+            --data-dir dukascopy-november-2026 \
+            --output shadow-preflight-report.json \
+            --max-spread-usd "${MAX_SPREAD_USD}"
+
+      - name: Upload preflight report
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukascopy-november-2026-shadow-preflight
+          path: shadow-preflight-report.json
+          if-no-files-found: error
+          retention-days: 14
