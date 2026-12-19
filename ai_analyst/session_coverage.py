@@ -155,7 +155,7 @@ def verify_all_timeframes(
 ) -> dict:
     reports = {
         name: verify_timeframe_coverage(timeframe_candles[name], name, calendar)
-        for name in ("D1", "H1", "M15", "M5")
+        for name in ("D1", "H1", "M15", "M5", "M1")
     }
     complete = all(report["complete"] for report in reports.values())
     return {
