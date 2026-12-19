@@ -2,6 +2,11 @@ name: Download Dukascopy XAUUSD November 2026 ticks
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/ai-primary-analyst
+    paths:
+      - ".github/workflows/dukascopy-november-2026-data.yml"
 
 permissions:
   contents: read
