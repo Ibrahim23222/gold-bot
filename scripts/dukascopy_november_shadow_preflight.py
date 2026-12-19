@@ -18,8 +18,9 @@ def parse_utc(value: str) -> datetime:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
         raise ValueError(f"Unsupported timestamp: {value!r}") from exc
+    # Dukascopy CSV timestamps in this archive are timezone-naive UTC values.
     if stamp.tzinfo is None or stamp.utcoffset() is None:
-        raise ValueError(f"Timestamp has no timezone: {value!r}")
+        stamp = stamp.replace(tzinfo=timezone.utc)
     return stamp.astimezone(timezone.utc)
 
 
