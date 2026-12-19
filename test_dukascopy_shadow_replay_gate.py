@@ -5,7 +5,8 @@ from scripts.dukascopy_shadow_replay_gate import evaluate_gate
 def valid_preflight():
     return {"report_type": "OFFLINE_SHADOW_PREFLIGHT", "symbol": "XAUUSD",
             "period": "2026-11", "invalid_rows": 0, "november_tick_rows": 12458106,
-            "spread_usd": {"maximum_observed_minute_spread": 0.42}}
+            "spread_usd": {"maximum_observed_minute_spread": 0.42},
+            "observed_minute_gaps": []}
 
 
 def valid_calendar():
@@ -13,7 +14,7 @@ def valid_calendar():
             "period": "2026-11", "timezone": "UTC", "official_source_verified": True,
             "calendar_version": "operator-reviewed-v1",
             "source_reference": "official provider document reference",
-            "coverage_complete": True, "unexplained_gaps": 0}
+            "coverage_complete": True, "gap_reconciliation": []}
 
 
 class ShadowReplayGateTests(unittest.TestCase):
@@ -29,12 +30,40 @@ class ShadowReplayGateTests(unittest.TestCase):
         self.assertEqual(result["status"], "SHADOW_BLOCKED")
         self.assertIn("SPREAD_LIMIT_EXCEEDED_OR_UNAVAILABLE", result["blocking_reasons"])
 
-    def test_unexplained_gap_blocks(self):
-        calendar = valid_calendar()
-        calendar["unexplained_gaps"] = 1
-        result = evaluate_gate(valid_preflight(), calendar, 0.50)
+    def test_every_observed_gap_requires_exact_official_reconciliation(self):
+        preflight = valid_preflight()
+        preflight["observed_minute_gaps"] = [
+            {"after_utc": "2026-11-02T21:59:00+00:00",
+             "before_utc": "2026-11-02T23:00:00+00:00", "missing_minutes": 60}
+        ]
+        result = evaluate_gate(preflight, valid_calendar(), 0.50)
         self.assertEqual(result["status"], "SHADOW_BLOCKED")
-        self.assertIn("UNEXPLAINED_DATA_GAPS_REMAIN", result["blocking_reasons"])
+        self.assertIn("OBSERVED_GAPS_NOT_EXACTLY_RECONCILED", result["blocking_reasons"])
+
+        calendar = valid_calendar()
+        calendar["gap_reconciliation"] = [{
+            "after_utc": "2026-11-02T21:59:00+00:00",
+            "before_utc": "2026-11-02T23:00:00+00:00",
+            "classification": "scheduled_daily_break",
+            "official_source_reference": "official calendar entry"
+        }]
+        result = evaluate_gate(preflight, calendar, 0.50)
+        self.assertEqual(result["status"], "READY_FOR_MANUAL_REVIEW")
+        self.assertTrue(result["gap_reconciliation_passed"])
+
+    def test_duplicate_or_unreferenced_gap_mapping_blocks(self):
+        preflight = valid_preflight()
+        preflight["observed_minute_gaps"] = [
+            {"after_utc": "A", "before_utc": "B", "missing_minutes": 1}
+        ]
+        calendar = valid_calendar()
+        item = {"after_utc": "A", "before_utc": "B",
+                "classification": "scheduled_daily_break",
+                "official_source_reference": "official entry"}
+        calendar["gap_reconciliation"] = [item, item]
+        result = evaluate_gate(preflight, calendar, 0.50)
+        self.assertEqual(result["status"], "SHADOW_BLOCKED")
+        self.assertIn("OBSERVED_GAPS_NOT_EXACTLY_RECONCILED", result["blocking_reasons"])
 
     def test_all_prerequisites_only_reach_manual_review(self):
         result = evaluate_gate(valid_preflight(), valid_calendar(), 0.50)
