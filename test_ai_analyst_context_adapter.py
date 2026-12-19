@@ -12,6 +12,7 @@ def candles(count, step, start):
         stamp = start + step * index
         result.append({
             "time": stamp.isoformat().replace("+00:00", "Z"),
+            "is_closed": True,
             "open": 2600.0,
             "high": 2605.0,
             "low": 2595.0,
