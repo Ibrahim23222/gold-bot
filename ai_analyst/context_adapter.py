@@ -1,7 +1,7 @@
 """Read-only bridge from verified BiQuote candles to the isolated AI analyst."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from analysis_engine import analyze_gold
@@ -24,7 +24,7 @@ def _utc_iso(value: Any) -> str:
         raise InvalidMarketContext("invalid candle time") from exc
     if stamp.tzinfo is None or stamp.utcoffset() is None:
         raise InvalidMarketContext("candle time must include a timezone")
-    return stamp.astimezone().isoformat().replace("+00:00", "Z")
+    return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _convert_candles(candles: Any, timeframe: str, minimum: int) -> list[dict]:
