@@ -13,7 +13,8 @@ class SessionCoverageTests(unittest.TestCase):
         self.calendar = SessionCalendar(
             sessions=(WeeklySession(0, 0, 4, 1439),),
             maintenance=(UtcWindow(1, 120, 180),),
-            version="test-calendar-v1",\n            provider_guarantees_bar_each_interval=True,
+            version="test-calendar-v1",
+            provider_guarantees_bar_each_interval=True,
         )
 
     def bar(self, stamp):
