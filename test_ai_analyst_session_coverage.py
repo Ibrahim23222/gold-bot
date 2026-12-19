@@ -72,6 +72,13 @@ class SessionCoverageTests(unittest.TestCase):
                 [self.bar(stamp) for stamp in stamps], "M5", self.calendar
             )
 
+    def test_calendar_without_bar_emission_contract_is_rejected(self):
+        with self.assertRaisesRegex(CoverageError, "guarantee one candle"):
+            SessionCalendar(
+                sessions=(WeeklySession(0, 0, 4, 1439),),
+                version="unverified-bars-v1",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
