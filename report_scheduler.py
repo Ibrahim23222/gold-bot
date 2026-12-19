@@ -74,7 +74,7 @@ def schedule_completed_reports(*, now: Optional[datetime]=None,
         periods["daily"]=performance_reports.period_bounds("daily",instant-timedelta(days=1))
     # Saturday 00:10 Saudi time: anchor the weekly report to Friday so the
     # completed Sunday-Friday trading week is included, excluding Saturday.
-    if local.weekday()==5 and local_time>=time(0,10):
+    if local.weekday()==5 and local_time>=time(3,0):
         periods["weekly"]=performance_reports.period_bounds("weekly",instant-timedelta(days=1))
     if local.day==1 and local_time>=time(0,10):
         first_this_month=datetime(local.year,local.month,1,tzinfo=SAUDI)
