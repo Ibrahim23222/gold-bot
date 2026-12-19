@@ -178,6 +178,8 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
             return
         await query.answer()
         data=query.data or ""
+        import logging
+        logging.info("Owner console callback received: %s", data)
         try:
             for pending_key in (
                 "owner_console_trade_sent_id","owner_console_report_sent_id",
@@ -293,6 +295,8 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 return
             raise ValueError("إجراء غير معروف")
         except Exception as exc:
+            import logging
+            logging.exception("Owner console callback failed; callback_data=%s", data)
             await query.edit_message_text("تعذر تنفيذ العملية. راجع السجل التشغيلي الداخلي.")
 
     async def rejection_reason(update: Update,context: ContextTypes.DEFAULT_TYPE):
