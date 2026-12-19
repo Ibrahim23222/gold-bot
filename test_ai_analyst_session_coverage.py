@@ -29,7 +29,6 @@ class SessionCoverageTests(unittest.TestCase):
             datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc),
             datetime(2026, 12, 15, 3, 5, tzinfo=timezone.utc),
         ]
-        # The scheduled 02:00-03:00 Tuesday break is intentionally omitted.
         bars = [self.bar(stamp) for stamp in stamps]
         report = verify_timeframe_coverage(bars, "M5", self.calendar)
         self.assertTrue(report["complete"])
@@ -60,6 +59,16 @@ class SessionCoverageTests(unittest.TestCase):
         with self.assertRaises(CoverageError):
             verify_timeframe_coverage(
                 [self.bar(stamp), self.bar(stamp)], "M5", self.calendar
+            )
+
+    def test_misaligned_timeframe_timestamps_rejected(self):
+        stamps = [
+            datetime(2026, 12, 15, 10, 1, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 10, 6, tzinfo=timezone.utc),
+        ]
+        with self.assertRaisesRegex(CoverageError, "not aligned"):
+            verify_timeframe_coverage(
+                [self.bar(stamp) for stamp in stamps], "M5", self.calendar
             )
 
 
