@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Iterable
 
 
 class CoverageError(ValueError):
@@ -99,6 +98,7 @@ def verify_timeframe_coverage(
     if not isinstance(candles, list) or len(candles) < 2:
         raise CoverageError("at least two candles are required")
     stamps = []
+    interval = interval_minutes[timeframe]
     for candle in candles:
         raw = candle.get("timestamp_utc", candle.get("time")) if isinstance(candle, dict) else None
         if not isinstance(raw, str):
@@ -109,11 +109,18 @@ def verify_timeframe_coverage(
             raise CoverageError("invalid candle timestamp") from exc
         if stamp.tzinfo is None or stamp.utcoffset() is None:
             raise CoverageError("candle timestamp must include timezone")
-        stamps.append(stamp.astimezone(timezone.utc))
+        stamp = stamp.astimezone(timezone.utc)
+        if stamp.second or stamp.microsecond or stamp.minute % interval:
+            raise CoverageError("candle timestamp is not aligned to its timeframe")
+        if timeframe == "D1" and (stamp.hour != 0 or stamp.minute != 0):
+            raise CoverageError("D1 candle timestamp must be UTC midnight")
+        if timeframe == "H1" and stamp.minute != 0:
+            raise CoverageError("H1 candle timestamp must be on the hour")
+        stamps.append(stamp)
     if stamps != sorted(set(stamps)):
         raise CoverageError("candle timestamps must be unique and increasing")
 
-    step = timedelta(minutes=interval_minutes[timeframe])
+    step = timedelta(minutes=interval)
     expected = []
     cursor = stamps[0]
     last = stamps[-1]
