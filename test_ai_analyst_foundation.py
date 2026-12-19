@@ -121,6 +121,19 @@ class TestAIAnalystFoundation(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_closed_timeframe(payload, interval="1d", minimum=1)
 
+    def test_five_minute_candle_alignment_allows_non_hour_boundary(self):
+        payload = {
+            "symbol": "XAUUSD", "interval": "5m",
+            "bars": [
+                {"openTime": f"2026-12-18T12:{minute:02d}:00Z",
+                 "open": 2600, "high": 2610, "low": 2590, "close": 2605,
+                 "isOpen": False}
+                for minute in (5, 10, 15, 20, 25, 30, 35, 40, 45, 50)
+            ],
+        }
+        candles = parse_closed_timeframe(payload, interval="5m", minimum=10)
+        self.assertEqual(len(candles), 10)
+
 
 if __name__ == "__main__":
     unittest.main()
