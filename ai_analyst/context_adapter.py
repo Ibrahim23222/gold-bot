@@ -114,6 +114,23 @@ def build_analyst_context(
     m1 = _convert_candles(
         m1_candles, "M1", 200, as_of=as_of,
     )
+    required_coverage = {"D1", "H1", "M15", "M5", "M1"}
+    reports = coverage_report.get("timeframes") if isinstance(coverage_report, dict) else None
+    quality_approved = (
+        isinstance(reports, dict)
+        and set(reports) == required_coverage
+        and coverage_report.get("complete") is True
+        and coverage_report.get("gaps_detected") is False
+        and all(
+            isinstance(reports[name], dict)
+            and reports[name].get("complete") is True
+            and reports[name].get("gaps_detected") is False
+            for name in required_coverage
+        )
+    )
+    if not quality_approved:
+        raise InvalidMarketContext("session-aware coverage report is missing or incomplete")
+
     mtf = {
         name: [
             {key: candle[key] for key in ("open", "high", "low", "close")}
@@ -135,22 +152,6 @@ def build_analyst_context(
     if not isinstance(smc_ict, dict):
         raise InvalidMarketContext("deterministic SMC/ICT diagnostics are unavailable")
 
-    required_coverage = {"D1", "H1", "M15", "M5", "M1"}
-    reports = coverage_report.get("timeframes") if isinstance(coverage_report, dict) else None
-    quality_approved = (
-        isinstance(reports, dict)
-        and set(reports) == required_coverage
-        and coverage_report.get("complete") is True
-        and coverage_report.get("gaps_detected") is False
-        and all(
-            isinstance(reports[name], dict)
-            and reports[name].get("complete") is True
-            and reports[name].get("gaps_detected") is False
-            for name in required_coverage
-        )
-    )
-    if not quality_approved:
-        raise InvalidMarketContext("session-aware coverage report is missing or incomplete")
     context = {
         "symbol": "XAUUSD",
         "as_of_utc": as_of.isoformat().replace("+00:00", "Z"),
