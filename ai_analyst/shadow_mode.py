@@ -46,3 +46,50 @@ async def run_shadow_assessment(
     if recorder is not None:
         recorder(record)
     return record
+
+
+async def run_biquote_shadow_assessment(
+    market_context: dict[str, Any],
+    *,
+    analyzer: Callable[[dict], Awaitable[Any]] = analyze_market,
+    recorder: Callable[[dict], None] | None = None,
+    status_fetcher: Callable[[], dict] | None = None,
+) -> dict:
+    """Gate Shadow Mode on a fresh, open BiQuote quote; failures never call AI."""
+    from biquote_market_status import fetch_market_status
+
+    fetch_status = status_fetcher or fetch_market_status
+    try:
+        market_status = fetch_status()
+        if not isinstance(market_status, dict) or market_status.get("analysis_eligible") is not True:
+            reason = (
+                market_status.get("reason", "INVALID_MARKET_STATUS")
+                if isinstance(market_status, dict) else "INVALID_MARKET_STATUS"
+            )
+            record = {
+                "mode": "SHADOW",
+                "status": "SHADOW_BLOCKED",
+                "direction": "WAIT",
+                "reason": reason,
+                "market_status": market_status if isinstance(market_status, dict) else None,
+                "published": False,
+                "trade_execution": False,
+            }
+        else:
+            record = await run_shadow_assessment(
+                market_context, analyzer=analyzer, recorder=None,
+            )
+            record["market_status"] = market_status
+    except Exception as exc:
+        record = {
+            "mode": "SHADOW",
+            "status": "SHADOW_BLOCKED",
+            "direction": "WAIT",
+            "reason": "MARKET_STATUS_UNAVAILABLE",
+            "error_type": type(exc).__name__,
+            "published": False,
+            "trade_execution": False,
+        }
+    if recorder is not None:
+        recorder(record)
+    return record
