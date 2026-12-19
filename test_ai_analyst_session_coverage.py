@@ -26,7 +26,6 @@ class SessionCoverageTests(unittest.TestCase):
     def test_expected_maintenance_break_is_not_a_gap(self):
         stamps = [
             datetime(2026, 12, 15, 1, 55, tzinfo=timezone.utc),
-            datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
             datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc),
             datetime(2026, 12, 15, 3, 5, tzinfo=timezone.utc),
         ]
