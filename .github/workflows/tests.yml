@@ -1,4 +1,4 @@
-name: Python tests # report-corrections regression run
+name: Python tests # AI adapter closed-candle provenance regression run
 
 permissions:
   contents: read
