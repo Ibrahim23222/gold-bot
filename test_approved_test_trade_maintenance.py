@@ -33,10 +33,17 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
         self.state_path = str(Path(self.tmp.name) / "state.json")
         self.marker_path = self.state_path + ".persistence_failed"
         self.trade = {
-            "ledger_trade_id": 1,
-            "entry_delivery_status": "pending",
-            "message_ids": {},
-            "entry": 2001.0,
+            "ledger_trade_id": 9,
+            "direction": "BUY",
+            "entry_delivery_status": "completed",
+            "message_ids": {"-1005671788645": 44},
+            "entry": 3632.38,
+            "entry_zone": [3631.81, 3632.94],
+            "next_target": 1,
+            "protection_stage": 1,
+            "current_stop": 3632.38,
+            "stop_loss": 3622.38,
+            "targets": [3642.38, 3647.38, 3652.38],
         }
         self.raw_state = {
             "active_trade": dict(self.trade),
@@ -46,7 +53,12 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
         }
         Path(self.state_path).write_text(json.dumps(self.raw_state), encoding="utf-8")
         self.write_marker()
-        self.ledger = {"status": "open", "reference_entry": 2001.0}
+        self.ledger = {
+            "status": "open", "direction": "BUY",
+            "entry_low": 3631.81, "entry_high": 3632.94,
+            "reference_entry": 3632.38, "stop_loss": 3622.38,
+            "tp1": 3642.38, "tp2": 3647.38, "tp3": 3652.38,
+        }
         self.close_calls = []
         self.active_preview = {
             "active_trade": dict(self.trade),
@@ -76,7 +88,8 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
             "CHANNEL_MODE": "test",
             "inspect_state_file": self.inspect,
             "bot_performance_bridge": SimpleNamespace(
-                trade_status=lambda trade_id: dict(self.ledger) if trade_id == 1 else None
+                trade_status=lambda trade_id: dict(self.ledger) if trade_id == 9 else None,
+                assert_active_trade_reconciles=lambda active_trade: None,
             ),
             "trade_ledger": SimpleNamespace(close_trade=close_trade),
             "atomic_write_json": atomic_write_json,
@@ -103,7 +116,7 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
             "status": "cancelled_maintenance",
             "final_outcome": "CANCELLED_MAINTENANCE",
             "points": 0,
-            "close_price": 2001.0,
+            "close_price": 3632.38,
             "close_reason": "MAINTENANCE_CANCELLED",
         })
 
@@ -112,10 +125,10 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
 
         self.assertEqual(len(self.close_calls), 1)
         self.assertEqual(self.close_calls[0], {
-            "trade_id": 1,
+            "trade_id": 9,
             "outcome": "CANCELLED_MAINTENANCE",
             "points": 0,
-            "close_price": 2001.0,
+            "close_price": 3632.38,
             "close_reason": "MAINTENANCE_CANCELLED",
         })
         saved = json.loads(Path(self.state_path).read_text(encoding="utf-8"))
@@ -147,14 +160,14 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
         self.inspect.side_effect = [
             {"active_trade": dict(self.trade), "source_sha256": "0" * 64}
         ]
-        with self.assertRaisesRegex(RuntimeError, "fingerprint differs"):
+        with self.assertRaisesRegex(RuntimeError, "not the owner-approved trade #9"):
             self.recover()
         self.assertTrue(Path(self.marker_path).exists())
         self.assertEqual(self.close_calls, [])
 
     def test_mismatched_ledger_entry_is_rejected(self):
-        self.ledger["reference_entry"] = 2002.0
-        with self.assertRaisesRegex(RuntimeError, "no longer matches"):
+        self.ledger["reference_entry"] = 3633.0
+        with self.assertRaisesRegex(RuntimeError, "field reference_entry differs"):
             self.recover()
         self.assertTrue(Path(self.marker_path).exists())
         self.assertEqual(self.close_calls, [])
@@ -212,7 +225,7 @@ class ApprovedTestTradeMaintenanceRecoveryTests(unittest.TestCase):
     def test_mismatched_prior_cancellation_is_rejected(self):
         self.set_ledger_cancelled()
         self.ledger["close_reason"] = "STOP_LOSS"
-        with self.assertRaisesRegex(RuntimeError, "prior ledger cancellation"):
+        with self.assertRaisesRegex(RuntimeError, "prior cancellation of trade #9"):
             self.recover()
         self.assertTrue(Path(self.marker_path).exists())
         self.assertEqual(self.close_calls, [])
