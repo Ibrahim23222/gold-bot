@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from ai_analyst.shadow_mode import run_shadow_assessment
+from ai_analyst.schemas import AnalystDecision
 
 
 def context():
@@ -20,10 +21,12 @@ def context():
 
 class ShadowModeTests(unittest.IsolatedAsyncioTestCase):
     async def test_shadow_records_decision_without_publish_or_execution(self):
-        decision = type("Decision", (), {
-            "direction": "BUY", "missing_data": [],
-            "timeframe_alignment": "ALIGNED",
-        })()
+        decision = AnalystDecision(
+            direction="BUY", confidence=72.0, market_bias="BULLISH",
+            setup_name="SMC confirmation", timeframe_alignment="ALIGNED",
+            evidence=("H1 bullish structure",), risks=("Volatility",),
+            missing_data=(), rationale="Test-only advisory proposal",
+        )
         analyzer = AsyncMock(return_value=decision)
         records = []
         result = await run_shadow_assessment(context(), analyzer=analyzer, recorder=records.append)
