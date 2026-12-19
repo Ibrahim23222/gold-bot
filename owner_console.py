@@ -47,6 +47,13 @@ def _is_owner(update: Any, owner_telegram_id: int) -> bool:
                 and user.id==owner_telegram_id)
 
 
+def _apply_ai_mode_request(update: Any, owner_id: int, requested_mode: str):
+    """Allow only the configured owner in a private chat to change AI mode."""
+    if not _is_owner(update, owner_id):
+        raise PermissionError("Owner-only AI mode control.")
+    return ai_mode_controller.set_mode(requested_mode)
+
+
 def _dashboard_text(owner_id: int) -> str:
     data=admin_panel.dashboard_summary(owner_id)
     return (
@@ -210,7 +217,7 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 context.user_data.pop(pending_key,None)
             if data.startswith("ai:mode:"):
                 requested_mode = data.split(":", 2)[2]
-                snapshot = ai_mode_controller.set_mode(requested_mode)
+                snapshot = _apply_ai_mode_request(update, owner_telegram_id, requested_mode)
                 text, markup = _console_view(owner_telegram_id)
                 mode_names = {
                     AIMode.OFF: "تم إيقاف وحدة تحكم AI",
