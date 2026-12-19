@@ -41,11 +41,11 @@ class ReportSchedulerTests(unittest.TestCase):
     def test_schedule_completed_reports_is_idempotent(self):
         first=report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
         second=report_scheduler.schedule_completed_reports(now=self.now,db_path=self.db)
-        self.assertEqual(first,6)
+        self.assertEqual(first,4)
         self.assertEqual(second,0)
         with admin_database.connect(self.db) as conn:
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_reports").fetchone()[0],6)
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_report_deliveries").fetchone()[0],6)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_reports").fetchone()[0],4)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM performance_report_deliveries").fetchone()[0],4)
 
 
     def test_schedule_waits_for_defined_saudi_times(self):
@@ -56,14 +56,14 @@ class ReportSchedulerTests(unittest.TestCase):
         self.assertEqual(report_scheduler.schedule_completed_reports(
             now=daily_due,db_path=self.db),2)
 
-    def test_weekly_report_is_scheduled_saturday_at_0010_for_completed_sunday_friday_week(self):
-        before=datetime(2026,11,7,0,9,tzinfo=report_scheduler.SAUDI)
-        # Before 00:10, neither daily nor weekly reports are due.
+    def test_weekly_report_is_scheduled_saturday_at_0300_for_completed_sunday_friday_week(self):
+        before=datetime(2026,11,7,2,59,tzinfo=report_scheduler.SAUDI)
+        # Daily reports are due, but the weekly report waits until 03:00.
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=before,db_path=self.db),0)
-        due=datetime(2026,11,7,0,10,tzinfo=report_scheduler.SAUDI)
+            now=before,db_path=self.db),2)
+        due=datetime(2026,11,7,3,0,tzinfo=report_scheduler.SAUDI)
         self.assertEqual(report_scheduler.schedule_completed_reports(
-            now=due,db_path=self.db),4)
+            now=due,db_path=self.db),2)
         with admin_database.connect(self.db) as conn:
             row=conn.execute("SELECT period_start_utc,period_end_utc FROM performance_reports WHERE period_type='weekly' LIMIT 1").fetchone()
         start=datetime.fromisoformat(row["period_start_utc"]).astimezone(report_scheduler.SAUDI)
