@@ -35,3 +35,19 @@ BiQuote's OHLC candles are built from received ticks. Its documentation says a c
 The generic `SessionCalendar` verifier now refuses to certify coverage unless the provider explicitly guarantees one emitted candle for every scheduled interval. This condition is intended for providers with that documented contract; it is not satisfied by the documented BiQuote candle behavior. The AI context adapter also checks that all timeframe reports carry one non-empty calendar version and internally consistent expected/observed counts.
 
 Result: BiQuote candle data remains ineligible for a "complete history" attestation until the provider exposes a documented completeness mechanism or a separate independently verifiable data-quality signal. The system must remain blocked rather than interpreting no-tick intervals as missing data or assuming they are valid.
+
+
+## Additional provider-contract findings (2026-12-19)
+
+The current public API documentation adds two important details:
+- A candle is created only for a window in which quotes arrived. A candle closes on the first tick of the next window; a quiet window with no ticks produces no candle.
+- If BiQuote misses quotes, it may backfill the affected bars when the upstream source can replay them. Such bars carry `backfilled: true`. BiQuote warns that a backfilled bar may use bid or last-trade prices rather than mid prices and can differ from a live bar by about half a spread. If the source cannot replay the interval, the gap remains.
+- The SignalR documentation says unchanged prices do not emit a tick event, updates can be sampled, there are no sequence numbers, and older updates can be dropped under load. Reconnection requires resubscription and short-gap recovery from tick history.
+
+These fields improve diagnostics but do not establish complete coverage: absence of a candle can still mean no quote, and an unreplayed outage can remain indistinguishable from a quiet interval. A backfilled marker also means the price basis may differ from the normal mid-price candles. Any future adapter must preserve this provenance and must not silently treat backfilled and live bars as identical evidence.
+
+The Terms of Use (last updated 30 September 2026) state that the free service has no SLA, no uptime or completeness warranty, and may change or discontinue sources/endpoints without notice. They direct production users needing contractual guarantees, dedicated support, or change notifications to support@biquote.io to discuss a separate written agreement. A support reply alone does not amend the terms; the terms say changes require a separate written agreement signed by both parties.
+
+## Updated decision
+
+BiQuote remains blocked for complete-history attestation. The next external evidence request should ask for a written, versioned completeness contract covering: candle emission or explicit no-quote markers, replay/backfill guarantees and price basis, tick sequencing/drop recovery, XAUUSD session schedule including DST/holidays, and production SLA/change notices. Do not enable the provider-guarantee flag based on an informal reply or on observed data alone.
