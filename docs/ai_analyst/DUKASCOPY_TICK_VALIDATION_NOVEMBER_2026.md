@@ -44,3 +44,14 @@ All seven sampled dates matched exactly under this method.
 - Matching ticks do not establish the official XAUUSD trading-session calendar, holiday schedule, or completeness outside the sampled dates.
 - The result does not by itself authorize Shadow Mode, live signal publication, or production integration.
 - No live bot code, `main` application code, or FadeHost deployment was changed by this validation.
+
+## Session-calendar verification status
+
+Dukascopy's public general-features page states that XAU/USD has a regular winter daily break from 22:00 to 23:00 GMT and that, on US national holidays, the instrument is not tradable from 18:00 to 22:00 GMT. Dukascopy's Trading Breaks Calendar describes special holiday schedules in GMT and notes that displayed holiday hours are not guaranteed. Its 24 November 2026 notice specifically directs clients to that calendar for the 26–27 November Thanksgiving closures.
+
+References:
+- https://www.dukascopy.com/swiss/english/forex/forex-trading-accounts/link/
+- https://www.dukascopy.com/swiss/english/marketwatch/trading-breaks-calendar/
+- https://www.dukascopy.com/swiss/english/about/ournews/
+
+The public page exposed the calendar shell but not the historical instrument-level rows in the accessible page content. Therefore the general hours above are useful context only; they are **not** a verified historical XAUUSD calendar for November 2026. Do not convert them into a `calendar_version`, mark coverage complete, or infer that every observed data gap is a scheduled closure. The next required evidence is an archived, date-specific XAUUSD schedule from Dukascopy support or an accessible historical calendar export.
