@@ -512,6 +512,7 @@ def load_historical_candles():
 
         historical.append({
             "time": candle_time.isoformat(),
+            "is_closed": True,
             **values,
         })
 
