@@ -8,6 +8,33 @@ from pathlib import Path
 from typing import Any
 
 
+def _gaps_reconciled(preflight: dict[str, Any], calendar: dict[str, Any]) -> bool:
+    observed = preflight.get("observed_minute_gaps")
+    reconciliations = calendar.get("gap_reconciliation")
+    if not isinstance(observed, list) or not isinstance(reconciliations, list):
+        return False
+    expected_pairs = set()
+    for gap in observed:
+        if not isinstance(gap, dict):
+            return False
+        after, before = gap.get("after_utc"), gap.get("before_utc")
+        if not isinstance(after, str) or not isinstance(before, str):
+            return False
+        expected_pairs.add((after, before))
+    actual_pairs = set()
+    allowed = {"scheduled_daily_break", "weekend_closure", "holiday_closure", "special_trading_hours"}
+    for item in reconciliations:
+        if not isinstance(item, dict):
+            return False
+        pair = (item.get("after_utc"), item.get("before_utc"))
+        if pair in actual_pairs or item.get("classification") not in allowed:
+            return False
+        if not isinstance(item.get("official_source_reference"), str) or not item["official_source_reference"].strip():
+            return False
+        actual_pairs.add(pair)
+    return actual_pairs == expected_pairs
+
+
 def evaluate_gate(preflight: dict[str, Any], calendar: dict[str, Any] | None,
                   max_spread_usd: float | None) -> dict[str, Any]:
     reasons: list[str] = []
@@ -48,8 +75,8 @@ def evaluate_gate(preflight: dict[str, Any], calendar: dict[str, Any] | None,
             reasons.append("CALENDAR_SOURCE_REFERENCE_MISSING")
         if calendar.get("coverage_complete") is not True:
             reasons.append("CALENDAR_COVERAGE_INCOMPLETE")
-        if calendar.get("unexplained_gaps") != 0:
-            reasons.append("UNEXPLAINED_DATA_GAPS_REMAIN")
+        if not _gaps_reconciled(preflight, calendar):
+            reasons.append("OBSERVED_GAPS_NOT_EXACTLY_RECONCILED")
 
     return {
         "report_type": "HISTORICAL_SHADOW_REPLAY_GATE",
@@ -59,6 +86,11 @@ def evaluate_gate(preflight: dict[str, Any], calendar: dict[str, Any] | None,
         "configured_spread_limit_usd": max_spread_usd,
         "spread_limit_passed": spread_passed,
         "calendar_attestation_received": isinstance(calendar, dict),
+        "observed_gap_count": len(preflight.get("observed_minute_gaps", []))
+            if isinstance(preflight.get("observed_minute_gaps"), list) else None,
+        "gap_reconciliation_passed": (
+            _gaps_reconciled(preflight, calendar) if isinstance(calendar, dict) else False
+        ),
         "ai_invoked": False, "signals_published": False, "trade_execution": False,
         "next_step": ("Manual review only; this gate does not start replay or invoke the AI."
                       if not reasons else
