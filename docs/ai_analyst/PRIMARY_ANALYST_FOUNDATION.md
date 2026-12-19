@@ -15,8 +15,18 @@ subscription/payment systems.
 - `biquote_timeframes.py`: retrieves validated closed candles from BiQuote
   for D1, H1, M15, and M5. D1 uses the documented `1d` interval and up to
   500 rolling bars; unfinished candles are excluded.
+- `ai_analyst/context_adapter.py`: converts the existing deterministic
+  engine/SMC-ICT output into the analyst context and excludes entry, SL, and TP.
+- `ai_analyst/session_coverage.py`: compares expected candle timestamps with
+  configured UTC trading sessions, daily breaks, and holidays across M1/D1/H1/
+  M15/M5. The calendar is deliberately not hard-coded; it must come from the
+  exact feed/instrument specification and include DST/holiday updates.
 - `ai_analyst/market_context.py`: validates XAUUSD snapshots across D1, H1,
-  M15, and M5; requires closed candles and explicit source-quality approval.
+  M15, and M5; requires closed candles and an all-timeframe session-coverage
+  report before the adapter can approve source quality.
+- `ai_analyst/shadow_mode.py`: runs one advisory analysis and records the
+  assessment with explicit `published=false` and `trade_execution=false`;
+  it has no Telegram or broker interface.
 - `ai_analyst/prompts.py`: versioned analyst instructions.
 - `ai_analyst/schemas.py`: strict output contract and validation.
 - `ai_analyst/agent.py`: optional OpenAI Agents SDK adapter; no tools exposed.
@@ -24,8 +34,13 @@ subscription/payment systems.
 - `ai_analyst/cost_tracker.py`: token usage record; intentionally does not
   assume model pricing.
 
-The foundation is not connected to the live market feed, current analysis
-pipeline, Telegram, trade lifecycle, or FadeHost. No API key or model name is
+The foundation is not connected to Telegram, trade lifecycle, or FadeHost.
+The session-coverage engine is implemented and unit-tested against synthetic
+session calendars, but a provider-authoritative BiQuote XAUUSD calendar (weekly
+open/close, daily breaks, DST transitions, and dated holidays) has not yet
+been configured. Until that calendar is supplied, coverage must fail closed.
+Shadow Mode is implemented and tested with a stub analyst; a real model/API
+shadow run has not yet been performed. No API key or model name is
 stored in source control. The SDK dependency is optional in
 `requirements-ai.txt`, not the base production requirements.
 
@@ -38,13 +53,14 @@ Conflicting timeframes require review.
 
 ## Next stages
 
-1. Add deterministic adapters from the existing analysis engine and SMC/ICT
-   diagnostics into this input contract, without changing their rules.
-2. Add historical replay fixtures with point-in-time data and no look-ahead.
-3. Evaluate decisions against a labelled historical sample; measure coverage,
+1. Obtain and version the authoritative BiQuote XAUUSD session calendar,
+   including seasonal DST transitions and dated market holidays.
+2. Connect the isolated shadow runner to verified snapshots on the development
+   branch only; record proposals and failures without publishing or trading.
+3. Add historical replay fixtures with point-in-time data and no look-ahead.
+4. Evaluate decisions against a labelled historical sample; measure coverage,
    precision by setup, false positives, drawdown impact, latency, and token use.
-4. Add a separate deterministic risk validator and explicit approval policy.
-5. Only after passing agreed tests, run shadow mode on the development branch.
+5. Add a separate deterministic risk validator and explicit approval policy.
 6. Any production integration requires a separate explicit owner approval.
 
 ## Safety constraints
