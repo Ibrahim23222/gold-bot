@@ -65,7 +65,11 @@ def _console_view(owner_id: int):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
     text=_dashboard_text(owner_id)
-    keyboard=[[InlineKeyboardButton("تحديث",callback_data="owner:refresh")], [InlineKeyboardButton("المشتركون",callback_data="users:list:0"), InlineKeyboardButton("الاشتراكات",callback_data="subs:list:0")]]
+    keyboard=[
+        [InlineKeyboardButton("💳 المدفوعات",callback_data="pay:list:0"),InlineKeyboardButton("👥 المشتركون",callback_data="users:list:0")],
+        [InlineKeyboardButton("📅 الاشتراكات",callback_data="subs:list:0"),InlineKeyboardButton("📊 الإحصائيات",callback_data="stats:show:0")],
+        [InlineKeyboardButton("🔄 تحديث",callback_data="owner:refresh")]
+    ]
     payments=admin_panel.list_payment_requests(
         owner_id,status="verified_waiting_owner",limit=5)
     if payments:
@@ -205,13 +209,76 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                     label=("@" + user["username"]) if user.get("username") else "بدون اسم مستخدم"
                     status="محظور" if user["is_blocked"] else "متاح"
                     lines.append(f"\n{user['telegram_id']} | {label} | {status}")
+                keyboard=[]
+                for user in users:
+                    action="إلغاء الحظر" if user["is_blocked"] else "حظر"
+                    keyboard.append([InlineKeyboardButton(f"{action} {user['telegram_id']}",callback_data=f"user:toggle:{user['telegram_id']}")])
                 if not users:
                     lines.append("\nلا توجد حسابات مسجلة.")
-                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-                await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("رجوع",callback_data="owner:refresh")]]))
+                keyboard.append([InlineKeyboardButton("رجوع",callback_data="owner:refresh")])
+                await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(keyboard))
+                return
+            if data=="stats:show:0":
+                summary=admin_panel.dashboard_summary(owner_telegram_id)
+                lines=[
+                    "إحصائيات GOLD AI ELITE",
+                    f"إجمالي المستخدمين: {summary['users_total']}",
+                    f"المحظورون: {summary['users_blocked']}",
+                    f"طلبات الدفع المفتوحة: {summary['pending_payments']}",
+                    f"المدفوعات المؤكدة: {summary['confirmed_payments']}",
+                    f"اشتراكات VIP النشطة: {summary['active_subscriptions']}",
+                    f"اشتراكات مجدولة: {summary['scheduled_subscriptions']}",
+                    f"اشتراكات منتهية: {summary['expired_subscriptions']}",
+                    f"اشتراكات ملغاة: {summary['cancelled_subscriptions']}",
+                ]
+                await query.edit_message_text("\n".join(lines),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("رجوع",callback_data="owner:refresh")]]))
+                return
+            if data=="pay:list:0":
+                requests=admin_panel.list_payment_requests(owner_telegram_id,limit=20)
+                lines=["طلبات الدفع — آخر 20 طلباً"]
+                keyboard=[]
+                for item in requests:
+                    lines.append(f"\nطلب #{item['id']} | حساب {item['telegram_id']} | {item['package_code']} | {item['expected_amount_usdt']} USDT | الحالة: {item['status']}")
+                    if item["status"]=="verified_waiting_owner":
+                        keyboard.append([InlineKeyboardButton(f"تأكيد #{item['id']}",callback_data=f"pay:confirm:{item['id']}"),InlineKeyboardButton(f"رفض #{item['id']}",callback_data=f"pay:reject:{item['id']}")])
+                if not requests:
+                    lines.append("\nلا توجد طلبات دفع.")
+                keyboard.append([InlineKeyboardButton("رجوع",callback_data="owner:refresh")])
+                await query.edit_message_text("\n".join(lines),reply_markup=InlineKeyboardMarkup(keyboard))
                 return
             if data=="subs:list:0":
-                subs=admin_panel.list_subscriptions(owner_telegram_id,status="active",limit=15)
+                keyboard=[
+                    [InlineKeyboardButton("النشطة",callback_data="subs:status:active"),InlineKeyboardButton("المجدولة",callback_data="subs:status:scheduled")],
+                    [InlineKeyboardButton("المنتهية",callback_data="subs:status:expired"),InlineKeyboardButton("الملغاة",callback_data="subs:status:cancelled")],
+                    [InlineKeyboardButton("رجوع",callback_data="owner:refresh")]
+                ]
+                await query.edit_message_text("إدارة الاشتراكات — اختر الحالة:",reply_markup=InlineKeyboardMarkup(keyboard))
+                return
+            if data.startswith("subs:status:"):
+                selected=data.rsplit(":",1)[1]
+                if selected not in {"active","scheduled","expired","cancelled"}:
+                    raise ValueError("Invalid subscription status")
+                all_subs=admin_panel.list_subscriptions(owner_telegram_id,limit=100)
+                now=datetime.now(timezone.utc)
+                def parsed(value):
+                    return datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(timezone.utc)
+                if selected=="scheduled":
+                    subs=[item for item in all_subs if item["status"]=="active" and parsed(item["starts_at_utc"])>now]
+                elif selected=="active":
+                    subs=[item for item in all_subs if item["status"]=="active" and parsed(item["starts_at_utc"])<=now and parsed(item["ends_at_utc"])>now]
+                else:
+                    subs=[item for item in all_subs if item["status"]==selected]
+                lines=[f"الاشتراكات — {selected} — آخر 15"]
+                keyboard=[]
+                for sub in subs[:15]:
+                    lines.append(f"\nاشتراك #{sub['id']} | حساب {sub['telegram_id']} | {sub['package_code']} | ينتهي {sub['ends_at_utc']}")
+                    if selected in {"active","expired"}:
+                        keyboard.append([InlineKeyboardButton(f"تمديد #{sub['id']}",callback_data=f"sub:extend:{sub['id']}"),InlineKeyboardButton(f"إلغاء #{sub['id']}",callback_data=f"sub:cancel:{sub['id']}")])
+                if not subs:
+                    lines.append("\nلا توجد اشتراكات في هذه الحالة.")
+                keyboard.append([InlineKeyboardButton("رجوع للاشتراكات",callback_data="subs:list:0"),InlineKeyboardButton("الرئيسية",callback_data="owner:refresh")])
+                await query.edit_message_text("\n".join(lines),reply_markup=InlineKeyboardMarkup(keyboard))
+                return
                 lines=["الاشتراكات النشطة والمجدولة — آخر 15 اشتراكاً"]
                 keyboard=[]
                 for sub in subs:
@@ -223,6 +290,16 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 await query.edit_message_text("\n".join(lines),reply_markup=InlineKeyboardMarkup(keyboard))
                 return
             parts=data.split(":")
+            if len(parts)==3 and parts[0]=="user" and parts[1]=="toggle":
+                target_user=int(parts[2])
+                record=next((u for u in admin_panel.list_users(owner_telegram_id,limit=500) if int(u["telegram_id"])==target_user),None)
+                if record is None:
+                    raise ValueError("User not found")
+                new_blocked=not bool(record["is_blocked"])
+                admin_panel.set_user_blocked(owner_telegram_id,target_user,new_blocked)
+                status_text="تم حظر الحساب" if new_blocked else "تم رفع الحظر عن الحساب"
+                await query.edit_message_text(f"{status_text} {target_user}.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("رجوع للمشتركين",callback_data="users:list:0")],[InlineKeyboardButton("الرئيسية",callback_data="owner:refresh")]]))
+                return
             if len(parts)!=3:
                 raise ValueError("طلب غير صالح")
             kind,decision,raw_id=parts
