@@ -74,7 +74,61 @@ def register_ai_mode_controls(application: Any) -> bool:
             reply_markup=_keyboard(),
         )
 
+    async def show_shadow_report(update, context):
+        if not _is_authorized(update, owner_id):
+            return
+        from .shadow_store import get_latest_shadow_event
+        mode = ai_mode_controller.get_mode().value
+        await update.effective_message.reply_text(
+            _format_shadow_report(get_latest_shadow_event(), mode)
+        )
+
     from telegram.ext import CallbackQueryHandler, CommandHandler
     application.add_handler(CommandHandler("ai", show_modes))
+    application.add_handler(CommandHandler("ai_shadow", show_shadow_report))
     application.add_handler(CallbackQueryHandler(change_mode, pattern=r"^ai:runtime:(OFF|SHADOW|PRIMARY)$"))
     return True
+
+
+def _format_shadow_report(event: dict[str, Any] | None, mode: str) -> str:
+    if event is None:
+        return (
+            "تقرير SHADOW\n"
+            f"الوضع الحالي: {mode}\n"
+            "لا توجد تحليلات مسجلة حتى الآن."
+        )
+    decision = event.get("decision")
+    if not isinstance(decision, dict):
+        decision = {}
+    lines = [
+        "GOLD AI ELITE — تقرير SHADOW",
+        f"الوضع الحالي: {mode}",
+        f"الحالة: {event.get('status', 'غير معروف')}",
+        f"قرار AI: {event.get('direction', 'WAIT')}",
+        f"السبب: {event.get('reason', 'غير متاح')}",
+        f"قرار المحرك الفني: {event.get('deterministic_signal', 'غير مسجل')}",
+    ]
+    as_of = event.get("as_of_utc")
+    if as_of:
+        lines.append(f"وقت التحليل UTC: {as_of}")
+    market_status = event.get("market_status")
+    if isinstance(market_status, dict) and market_status.get("spread") is not None:
+        lines.append(f"السبريد الحالي: {market_status['spread']} USD")
+    if decision:
+        lines.extend([
+            f"اتجاه السوق: {decision.get('market_bias', 'غير متاح')}",
+            f"توافق الأطر: {decision.get('timeframe_alignment', 'غير متاح')}",
+            f"نوع النموذج: {decision.get('setup_name', 'غير متاح')}",
+            f"الثقة الوصفية: {decision.get('confidence', 'غير متاح')}%",
+            f"التفسير: {decision.get('rationale', 'غير متاح')}",
+        ])
+        for key, label in (("evidence", "الأدلة"), ("risks", "المخاطر"), ("missing_data", "البيانات الناقصة")):
+            values = decision.get(key)
+            if isinstance(values, (list, tuple)) and values:
+                lines.append(label + ":")
+                lines.extend(f"• {value}" for value in values[:5])
+    else:
+        lines.append("لم يُنفذ تحليل AI؛ بوابة البيانات منعت التشغيل أو لم تتوفر نتيجة.")
+    lines.append("مستويات دخول/وقف/أهداف AI: غير متاحة في مخرجات المحلل الحالية.")
+    lines.append("هذا تقرير مراقبة فقط؛ لا ينشر إشارات ولا ينفذ صفقات.")
+    return "\n".join(lines)
