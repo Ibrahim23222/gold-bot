@@ -265,7 +265,7 @@ def log_read_only_persistence_diagnostics():
 
 
 def recover_approved_test_trade_maintenance():
-    """One-time, tightly scoped recovery for the owner-approved TEST trade #1."""
+    """One-time owner-approved cancellation of the exact TEST trade #9."""
     marker_path = STATE_FILE + ".persistence_failed"
     if not os.path.lexists(marker_path):
         return
@@ -276,6 +276,14 @@ def recover_approved_test_trade_maintenance():
         info = os.lstat(path)
         if not stat.S_ISREG(info.st_mode):
             raise RuntimeError(f"Maintenance recovery blocked: {label} is not a regular file.")
+
+    def close_value_matches(actual, expected):
+        try:
+            return math.isclose(
+                float(actual), float(expected), rel_tol=0.0, abs_tol=1e-8
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
 
     require_regular_file(STATE_FILE, "state")
     require_regular_file(marker_path, "failure marker")
@@ -290,68 +298,116 @@ def recover_approved_test_trade_maintenance():
     preview = inspect_state_file(STATE_FILE)
     with open(STATE_FILE, "rb") as stream:
         raw_state = json.loads(stream.read().decode("utf-8"))
-    ledger_row = bot_performance_bridge.trade_status(1)
+    if not isinstance(raw_state, dict):
+        raise RuntimeError("Maintenance recovery blocked: state payload is invalid.")
+
+    trade_id = 9
+    ledger_row = bot_performance_bridge.trade_status(trade_id)
     if ledger_row is None:
-        raise RuntimeError("Maintenance recovery blocked: TEST trade #1 is missing from ledger.")
+        raise RuntimeError("Maintenance recovery blocked: TEST trade #9 is missing from ledger.")
 
-    if preview["active_trade"] is not None:
-        if preview["source_sha256"] != "f15e5dc6190c8493cedeeb97a8f670d82c78b5ec272868adcbc4e463aa72d550":
-            raise RuntimeError("Maintenance recovery blocked: state fingerprint differs from the approved diagnostic.")
-        trade = preview["active_trade"]
+    expected = {
+        "direction": "BUY",
+        "entry": 3632.38,
+        "entry_low": 3631.81,
+        "entry_high": 3632.94,
+        "stop_loss": 3622.38,
+        "tp1": 3642.38,
+        "tp2": 3647.38,
+        "tp3": 3652.38,
+    }
+
+    trade = preview["active_trade"]
+    if trade is not None:
         if (
-            trade.get("ledger_trade_id") != 1
-            or trade.get("entry_delivery_status") != "pending"
-            or trade.get("message_ids") != {}
-            or not math.isclose(float(ledger_row.get("reference_entry") or 0),
-                                float(trade.get("entry") or 0), rel_tol=0.0, abs_tol=1e-8)
+            trade.get("ledger_trade_id") != trade_id
+            or trade.get("direction") != expected["direction"]
+            or trade.get("entry_delivery_status") != "completed"
+            or trade.get("message_ids") != {"-1005671788645": 44}
+            or trade.get("entry_zone") != [expected["entry_low"], expected["entry_high"]]
+            or trade.get("next_target") != 1
+            or trade.get("protection_stage") != 1
+            or not close_value_matches(trade.get("entry"), expected["entry"])
+            or not close_value_matches(trade.get("current_stop"), expected["entry"])
+            or not close_value_matches(trade.get("stop_loss"), expected["stop_loss"])
+            or trade.get("targets") != [
+                expected["tp1"], expected["tp2"], expected["tp3"]
+            ]
         ):
-            raise RuntimeError("Maintenance recovery blocked: TEST trade #1 no longer matches the approved diagnostic.")
-
-        # A prior attempt may have closed the ledger but failed to persist the
-        # cleared state. Accept only that exact maintenance-cancelled outcome
-        # and finish the state write without closing or changing the ledger again.
-        if ledger_row.get("status") == "open":
-            trade_ledger.close_trade(
-                trade_id=1, outcome="CANCELLED_MAINTENANCE", points=0,
-                close_price=float(trade["entry"]), close_reason="MAINTENANCE_CANCELLED",
+            raise RuntimeError(
+                "Maintenance recovery blocked: active TEST state is not the owner-approved trade #9."
             )
-        elif ledger_row.get("status") == "cancelled_maintenance":
-            try:
-                prior_cancel_matches = (
-                    ledger_row.get("final_outcome") == "CANCELLED_MAINTENANCE"
-                    and float(ledger_row.get("points") or 0) == 0
-                    and math.isclose(
-                        float(ledger_row.get("close_price") or 0),
-                        float(trade["entry"]), rel_tol=0.0, abs_tol=1e-8,
-                    )
-                    and ledger_row.get("close_reason") == "MAINTENANCE_CANCELLED"
-                )
-            except (TypeError, ValueError, OverflowError):
-                prior_cancel_matches = False
-            if not prior_cancel_matches:
-                raise RuntimeError("Maintenance recovery blocked: prior ledger cancellation does not match the approved maintenance action.")
-        else:
-            raise RuntimeError("Maintenance recovery blocked: TEST trade #1 is not open or correctly maintenance-cancelled.")
 
-        # Keep the marker until the state write and subsequent validation succeed.
-        raw_state["active_trade"] = None
-        atomic_write_json(STATE_FILE, raw_state)
-        logging.warning("Approved TEST trade #1 recorded as CANCELLED_MAINTENANCE (0 points).")
-    else:
+    ledger_expected = {
+        "direction": expected["direction"],
+        "entry_low": expected["entry_low"],
+        "entry_high": expected["entry_high"],
+        "reference_entry": expected["entry"],
+        "stop_loss": expected["stop_loss"],
+        "tp1": expected["tp1"],
+        "tp2": expected["tp2"],
+        "tp3": expected["tp3"],
+    }
+    for field, value in ledger_expected.items():
+        if field == "direction":
+            matches = ledger_row.get(field) == value
+        else:
+            matches = close_value_matches(ledger_row.get(field), value)
+        if not matches:
+            raise RuntimeError(
+                f"Maintenance recovery blocked: ledger trade #9 field {field} differs."
+            )
+
+    if ledger_row.get("status") == "open":
+        trade_ledger.close_trade(
+            trade_id=trade_id,
+            outcome="CANCELLED_MAINTENANCE",
+            points=0,
+            close_price=expected["entry"],
+            close_reason="MAINTENANCE_CANCELLED",
+        )
+    elif ledger_row.get("status") == "cancelled_maintenance":
         if (
-            ledger_row.get("status") != "cancelled_maintenance"
-            or ledger_row.get("final_outcome") != "CANCELLED_MAINTENANCE"
-            or float(ledger_row.get("points") or 0) != 0
+            ledger_row.get("final_outcome") != "CANCELLED_MAINTENANCE"
+            or not close_value_matches(ledger_row.get("points"), 0)
+            or not close_value_matches(ledger_row.get("close_price"), expected["entry"])
             or ledger_row.get("close_reason") != "MAINTENANCE_CANCELLED"
         ):
-            raise RuntimeError("Maintenance recovery blocked: cleared state has no matching maintenance cancellation.")
+            raise RuntimeError(
+                "Maintenance recovery blocked: prior cancellation of trade #9 does not match."
+            )
+    else:
+        raise RuntimeError(
+            "Maintenance recovery blocked: trade #9 is already finalized with another outcome."
+        )
+
+    if trade is not None:
+        raw_state["active_trade"] = None
+        atomic_write_json(STATE_FILE, raw_state)
 
     verified_state = inspect_state_file(STATE_FILE)
     if verified_state["active_trade"] is not None:
         raise RuntimeError("Maintenance recovery blocked: active trade remains after state save.")
+
+    verified_ledger = bot_performance_bridge.trade_status(trade_id)
+    if (
+        verified_ledger is None
+        or verified_ledger.get("status") != "cancelled_maintenance"
+        or verified_ledger.get("final_outcome") != "CANCELLED_MAINTENANCE"
+        or not close_value_matches(verified_ledger.get("points"), 0)
+        or not close_value_matches(verified_ledger.get("close_price"), expected["entry"])
+        or verified_ledger.get("close_reason") != "MAINTENANCE_CANCELLED"
+    ):
+        raise RuntimeError("Maintenance recovery blocked: cancelled trade #9 failed verification.")
+
+    # This also ensures no other open ledger trade is silently orphaned.
+    bot_performance_bridge.assert_active_trade_reconciles(None)
     require_regular_file(marker_path, "failure marker")
     os.unlink(marker_path)
-    logging.warning("Approved TEST maintenance recovery completed; persistence marker removed.")
+    logging.warning(
+        "Owner-approved TEST trade #9 recorded as CANCELLED_MAINTENANCE (0 points); "
+        "active state cleared and persistence marker removed."
+    )
 
 def load_state():
 
