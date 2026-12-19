@@ -1936,7 +1936,8 @@ def main():
         flush=True
     )
 
-    app.run_polling()
+    # Explicitly request callback_query updates; Telegram may retain a prior allowed_updates filter.
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == "__main__":
