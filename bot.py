@@ -26,6 +26,7 @@ import bot_performance_bridge
 import trade_ledger
 import report_scheduler
 from analysis_engine import analyze_gold
+from ai_analyst.runtime import apply_ai_mode
 from biquote_history import fetch_biquote_ohlc_backfill
 from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
@@ -1558,6 +1559,24 @@ async def process_price(data, app):
             if 0 <= age_seconds <= 180:
                 mtf_candles = SMC_ICT_CANDLES
         analysis = analyze_gold(CANDLES, mtf_candles=mtf_candles)
+        closed_at = datetime.fromisoformat(
+            closed_candle["time"].replace("Z", "+00:00")
+        ) + timedelta(minutes=1)
+        raw_spread_limit = os.getenv("GOLD_AI_MAX_SPREAD_USD", "")
+        try:
+            ai_spread_limit = float(raw_spread_limit) if raw_spread_limit else None
+        except (TypeError, ValueError, OverflowError):
+            ai_spread_limit = None
+        analysis = await apply_ai_mode(
+            analysis,
+            CANDLES,
+            mtf_candles,
+            as_of_utc=closed_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+            # BiQuote does not provide a verified session-calendar attestation.
+            # Never infer complete coverage from its observed candles.
+            coverage_report=None,
+            max_spread_usd=ai_spread_limit,
+        )
         print(
             f"Gold analysis: {analysis}",
             flush=True
@@ -1755,6 +1774,14 @@ async def performance_report_loop(app):
 
 
 async def post_init(app):
+
+    # Production owner controls are private-chat only and require an explicit
+    # Telegram owner ID. TEST console remains separately isolated.
+    from ai_analyst.telegram_controls import register_ai_mode_controls
+    if register_ai_mode_controls(app):
+        logging.info("Private owner AI mode controls registered.")
+    elif CHANNEL_MODE == "production":
+        logging.warning("AI mode controls are unavailable until GOLD_AI_OWNER_TELEGRAM_ID is configured.")
 
     # Avoid publishing duplicate connectivity notices on every automatic restart.
     # An owner may explicitly request the existing notice during a controlled check.
