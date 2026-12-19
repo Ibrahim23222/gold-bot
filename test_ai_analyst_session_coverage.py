@@ -25,10 +25,10 @@ class SessionCoverageTests(unittest.TestCase):
 
     def test_expected_maintenance_break_is_not_a_gap(self):
         stamps = [
-            datetime(2026, 12, 14, 1, 55, tzinfo=timezone.utc),
-            datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc),
-            datetime(2026, 12, 14, 3, 0, tzinfo=timezone.utc),
-            datetime(2026, 12, 14, 3, 5, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 1, 55, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 3, 5, tzinfo=timezone.utc),
         ]
         # The scheduled 02:00-03:00 Tuesday break is intentionally omitted.
         bars = [self.bar(stamp) for stamp in stamps]
@@ -37,8 +37,8 @@ class SessionCoverageTests(unittest.TestCase):
 
     def test_missing_open_session_bar_is_detected(self):
         stamps = [
-            datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc),
-            datetime(2026, 12, 14, 10, 10, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 15, 10, 10, tzinfo=timezone.utc),
         ]
         report = verify_timeframe_coverage(
             [self.bar(stamp) for stamp in stamps], "M5", self.calendar
@@ -57,7 +57,7 @@ class SessionCoverageTests(unittest.TestCase):
         self.assertTrue(report["complete"])
 
     def test_duplicate_timestamps_rejected(self):
-        stamp = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+        stamp = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
         with self.assertRaises(CoverageError):
             verify_timeframe_coverage(
                 [self.bar(stamp), self.bar(stamp)], "M5", self.calendar
