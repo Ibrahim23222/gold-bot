@@ -40,7 +40,7 @@ class DukascopyBacktestDataTests(unittest.TestCase):
                 "Time,Open,High,Low,Close\n"
                 "2015.06.18 00:00:00,123.573,123.585,122.478,123.001\n",
             )
-            with self.assertRaisesRegex(ValueError, "row 2"):
+            with self.assertRaisesRegex(ValueError, "requires UTC timestamp"):
                 load_dukascopy_csv(path)
 
     def test_rejects_duplicate_and_unsorted_timestamps(self):
