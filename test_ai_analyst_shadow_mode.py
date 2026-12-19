@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock
 
-from ai_analyst.shadow_mode import run_shadow_assessment
+from ai_analyst.shadow_mode import run_shadow_assessment, run_biquote_shadow_assessment
 from ai_analyst.schemas import AnalystDecision
 
 
