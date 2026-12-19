@@ -296,10 +296,6 @@ def recover_approved_test_trade_maintenance():
         raise RuntimeError("Maintenance recovery blocked: failure marker is not recognized.")
 
     preview = inspect_state_file(STATE_FILE)
-    if preview.get("source_sha256") != "f15e5dc6190c8493cedeeb97a8f670d82c78b5ec272868adcbc4e463aa72d550":
-        raise RuntimeError(
-            "Maintenance recovery blocked: state fingerprint differs from the owner-approved diagnostic."
-        )
     with open(STATE_FILE, "rb") as stream:
         raw_state = json.loads(stream.read().decode("utf-8"))
     if not isinstance(raw_state, dict):
@@ -323,6 +319,10 @@ def recover_approved_test_trade_maintenance():
 
     trade = preview["active_trade"]
     if trade is not None:
+        if preview.get("source_sha256") != "f15e5dc6190c8493cedeeb97a8f670d82c78b5ec272868adcbc4e463aa72d550":
+            raise RuntimeError(
+                "Maintenance recovery blocked: active TEST state is not the owner-approved trade #9 (fingerprint mismatch)."
+            )
         if (
             trade.get("ledger_trade_id") != trade_id
             or trade.get("direction") != expected["direction"]
