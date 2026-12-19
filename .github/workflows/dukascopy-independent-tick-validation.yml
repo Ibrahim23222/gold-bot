@@ -66,7 +66,7 @@ jobs:
               raise SystemExit("No original source rows found for sampled dates")
           original = pd.concat(source_frames, ignore_index=True)
 
-          official_files = sorted(glob.glob("official/**/*.csv", recursive=True) + glob.glob("official/*.csv"))
+          official_files = sorted(glob.glob("official/**/*.csv", recursive=True))
           if not official_files:
               raise SystemExit("Official Dukascopy CLI produced no CSV files")
           official_frames = []
