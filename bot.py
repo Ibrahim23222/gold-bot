@@ -27,6 +27,7 @@ import trade_ledger
 import report_scheduler
 from analysis_engine import analyze_gold
 from ai_analyst.runtime import apply_ai_mode
+from ai_analyst.shadow_store import record_shadow_event
 from biquote_history import fetch_biquote_ohlc_backfill
 from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
@@ -1579,6 +1580,10 @@ async def process_price(data, app):
             # Never infer complete coverage from its observed candles.
             coverage_report=None,
             max_spread_usd=ai_spread_limit,
+            recorder=lambda event: record_shadow_event({
+                **event,
+                "deterministic_signal": analysis.get("signal", "UNKNOWN"),
+            }),
         )
         print(
             f"Gold analysis: {analysis}",
