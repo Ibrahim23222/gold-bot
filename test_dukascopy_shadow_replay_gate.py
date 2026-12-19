@@ -93,6 +93,10 @@ class ShadowReplayGateTests(unittest.TestCase):
             [{"after_utc": "A", "before_utc": "B", "missing_minutes": 1},
              {"after_utc": "A", "before_utc": "B", "missing_minutes": 1}],
             [{"after_utc": "A", "before_utc": "B", "missing_minutes": True}],
+            [{"after_utc": "2026-11-02T21:59:00+00:00",
+              "before_utc": "2026-11-02T23:00:00+00:00", "missing_minutes": 59}],
+            [{"after_utc": "2026-11-02T21:59:00",
+              "before_utc": "2026-11-02T23:00:00", "missing_minutes": 60}],
         ):
             with self.subTest(gaps=gaps):
                 preflight = valid_preflight()
