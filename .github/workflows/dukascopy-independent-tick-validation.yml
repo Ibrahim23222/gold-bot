@@ -100,7 +100,7 @@ jobs:
               # while the fresh Dukascopy export stores milliseconds. Compare ticks
               # within each UTC second in their original feed order; do not fabricate
               # millisecond precision for the archived source.
-              a = a.assign(timestamp_second=(a["timestamp_ms"] // 1000).astype("int64"))
+              a = a.assign(timestamp_second=a["timestamp_ms"].astype("int64"))
               b = b.assign(timestamp_second=(b["timestamp_ms"] // 1000).astype("int64"))
               ac = a["timestamp_second"].value_counts().sort_index()
               bc = b["timestamp_second"].value_counts().sort_index()
