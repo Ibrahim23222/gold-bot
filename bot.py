@@ -1458,8 +1458,11 @@ def _record_initial_feed_gap(tick_minute):
 
 
 def _analysis_candle_from_live(candle):
+    # The candle builder emits completed_candle only after the next provider
+    # minute begins; mark that provenance explicitly for the AI adapter.
     return {
         "time": candle["open_time_utc"],
+        "is_closed": True,
         "open": candle["open"],
         "high": candle["high"],
         "low": candle["low"],
