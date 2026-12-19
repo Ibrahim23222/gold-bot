@@ -26,3 +26,12 @@ Obtain a written, versioned schedule from BiQuote or the upstream XAUUSD quote p
 - Effective dates or a revision/version identifier.
 
 After receiving it, encode the schedule as data, add boundary tests for every session transition and holiday type, and rerun the full CI matrix. This research does not authorize live deployment or changes to the production bot.
+
+
+## Candle-completeness limitation
+
+BiQuote's OHLC candles are built from received ticks. Its documentation says a candle closes when the first tick of the next window arrives and a window with no ticks produces no candle. Consequently, even a correct session calendar cannot tell whether an absent candle means a quiet interval or missing feed data.
+
+The generic `SessionCalendar` verifier now refuses to certify coverage unless the provider explicitly guarantees one emitted candle for every scheduled interval. This condition is intended for providers with that documented contract; it is not satisfied by the documented BiQuote candle behavior. The AI context adapter also checks that all timeframe reports carry one non-empty calendar version and internally consistent expected/observed counts.
+
+Result: BiQuote candle data remains ineligible for a "complete history" attestation until the provider exposes a documented completeness mechanism or a separate independently verifiable data-quality signal. The system must remain blocked rather than interpreting no-tick intervals as missing data or assuming they are valid.
