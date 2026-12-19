@@ -116,7 +116,7 @@ def main() -> int:
         "report_type": "OFFLINE_SHADOW_PREFLIGHT",
         "symbol": "XAUUSD",
         "period": "2026-11",
-        "timezone": "UTC",
+        "timezone": "UTC",\n        "timestamp_interpretation": "timezone-naive source timestamps interpreted as UTC",
         "source": "Dukascopy public tick archive",
         "source_files": [path.name for path in files],
         "total_source_rows": total_rows,
@@ -128,7 +128,7 @@ def main() -> int:
         "observed_minute_gaps": gaps,
         "gap_count": len(gaps),
         "spread_usd": {
-            "minimum_tick_spread": None if minimum_spread is math.inf else minimum_spread,
+            "minimum_tick_spread": None if math.isinf(minimum_spread) else minimum_spread,
             "maximum_tick_spread": maximum_spread,
             "maximum_observed_minute_spread": max(spread_values, default=None),
             "configured_limit": cap,
