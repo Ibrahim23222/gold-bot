@@ -18,9 +18,16 @@ def _gaps_reconciled(preflight: dict[str, Any], calendar: dict[str, Any]) -> boo
         if not isinstance(gap, dict):
             return False
         after, before = gap.get("after_utc"), gap.get("before_utc")
-        if not isinstance(after, str) or not isinstance(before, str):
+        missing = gap.get("missing_minutes")
+        if (not isinstance(after, str) or not after.strip()
+                or not isinstance(before, str) or not before.strip()
+                or isinstance(missing, bool) or not isinstance(missing, int)
+                or missing <= 0):
             return False
-        expected_pairs.add((after, before))
+        pair = (after, before)
+        if pair in expected_pairs:
+            return False
+        expected_pairs.add(pair)
     actual_pairs = set()
     allowed = {"scheduled_daily_break", "weekend_closure", "holiday_closure", "special_trading_hours"}
     for item in reconciliations:
@@ -42,9 +49,11 @@ def evaluate_gate(preflight: dict[str, Any], calendar: dict[str, Any] | None,
         reasons.append("INVALID_PREFLIGHT_REPORT")
     if preflight.get("symbol") != "XAUUSD" or preflight.get("period") != "2026-11":
         reasons.append("PREFLIGHT_SCOPE_MISMATCH")
-    if preflight.get("invalid_rows") != 0:
+    invalid_rows = preflight.get("invalid_rows")
+    if isinstance(invalid_rows, bool) or not isinstance(invalid_rows, int) or invalid_rows != 0:
         reasons.append("INVALID_SOURCE_ROWS_PRESENT")
-    if not isinstance(preflight.get("november_tick_rows"), int) or preflight["november_tick_rows"] <= 0:
+    tick_rows = preflight.get("november_tick_rows")
+    if isinstance(tick_rows, bool) or not isinstance(tick_rows, int) or tick_rows <= 0:
         reasons.append("NO_VALID_NOVEMBER_TICKS")
 
     if (isinstance(max_spread_usd, bool) or not isinstance(max_spread_usd, (int, float))
