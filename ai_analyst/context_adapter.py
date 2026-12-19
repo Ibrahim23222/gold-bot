@@ -35,6 +35,8 @@ def _convert_candles(candles: Any, timeframe: str, minimum: int) -> list[dict]:
     for candle in candles:
         if not isinstance(candle, dict):
             raise InvalidMarketContext(f"{timeframe} candle must be an object")
+        if candle.get("is_closed") is not True:
+            raise InvalidMarketContext(f"{timeframe} candle is not explicitly confirmed closed")
         stamp = _utc_iso(candle.get("time", candle.get("timestamp_utc")))
         if previous is not None and stamp <= previous:
             raise InvalidMarketContext(f"{timeframe} timestamps must be strictly increasing")
