@@ -17,6 +17,7 @@ subscription/payment systems.
   500 rolling bars; unfinished candles are excluded.
 - `ai_analyst/context_adapter.py`: converts the existing deterministic
   engine/SMC-ICT output into the analyst context and excludes entry, SL, and TP.
+- `biquote_market_status.py`: reads BiQuote's live XAUUSD quote and validates `marketState`, quote freshness, timestamp consistency, and bid/mid/ask integrity. It is a live quote gate only; it does not certify the historical session calendar.
 - `ai_analyst/session_coverage.py`: compares expected candle timestamps with
   configured UTC trading sessions, daily breaks, and holidays across M1/D1/H1/
   M15/M5. The calendar is deliberately not hard-coded; it must come from the
@@ -34,7 +35,7 @@ subscription/payment systems.
 - `ai_analyst/cost_tracker.py`: token usage record; intentionally does not
   assume model pricing.
 
-The foundation is not connected to Telegram, trade lifecycle, or FadeHost.
+The live quote gate has synthetic unit coverage and is not yet wired into the shadow runner. The foundation is not connected to Telegram, trade lifecycle, or FadeHost.
 The session-coverage engine is implemented and unit-tested against synthetic
 session calendars, but a provider-authoritative BiQuote XAUUSD calendar (weekly
 open/close, daily breaks, DST transitions, and dated holidays) has not yet
