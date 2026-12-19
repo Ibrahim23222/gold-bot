@@ -89,7 +89,7 @@ def build_analyst_context(
     timeframe_candles: dict[str, list[dict]],
     *,
     as_of_utc: str,
-    source_quality_verified: bool = False,
+    coverage_report: dict | None = None,
 ) -> dict:
     """Build an advisory snapshot; quality requires session-aware upstream attestation.
 
@@ -112,7 +112,7 @@ def build_analyst_context(
     if not isinstance(m1_candles, list) or len(m1_candles) != 200:
         raise InvalidMarketContext("M1 requires exactly 200 verified candles")
     m1 = _convert_candles(
-        m1_candles, "M1", 200, as_of=as_of, require_contiguous=True,
+        m1_candles, "M1", 200, as_of=as_of,
     )
     mtf = {
         name: [
@@ -135,7 +135,22 @@ def build_analyst_context(
     if not isinstance(smc_ict, dict):
         raise InvalidMarketContext("deterministic SMC/ICT diagnostics are unavailable")
 
-    quality_approved = source_quality_verified is True
+    required_coverage = {"D1", "H1", "M15", "M5", "M1"}
+    reports = coverage_report.get("timeframes") if isinstance(coverage_report, dict) else None
+    quality_approved = (
+        isinstance(reports, dict)
+        and set(reports) == required_coverage
+        and coverage_report.get("complete") is True
+        and coverage_report.get("gaps_detected") is False
+        and all(
+            isinstance(reports[name], dict)
+            and reports[name].get("complete") is True
+            and reports[name].get("gaps_detected") is False
+            for name in required_coverage
+        )
+    )
+    if not quality_approved:
+        raise InvalidMarketContext("session-aware coverage report is missing or incomplete")
     context = {
         "symbol": "XAUUSD",
         "as_of_utc": as_of.isoformat().replace("+00:00", "Z"),
@@ -148,13 +163,11 @@ def build_analyst_context(
             "base_setup": deterministic.get("base_setup"),
         },
         "source_quality": {
-            "complete": quality_approved,
-            "gaps_detected": not quality_approved,
-            "verification": (
-                "session-aware upstream verification supplied"
-                if quality_approved
-                else "unverified: session-aware market coverage is not established"
-            ),
+            "complete": True,
+            "gaps_detected": False,
+            "verification": "session-calendar coverage verified",
+            "calendar_version": coverage_report.get("calendar_version"),
+            "timeframes": reports,
         },
     }
     return validate_market_context(context)
