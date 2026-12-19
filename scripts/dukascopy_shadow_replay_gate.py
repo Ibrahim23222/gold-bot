@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,18 @@ def _gaps_reconciled(preflight: dict[str, Any], calendar: dict[str, Any]) -> boo
                 or not isinstance(before, str) or not before.strip()
                 or isinstance(missing, bool) or not isinstance(missing, int)
                 or missing <= 0):
+            return False
+        try:
+            after_dt = datetime.fromisoformat(after.replace("Z", "+00:00"))
+            before_dt = datetime.fromisoformat(before.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if (after_dt.tzinfo is None or before_dt.tzinfo is None
+                or after_dt.utcoffset() != timezone.utc.utcoffset(after_dt)
+                or before_dt.utcoffset() != timezone.utc.utcoffset(before_dt)):
+            return False
+        elapsed = (before_dt - after_dt).total_seconds()
+        if elapsed <= 60 or elapsed % 60 != 0 or int(elapsed // 60) - 1 != missing:
             return False
         pair = (after, before)
         if pair in expected_pairs:
