@@ -31,6 +31,7 @@ from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
 from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
+from smart_early_exit import evaluate_smart_early_exit
 from legacy_state_importer import inspect_state_file
 from state_persistence import (
     PersistenceError,
@@ -958,6 +959,7 @@ async def publish_signal(app, result, candle_time, live_price):
         "targets": [float(target) for target in result["take_profit"]],
         "next_target": 0,
         "protection_stage": 0,
+        "early_exit_best_price": float(result["entry"]),
         "message_ids": {},
         "entry_delivery_status": "pending",
         "ledger_trade_id": ledger_trade_id,
@@ -1253,7 +1255,7 @@ async def send_trade_alert(app, message, *, ledger_event=None, ledger_final=None
 # TRADE MANAGEMENT & PROFIT PROTECTION
 # ==========================================
 
-async def check_active_trade(app, price):
+async def check_active_trade(app, price, candles=None):
 
     PERSISTENCE_GUARD.ensure_ready()
 
@@ -1332,6 +1334,42 @@ async def check_active_trade(app, price):
 
         save_state()
 
+        return
+
+    # Conservative pre-TP1 Smart Early Exit. Missing candle data fails closed.
+    early = evaluate_smart_early_exit(trade, candles or [], price)
+    if early["best_favorable_price"] != trade.get("early_exit_best_price", trade["entry"]):
+        trade["early_exit_best_price"] = early["best_favorable_price"]
+        save_state()
+
+    if early["should_exit"]:
+        profit = (price - trade["entry"]) * (1 if direction == "BUY" else -1)
+        points = profit * 10.0
+        message = (
+            "🥇 GOLD AI ELITE\\n"
+            "🛡️ خروج مبكر ذكي لحماية الربح\\n"
+            f"📈 الربح المحقق: +{points:.0f} نقطة\\n"
+            f"💰 سعر الإغلاق: {price:.2f}\\n"
+            "📉 السبب: تراجع من القمة مع تأكيد ضعف/انعكاس الحركة قبل TP1.\\n"
+            "🔚 انتهت متابعة الصفقة.\\n"
+            "━━━━━━━━━━━━━━"
+        )
+        ledger_final = None
+        if trade.get("ledger_trade_id") is not None:
+            ledger_final = {
+                "outcome": "EARLY_EXIT",
+                "realized_pnl_usd": profit,
+                "close_price": price,
+                "close_reason": "EARLY_EXIT",
+                "event_key": f"trade:{trade['ledger_trade_id']}:final:EARLY_EXIT",
+            }
+        await send_trade_alert(app, message, ledger_final=ledger_final)
+        active_trade = None
+        save_state()
+        logging.info(
+            "SMART_EARLY_EXIT executed: profit=%.2f pullback=%.2f confirmations=%s",
+            profit, early["pullback"], early["confirmations"],
+        )
         return
 
     targets = trade["targets"]
@@ -1548,7 +1586,7 @@ async def process_price(data, app):
 
     # Valid market ticks continue managing an already-open trade even while
     # entry analysis is paused because of a continuity gap.
-    await check_active_trade(app, price)
+    await check_active_trade(app, price, CANDLES)
 
     current_candle = MARKET_CANDLE_BUILDER.current_candle
 
