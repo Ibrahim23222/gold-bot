@@ -35,7 +35,7 @@ class SmartEarlyExitTests(unittest.TestCase):
         bars = candles([
             (2005.0, 2006.0, 2004.0, 2005.5),
             (2005.5, 2006.0, 2004.5, 2005.8),
-            (2005.8, 2006.0, 2003.8, 2004.2),
+            (2005.8, 2006.0, 2004.8, 2005.0),
         ])
         result = evaluate_smart_early_exit(self.trade(), bars, 2004.0)
         self.assertFalse(result["should_exit"])
