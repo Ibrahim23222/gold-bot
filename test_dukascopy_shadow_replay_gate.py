@@ -73,11 +73,33 @@ class ShadowReplayGateTests(unittest.TestCase):
         self.assertFalse(result["trade_execution"])
 
     def test_invalid_source_rows_block(self):
+        for invalid_rows in (1, True, None, "0"):
+            with self.subTest(invalid_rows=invalid_rows):
+                preflight = valid_preflight()
+                preflight["invalid_rows"] = invalid_rows
+                result = evaluate_gate(preflight, valid_calendar(), 0.50)
+                self.assertEqual(result["status"], "SHADOW_BLOCKED")
+                self.assertIn("INVALID_SOURCE_ROWS_PRESENT", result["blocking_reasons"])
+
+    def test_boolean_tick_count_is_rejected(self):
         preflight = valid_preflight()
-        preflight["invalid_rows"] = 1
+        preflight["november_tick_rows"] = True
         result = evaluate_gate(preflight, valid_calendar(), 0.50)
         self.assertEqual(result["status"], "SHADOW_BLOCKED")
-        self.assertIn("INVALID_SOURCE_ROWS_PRESENT", result["blocking_reasons"])
+        self.assertIn("NO_VALID_NOVEMBER_TICKS", result["blocking_reasons"])
+
+    def test_duplicate_or_malformed_observed_gaps_block(self):
+        for gaps in (
+            [{"after_utc": "A", "before_utc": "B", "missing_minutes": 1},
+             {"after_utc": "A", "before_utc": "B", "missing_minutes": 1}],
+            [{"after_utc": "A", "before_utc": "B", "missing_minutes": True}],
+        ):
+            with self.subTest(gaps=gaps):
+                preflight = valid_preflight()
+                preflight["observed_minute_gaps"] = gaps
+                result = evaluate_gate(preflight, valid_calendar(), 0.50)
+                self.assertEqual(result["status"], "SHADOW_BLOCKED")
+                self.assertIn("OBSERVED_GAPS_NOT_EXACTLY_RECONCILED", result["blocking_reasons"])
 
 
 if __name__ == "__main__":
