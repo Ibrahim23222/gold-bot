@@ -96,35 +96,41 @@ jobs:
                   results.append(item)
                   continue
 
-              ac = a["timestamp_ms"].value_counts().sort_index()
-              bc = b["timestamp_ms"].value_counts().sort_index()
-              item["timestamp_counts_equal"] = bool(ac.equals(bc))
-              item["source_unique_timestamps"] = int(a.timestamp_ms.nunique())
-              item["official_unique_timestamps"] = int(b.timestamp_ms.nunique())
-              item["source_only_timestamps"] = [int(x) for x in ac.index.difference(bc.index)[:10]]
-              item["official_only_timestamps"] = [int(x) for x in bc.index.difference(ac.index)[:10]]
+              # The archived dataset stores timestamps at whole-second precision,
+              # while the fresh Dukascopy export stores milliseconds. Compare ticks
+              # within each UTC second in their original feed order; do not fabricate
+              # millisecond precision for the archived source.
+              a = a.assign(timestamp_second=(a["timestamp_ms"] // 1000).astype("int64"))
+              b = b.assign(timestamp_second=(b["timestamp_ms"] // 1000).astype("int64"))
+              ac = a["timestamp_second"].value_counts().sort_index()
+              bc = b["timestamp_second"].value_counts().sort_index()
+              item["timestamp_second_counts_equal"] = bool(ac.equals(bc))
+              item["source_unique_seconds"] = int(a.timestamp_second.nunique())
+              item["official_unique_seconds"] = int(b.timestamp_second.nunique())
+              item["source_only_seconds"] = [int(x) for x in ac.index.difference(bc.index)[:10]]
+              item["official_only_seconds"] = [int(x) for x in bc.index.difference(ac.index)[:10]]
 
-              # Sort complete rows to preserve duplicate ticks while comparing them as multisets.
-              a_sorted = a.sort_values(keys, kind="mergesort").reset_index(drop=True)
-              b_sorted = b.sort_values(keys, kind="mergesort").reset_index(drop=True)
+              # Stable sorting by second preserves the original order of ticks
+              # inside each second and retains all duplicate ticks.
+              a_sorted = a.sort_values("timestamp_second", kind="mergesort").reset_index(drop=True)
+              b_sorted = b.sort_values("timestamp_second", kind="mergesort").reset_index(drop=True)
               same_length = len(a_sorted) == len(b_sorted)
               column_mismatches = {}
               if same_length:
-                  for col in keys:
+                  for col in value_cols:
                       left = a_sorted[col].round(8).reset_index(drop=True)
                       right = b_sorted[col].round(8).reset_index(drop=True)
                       column_mismatches[col] = int((left != right).sum())
-                  same_rows = all(v == 0 for v in column_mismatches.values())
+                  same_values_in_feed_order = all(v == 0 for v in column_mismatches.values())
               else:
                   column_mismatches = {"row_count_difference": int(abs(len(a_sorted) - len(b_sorted)))}
-                  same_rows = False
+                  same_values_in_feed_order = False
 
-              item["column_mismatches_after_8dp"] = column_mismatches
-              item["status"] = "MATCH" if same_rows else "MISMATCH"
-              if not same_rows:
-                  # Save concise samples ordered by timestamp; the full downloaded official CSVs are retained too.
-                  item["source_sample_by_timestamp"] = a.sort_values("timestamp_ms", kind="mergesort").head(8).to_dict("records")
-                  item["official_sample_by_timestamp"] = b.sort_values("timestamp_ms", kind="mergesort").head(8).to_dict("records")
+              item["value_column_mismatches_after_8dp_in_feed_order"] = column_mismatches
+              item["status"] = "MATCH" if (item["timestamp_second_counts_equal"] and same_values_in_feed_order) else "MISMATCH"
+              if item["status"] != "MATCH":
+                  item["source_sample_by_second"] = a_sorted.head(8)[["timestamp_second"] + value_cols].to_dict("records")
+                  item["official_sample_by_second"] = b_sorted.head(8)[["timestamp_second"] + value_cols].to_dict("records")
                   print(f"DIAGNOSTIC {json.dumps(item, default=int)}")
               results.append(item)
 
