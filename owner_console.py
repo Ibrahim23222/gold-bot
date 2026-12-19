@@ -12,6 +12,7 @@ import admin_panel
 import vip_membership
 import report_scheduler
 import trade_outbox
+from ai_analyst.mode_controller import AIMode, ai_mode_controller
 
 RETRY_CONFIRMATION_TEXT = "أؤكد أنني فحصت القناة وتأكدت أن الرسالة غير موجودة"
 RETRY_CONFIRMATION_TTL_SECONDS = 300
@@ -65,7 +66,23 @@ def _console_view(owner_id: int):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
     text=_dashboard_text(owner_id)
-    keyboard=[[InlineKeyboardButton("تحديث",callback_data="owner:refresh")], [InlineKeyboardButton("المشتركون",callback_data="users:list:0"), InlineKeyboardButton("الاشتراكات",callback_data="subs:list:0")]]
+    ai_snapshot = ai_mode_controller.snapshot()
+    ai_mode_label = {
+        AIMode.OFF: "متوقف",
+        AIMode.SHADOW: "اختبار خلفي",
+        AIMode.PRIMARY: "أساسي (تحكم فقط)",
+    }[ai_snapshot.mode]
+    text += (
+        "\\n\\nتحكم محلل الذكاء الاصطناعي: " + ai_mode_label
+        + "\\nتنبيه: تغيير الوضع يغيّر وحدة التحكم فقط؛ ربطه بمسار التحليل والإشارات لم يُفعّل بعد."
+    )
+    keyboard=[
+        [InlineKeyboardButton("إيقاف AI",callback_data="ai:mode:OFF"),
+         InlineKeyboardButton("اختبار SHADOW",callback_data="ai:mode:SHADOW"),
+         InlineKeyboardButton("PRIMARY",callback_data="ai:mode:PRIMARY")],
+        [InlineKeyboardButton("تحديث",callback_data="owner:refresh")],
+        [InlineKeyboardButton("المشتركون",callback_data="users:list:0"), InlineKeyboardButton("الاشتراكات",callback_data="subs:list:0")]
+    ]
     payments=admin_panel.list_payment_requests(
         owner_id,status="verified_waiting_owner",limit=5)
     if payments:
@@ -191,6 +208,22 @@ def register_owner_console(application: Any, owner_telegram_id: int) -> None:
                 "owner_console_cancel_sub_id","owner_console_cancel_sub_requested_at",
             ):
                 context.user_data.pop(pending_key,None)
+            if data.startswith("ai:mode:"):
+                requested_mode = data.split(":", 2)[2]
+                snapshot = ai_mode_controller.set_mode(requested_mode)
+                text, markup = _console_view(owner_telegram_id)
+                mode_names = {
+                    AIMode.OFF: "تم إيقاف وحدة تحكم AI",
+                    AIMode.SHADOW: "تم اختيار وضع SHADOW",
+                    AIMode.PRIMARY: "تم اختيار وضع PRIMARY",
+                }
+                await query.edit_message_text(
+                    mode_names[snapshot.mode]
+                    + "\\nملاحظة: هذا يغيّر حالة وحدة التحكم فقط، ولا يشغّل تحليل AI أو ينشر إشارات."
+                    + "\\n\\n" + text,
+                    reply_markup=markup,
+                )
+                return
             if data=="owner:refresh":
                 text,markup=_console_view(owner_telegram_id)
                 await query.edit_message_text(text,reply_markup=markup)
