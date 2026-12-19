@@ -76,6 +76,7 @@ def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
             raise ValueError("Inconsistent OHLC candle")
         parsed.append({
             "time": stamp.isoformat().replace("+00:00", "Z"),
+            "is_closed": True,
             "open": opening, "high": high, "low": low, "close": close,
         })
     parsed.sort(key=lambda item: item["time"])
