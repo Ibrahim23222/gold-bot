@@ -1,5 +1,6 @@
 import unittest
 
+from biquote_timeframes import parse_closed_timeframe
 from ai_analyst.decision_engine import assess_for_review
 from ai_analyst.market_context import InvalidMarketContext, validate_market_context
 from ai_analyst.schemas import InvalidAnalystOutput, validate_decision
@@ -92,6 +93,33 @@ class TestAIAnalystFoundation(unittest.TestCase):
     def test_usage_does_not_assume_pricing(self):
         usage = make_usage_record("configured-model", 100, 25)
         self.assertEqual(usage.total_tokens, 125)
+
+    def test_daily_candles_are_supported_and_closed(self):
+        payload = {
+            "symbol": "XAUUSD",
+            "interval": "1d",
+            "bars": [
+                {"openTime": f"2026-12-{day:02d}T00:00:00Z",
+                 "open": 2600, "high": 2610, "low": 2590, "close": 2605,
+                 "isOpen": False}
+                for day in range(1, 22)
+            ],
+        }
+        candles = parse_closed_timeframe(payload, interval="1d", minimum=20)
+        self.assertEqual(len(candles), 21)
+        self.assertTrue(candles[0]["time"].endswith("Z"))
+
+    def test_daily_candle_must_start_at_utc_midnight(self):
+        payload = {
+            "symbol": "XAUUSD", "interval": "1d",
+            "bars": [
+                {"openTime": "2026-12-18T01:00:00Z",
+                 "open": 2600, "high": 2610, "low": 2590, "close": 2605,
+                 "isOpen": False}
+            ] * 20,
+        }
+        with self.assertRaises(ValueError):
+            parse_closed_timeframe(payload, interval="1d", minimum=1)
 
 
 if __name__ == "__main__":
