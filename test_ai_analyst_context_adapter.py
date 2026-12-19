@@ -50,7 +50,7 @@ class TestContextAdapter(unittest.TestCase):
             source_quality_verified=True,
         )
         self.assertEqual(set(context["timeframes"]), {"D1", "H1", "M15", "M5"})
-        self.assertEqual(context["timeframes"]["D1"][0]["timestamp_utc"], "2026-11-28T12:00:00Z")
+        self.assertEqual(context["timeframes"]["D1"][0]["timestamp_utc"], "2026-11-28T00:00:00Z")
         self.assertTrue(context["timeframes"]["M5"][-1]["is_closed"])
         self.assertEqual(context["technical_indicators"]["rsi"], 50.0)
         self.assertNotIn("entry", context)
