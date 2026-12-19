@@ -92,7 +92,7 @@ jobs:
               b = official[official.day == day][keys].copy()
               item = {"day": day, "source_rows": int(len(a)), "official_rows": int(len(b))}
               if len(a) == 0 or len(b) == 0:
-                  item.update({"status": "NO_DATA", "timestamp_counts_equal": False})
+                  item.update({"status": "NO_DATA", "timestamp_second_counts_equal": False})
                   results.append(item)
                   continue
 
@@ -137,7 +137,9 @@ jobs:
           report = {
               "test": "independent_dukascopy_xauusd_tick_validation",
               "comparison_precision_decimal_places": 8,
-              "comparison_method": "multiset of complete tick rows; duplicate timestamps retained",
+              "comparison_method": "match per-second tick counts and compare Ask/Bid/volumes in original within-second order; duplicate ticks retained",
+              "source_timestamp_precision": "whole seconds",
+              "official_timestamp_precision": "milliseconds",
               "sample_days_utc_november_2026": sample_days,
               "days": results,
               "overall": "PASS" if all(x["status"] == "MATCH" for x in results) else "FAIL"
@@ -147,12 +149,12 @@ jobs:
           pd.DataFrame([{k: v for k, v in x.items() if k not in ("source_sample_by_timestamp", "official_sample_by_timestamp")} for x in results]).to_csv(
               "validation/validation-summary.csv", index=False)
           print(pd.DataFrame([{"day": x["day"], "source_rows": x["source_rows"], "official_rows": x["official_rows"],
-                               "timestamp_counts_equal": x.get("timestamp_counts_equal"),
+                               "timestamp_counts_equal": x.get("timestamp_second_counts_equal"),
                                "status": x["status"]} for x in results]).to_string(index=False))
           print(f"VALIDATION_REPORT=validation/validation-report.json")
           if report["overall"] != "PASS":
               raise SystemExit("Independent Dukascopy tick comparison failed or incomplete; see validation-report.json artifact")
-          print("PASS: all sampled tick rows match the fresh Dukascopy feed to 8 decimal places.")
+          print("PASS: all sampled tick rows match the fresh Dukascopy feed to 8 decimal places at shared whole-second timestamp precision.")
           PY
       - name: Upload validation evidence
         if: always()
