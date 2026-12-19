@@ -10,7 +10,14 @@ def complete_coverage():
     names = ("D1", "H1", "M15", "M5", "M1")
     return {
         "complete": True, "gaps_detected": False, "calendar_version": "fixture-v1",
-        "timeframes": {name: {"complete": True, "gaps_detected": False} for name in names},
+        "timeframes": {
+            name: {
+                "timeframe": name, "complete": True, "gaps_detected": False,
+                "calendar_version": "fixture-v1",
+                "expected_count": 200, "observed_count": 200,
+            }
+            for name in names
+        },
     }
 
 
@@ -98,6 +105,30 @@ class TestContextAdapter(unittest.TestCase):
                 self.m1, malformed,
                 as_of_utc="2026-12-18T12:01:00Z",
                 coverage_report=complete_coverage(),
+            )
+        analyze.assert_not_called()
+
+    @patch("ai_analyst.context_adapter.analyze_gold")
+    def test_inconsistent_coverage_counts_fail_closed(self, analyze):
+        analyze.return_value = self.analysis
+        report = complete_coverage()
+        report["timeframes"]["M5"]["observed_count"] = 199
+        with self.assertRaises(InvalidMarketContext):
+            build_analyst_context(
+                self.m1, self.timeframes, as_of_utc="2026-12-18T12:01:00Z",
+                coverage_report=report,
+            )
+        analyze.assert_not_called()
+
+    @patch("ai_analyst.context_adapter.analyze_gold")
+    def test_missing_calendar_version_fails_closed(self, analyze):
+        analyze.return_value = self.analysis
+        report = complete_coverage()
+        report["calendar_version"] = ""
+        with self.assertRaises(InvalidMarketContext):
+            build_analyst_context(
+                self.m1, self.timeframes, as_of_utc="2026-12-18T12:01:00Z",
+                coverage_report=report,
             )
         analyze.assert_not_called()
 
