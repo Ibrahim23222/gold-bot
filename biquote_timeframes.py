@@ -8,8 +8,14 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 BASE_URL = "https://biquote.io"
-TIMEFRAMES = {"H1": ("1h", 168), "M15": ("15m", 192), "M5": ("5m", 288)}
-INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
+# BiQuote documents up to 500 rolling daily bars and 168 H1 / 192 M15 / 288 M5.
+TIMEFRAMES = {
+    "D1": ("1d", 500),
+    "H1": ("1h", 168),
+    "M15": ("15m", 192),
+    "M5": ("5m", 288),
+}
+INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "1d": 1440}
 
 
 def _utc(value):
@@ -49,8 +55,15 @@ def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
             continue
         stamp = _utc(bar.get("openTime"))
         interval_minutes = INTERVAL_MINUTES[interval]
-        if (stamp.second != 0 or stamp.microsecond != 0
-                or stamp.minute % interval_minutes != 0):
+        aligned = (
+            stamp.minute == 0 and stamp.second == 0 and stamp.microsecond == 0
+            and stamp.minute % interval_minutes == 0
+        )
+        if interval == "1d":
+            aligned = aligned and stamp.hour == 0
+        elif interval == "1h":
+            aligned = aligned and stamp.minute == 0
+        if not aligned:
             raise ValueError("OHLC candle timestamp is not aligned to its interval")
         if stamp in seen:
             raise ValueError("Duplicate OHLC candle timestamp")
@@ -72,9 +85,10 @@ def parse_closed_timeframe(payload, *, symbol="XAUUSD", interval, minimum):
 
 
 def fetch_timeframe(interval, limit, *, symbol="XAUUSD", timeout=15):
-    if interval not in {"1m", "5m", "15m", "1h"}:
+    if interval not in INTERVAL_MINUTES:
         raise ValueError("Unsupported SMC/ICT timeframe")
-    if type(limit) is not int or not 20 <= limit <= 300:
+    max_limit = 500 if interval == "1d" else 300
+    if type(limit) is not int or not 20 <= limit <= max_limit:
         raise ValueError("Invalid OHLC limit")
     params = urlencode({"interval": interval, "limit": limit})
     request = Request(
@@ -85,12 +99,12 @@ def fetch_timeframe(interval, limit, *, symbol="XAUUSD", timeout=15):
         if getattr(response, "status", 200) != 200:
             raise RuntimeError("BiQuote timeframe request failed")
         payload = json.loads(response.read().decode("utf-8"))
-    minimum = {"1m": 200, "5m": 10, "15m": 10, "1h": 20}[interval]
+    minimum = {"1m": 200, "5m": 10, "15m": 10, "1h": 20, "1d": 20}[interval]
     return parse_closed_timeframe(payload, symbol=symbol, interval=interval, minimum=minimum)
 
 
 def fetch_smc_ict_timeframes(*, symbol="XAUUSD", timeout=15):
-    """Fetch the three independent, provider-built closed-candle timeframes."""
+    """Fetch D1, H1, M15 and M5 as independent provider-built closed candles."""
     result = {}
     for name, (interval, limit) in TIMEFRAMES.items():
         result[name] = fetch_timeframe(interval, limit, symbol=symbol, timeout=timeout)
