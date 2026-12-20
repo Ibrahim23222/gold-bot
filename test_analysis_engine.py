@@ -66,11 +66,15 @@ class SmcIctSignalGateTests(unittest.TestCase):
     def _analyze(self, smc):
         from unittest.mock import patch
         candles = [{"open": 999, "high": 1001, "low": 998, "close": 1000} for _ in range(200)]
-        with patch.object(engine, "calculate_ema", side_effect=[1010, 1005, 995, 990, 985]), \
-             patch.object(engine, "calculate_rsi", return_value=60), \
-             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \
-             patch.object(engine, "calculate_rsi_divergence", return_value={}), \
-             patch.object(engine, "calculate_atr", return_value=2), \
+        # Five calls serve the original M1 indicators; two more serve the
+        # descriptive Market Regime EMA pair.
+        with patch.object(engine, "calculate_ema", side_effect=[
+            1010, 1005, 995, 990, 985, 1010, 1005
+        ]), \\
+             patch.object(engine, "calculate_rsi", return_value=60), \\
+             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \\
+             patch.object(engine, "calculate_rsi_divergence", return_value={}), \\
+             patch.object(engine, "calculate_atr", return_value=2), \\
              patch.object(engine, "calculate_adx", return_value={
                  "adx": 30, "plus_di": 30, "minus_di": 10,
              }):
