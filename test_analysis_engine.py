@@ -70,11 +70,11 @@ class SmcIctSignalGateTests(unittest.TestCase):
         # descriptive Market Regime EMA pair.
         with patch.object(engine, "calculate_ema", side_effect=[
             1010, 1005, 995, 990, 985, 1010, 1005
-        ]), \\
-             patch.object(engine, "calculate_rsi", return_value=60), \\
-             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \\
-             patch.object(engine, "calculate_rsi_divergence", return_value={}), \\
-             patch.object(engine, "calculate_atr", return_value=2), \\
+        ]), \
+             patch.object(engine, "calculate_rsi", return_value=60), \
+             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \
+             patch.object(engine, "calculate_rsi_divergence", return_value={}), \
+             patch.object(engine, "calculate_atr", return_value=2), \
              patch.object(engine, "calculate_adx", return_value={
                  "adx": 30, "plus_di": 30, "minus_di": 10,
              }):
