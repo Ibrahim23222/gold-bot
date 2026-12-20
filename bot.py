@@ -1347,8 +1347,19 @@ async def check_active_trade(app, price, candles=None):
     if not tp1_reached:
         # Conservative pre-TP1 Smart Early Exit. Missing candle data fails closed.
         early = evaluate_smart_early_exit(trade, candles or [], price)
-        if early["best_favorable_price"] != trade.get("early_exit_best_price", trade["entry"]):
-            trade["early_exit_best_price"] = early["best_favorable_price"]
+        saved_best = trade.get("early_exit_best_price", trade["entry"])
+        best_candidate = early["best_favorable_price"]
+        persist_step = 0.5
+        best_advanced = (
+            best_candidate - saved_best
+            if direction == "BUY"
+            else saved_best - best_candidate
+        )
+        # Persist only after a meaningful $0.50 favorable move. This reduces
+        # disk writes on every market tick; the saved watermark remains
+        # conservative by at most one step after an abrupt reversal.
+        if best_advanced >= persist_step:
+            trade["early_exit_best_price"] = best_candidate
             save_state()
 
         if early["should_exit"]:
