@@ -28,6 +28,18 @@ class SmartEarlyExitTests(unittest.TestCase):
             (2004.2, 2004.4, 2002.8, 2003.0),
         ])
 
+    def test_default_mode_is_shadow_and_never_executes_exit(self):
+        from smart_early_exit import should_execute_smart_early_exit
+
+        self.assertFalse(should_execute_smart_early_exit({"should_exit": True}))
+
+    def test_only_explicit_active_mode_executes_exit(self):
+        from smart_early_exit import should_execute_smart_early_exit
+
+        self.assertTrue(should_execute_smart_early_exit({"should_exit": True}, mode="ACTIVE"))
+        self.assertFalse(should_execute_smart_early_exit({"should_exit": False}, mode="ACTIVE"))
+        self.assertFalse(should_execute_smart_early_exit({"should_exit": True}, mode="UNKNOWN"))
+
     def test_buy_exits_with_profit_pullback_and_two_confirmations(self):
         result = evaluate_smart_early_exit(self.trade(), self.buy_reversal_bars(), 2004.0)
         self.assertTrue(result["should_exit"])

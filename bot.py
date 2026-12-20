@@ -31,7 +31,7 @@ from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
 from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
-from smart_early_exit import evaluate_smart_early_exit
+from smart_early_exit import evaluate_smart_early_exit, should_execute_smart_early_exit
 from legacy_state_importer import inspect_state_file
 from state_persistence import (
     PersistenceError,
@@ -1363,34 +1363,40 @@ async def check_active_trade(app, price, candles=None):
             save_state()
 
         if early["should_exit"]:
-            profit = (price - trade["entry"]) * (1 if direction == "BUY" else -1)
-            points = profit * 10.0
-            message = (
-                "🥇 GOLD AI ELITE\n"
-                "🛡️ خروج مبكر ذكي لحماية الربح\n"
-                f"📈 الربح المحقق: +{points:.0f} نقطة\n"
-                f"💰 سعر الإغلاق: {price:.2f}\n"
-                "📉 السبب: تراجع من القمة مع تأكيد ضعف/انعكاس الحركة قبل TP1.\n"
-                "🔚 انتهت متابعة الصفقة.\n"
-                "━━━━━━━━━━━━━━"
-            )
-            ledger_final = None
-            if trade.get("ledger_trade_id") is not None:
-                ledger_final = {
-                    "outcome": "EARLY_EXIT",
-                    "realized_pnl_usd": profit,
-                    "close_price": price,
-                    "close_reason": "EARLY_EXIT",
-                    "event_key": f"trade:{trade['ledger_trade_id']}:final:EARLY_EXIT",
-                }
-            await send_trade_alert(app, message, ledger_final=ledger_final)
-            active_trade = None
-            save_state()
+            if should_execute_smart_early_exit(early):
+                profit = (price - trade["entry"]) * (1 if direction == "BUY" else -1)
+                points = profit * 10.0
+                message = (
+                    "🥇 GOLD AI ELITE\\n"
+                    "🛡️ خروج مبكر ذكي لحماية الربح\\n"
+                    f"📈 الربح المحقق: +{points:.0f} نقطة\\n"
+                    f"💰 سعر الإغلاق: {price:.2f}\\n"
+                    "📉 السبب: تراجع من القمة مع تأكيد ضعف/انعكاس الحركة قبل TP1.\\n"
+                    "🔚 انتهت متابعة الصفقة.\\n"
+                    "━━━━━━━━━━━━━━"
+                )
+                ledger_final = None
+                if trade.get("ledger_trade_id") is not None:
+                    ledger_final = {
+                        "outcome": "EARLY_EXIT",
+                        "realized_pnl_usd": profit,
+                        "close_price": price,
+                        "close_reason": "EARLY_EXIT",
+                        "event_key": f"trade:{trade['ledger_trade_id']}:final:EARLY_EXIT",
+                    }
+                await send_trade_alert(app, message, ledger_final=ledger_final)
+                active_trade = None
+                save_state()
+                logging.info(
+                    "SMART_EARLY_EXIT executed: profit=%.2f pullback=%.2f confirmations=%s",
+                    profit, early["pullback"], early["confirmations"],
+                )
+                return
             logging.info(
-                "SMART_EARLY_EXIT executed: profit=%.2f pullback=%.2f confirmations=%s",
-                profit, early["pullback"], early["confirmations"],
+                "SMART_EARLY_EXIT shadow recommendation: profit=%.2f pullback=%.2f confirmations=%s",
+                (price - trade["entry"]) * (1 if direction == "BUY" else -1),
+                early["pullback"], early["confirmations"],
             )
-            return
 
     targets = trade["targets"]
 

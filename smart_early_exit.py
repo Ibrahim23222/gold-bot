@@ -9,6 +9,17 @@ MIN_ADVERSE_BODY_USD = 0.8
 MIN_MOMENTUM_REVERSAL_USD = 1.0
 CANDLE_CONFIRMATION_COUNT = 3
 
+SMART_EARLY_EXIT_MODE = "SHADOW"
+
+
+def should_execute_smart_early_exit(decision: dict, mode: str = SMART_EARLY_EXIT_MODE) -> bool:
+    """Only ACTIVE mode may turn a shadow recommendation into a real close."""
+    return (
+        mode == "ACTIVE"
+        and isinstance(decision, dict)
+        and decision.get("should_exit") is True
+    )
+
 
 def _finite_positive(value, field):
     if isinstance(value, bool):
