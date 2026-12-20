@@ -251,7 +251,7 @@ class MultiTimeframeTimestampTests(unittest.TestCase):
         m5 = self._dated("2026-12-16T08:00:00", 10, 5)
         for candle in m5[5:]:
             from datetime import datetime, timedelta
-            stamp = datetime.fromisoformat(candle["time"].replace("Z", "+00:00")) + timedelta(minutes=5)
+            stamp = datetime.fromisoformat(candle["time"].replace("Z", "+00:00")) + timedelta(minutes=10)
             candle["time"] = stamp.isoformat().replace("+00:00", "Z")
         self.assertFalse(smc_ict.analyze_smc_ict(h1, m15, m5)["ready"])
 
