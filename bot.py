@@ -1367,12 +1367,12 @@ async def check_active_trade(app, price, candles=None):
                 profit = (price - trade["entry"]) * (1 if direction == "BUY" else -1)
                 points = profit * 10.0
                 message = (
-                    "🥇 GOLD AI ELITE\\n"
-                    "🛡️ خروج مبكر ذكي لحماية الربح\\n"
-                    f"📈 الربح المحقق: +{points:.0f} نقطة\\n"
-                    f"💰 سعر الإغلاق: {price:.2f}\\n"
-                    "📉 السبب: تراجع من القمة مع تأكيد ضعف/انعكاس الحركة قبل TP1.\\n"
-                    "🔚 انتهت متابعة الصفقة.\\n"
+                    "🥇 GOLD AI ELITE\n"
+                    "🛡️ خروج مبكر ذكي لحماية الربح\n"
+                    f"📈 الربح المحقق: +{points:.0f} نقطة\n"
+                    f"💰 سعر الإغلاق: {price:.2f}\n"
+                    "📉 السبب: تراجع من القمة مع تأكيد ضعف/انعكاس الحركة قبل TP1.\n"
+                    "🔚 انتهت متابعة الصفقة.\n"
                     "━━━━━━━━━━━━━━"
                 )
                 ledger_final = None
