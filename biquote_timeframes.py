@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -89,11 +89,65 @@ def fetch_timeframe(interval, limit, *, symbol="XAUUSD", timeout=15):
     return parse_closed_timeframe(payload, symbol=symbol, interval=interval, minimum=minimum)
 
 
+def _is_market_session_gap(previous, current, delta):
+    # Gold has a weekend closure and a short daily maintenance break.
+    if delta > timedelta(hours=12) and previous.weekday() in (4, 5) and current.weekday() in (5, 6, 0):
+        return True
+    if delta <= timedelta(hours=2):
+        cursor = previous.replace(minute=0, second=0, microsecond=0)
+        while cursor <= current:
+            if cursor.hour in (21, 22):
+                return True
+            cursor += timedelta(hours=1)
+    return False
+
+
+def validate_smc_ict_timeframes(timeframes, *, now=None):
+    """Reject stale, misaligned, out-of-order or unexpectedly gapped MTF data."""
+    if not isinstance(timeframes, dict) or set(timeframes) != {"H1", "M15", "M5"}:
+        raise ValueError("SMC/ICT requires H1, M15 and M5 datasets")
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    latest_close = {}
+    for name, (interval, _) in TIMEFRAMES.items():
+        bars = timeframes.get(name)
+        if not isinstance(bars, list) or not bars:
+            raise ValueError(f"Missing {name} candles")
+        minutes = INTERVAL_MINUTES[interval]
+        stamps = [_utc(bar.get("time")) for bar in bars]
+        if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
+            raise ValueError(f"{name} candle timestamps are not strictly increasing")
+        for stamp in stamps:
+            if stamp.second or stamp.microsecond or stamp.minute % minutes:
+                raise ValueError(f"{name} candle timestamp is not interval-aligned")
+        for previous, current in zip(stamps, stamps[1:]):
+            delta = current - previous
+            if delta < timedelta(minutes=minutes):
+                raise ValueError(f"{name} candles overlap")
+            if delta > timedelta(minutes=minutes) and not _is_market_session_gap(previous, current, delta):
+                raise ValueError(f"Unexpected {name} candle gap: {delta}")
+        close_time = stamps[-1] + timedelta(minutes=minutes)
+        age = now_utc - close_time
+        if age < timedelta(seconds=-30):
+            raise ValueError(f"{name} latest candle closes in the future")
+        if age > timedelta(minutes=minutes + 2):
+            raise ValueError(f"Stale {name} candles: latest close age {age}")
+        latest_close[name] = close_time
+
+    if not (latest_close["H1"] <= latest_close["M15"] <= latest_close["M5"]):
+        raise ValueError("H1/M15/M5 latest closed candles are not chronologically aligned")
+    if latest_close["M15"] - latest_close["H1"] > timedelta(minutes=60):
+        raise ValueError("M15 data is too far ahead of H1 data")
+    if latest_close["M5"] - latest_close["M15"] > timedelta(minutes=15):
+        raise ValueError("M5 data is too far ahead of M15 data")
+    return True
+
+
 def fetch_smc_ict_timeframes(*, symbol="XAUUSD", timeout=15):
-    """Fetch the three independent, provider-built closed-candle timeframes."""
+    """Fetch and validate synchronized provider-built closed-candle timeframes."""
     result = {}
     for name, (interval, limit) in TIMEFRAMES.items():
         result[name] = fetch_timeframe(interval, limit, symbol=symbol, timeout=timeout)
+    validate_smc_ict_timeframes(result)
     return result
 
 
