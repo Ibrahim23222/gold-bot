@@ -369,7 +369,23 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
     rsi_divergence = calculate_rsi_divergence(candles,rsi_series)
     atr = calculate_atr(candles)
     adx_data = calculate_adx(candles, ADX_PERIOD)
-    market_regime = analyze_market_regime(candles, adx_data, ema9, ema21)
+
+    # Prefer the independent, provider-built closed M15 candles for regime
+    # context; use M1 only when the multi-timeframe feed is unavailable.
+    regime_candles = (
+        mtf_candles.get("M15")
+        if isinstance(mtf_candles, dict) and isinstance(mtf_candles.get("M15"), list)
+        else candles
+    )
+    regime_closes = [float(candle["close"]) for candle in regime_candles]
+    regime_adx = calculate_adx(regime_candles, ADX_PERIOD)
+    market_regime = analyze_market_regime(
+        regime_candles,
+        regime_adx,
+        calculate_ema(regime_closes, 9),
+        calculate_ema(regime_closes, 21),
+    )
+    market_regime["timeframe"] = "M15" if regime_candles is not candles else "M1"
 
     entry = closes[-1]
     current = candles[-1]
