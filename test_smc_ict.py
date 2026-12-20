@@ -245,6 +245,16 @@ class MultiTimeframeTimestampTests(unittest.TestCase):
         self.assertFalse(result["ready"])
         self.assertFalse(result.get("confirmed", False))
 
+    def test_unexpected_internal_candle_gap_fails_closed(self):
+        h1 = self._dated("2026-12-15T12:00:00", 20, 60)
+        m15 = self._dated("2026-12-16T06:15:00", 10, 15)
+        m5 = self._dated("2026-12-16T08:00:00", 10, 5)
+        for candle in m5[5:]:
+            from datetime import datetime, timedelta
+            stamp = datetime.fromisoformat(candle["time"].replace("Z", "+00:00")) + timedelta(minutes=5)
+            candle["time"] = stamp.isoformat().replace("+00:00", "Z")
+        self.assertFalse(smc_ict.analyze_smc_ict(h1, m15, m5)["ready"])
+
     def test_partial_timestamps_fail_closed(self):
         h1 = self._dated("2026-12-16T05:00:00", 20, 60)
         m15 = self._dated("2026-12-16T06:15:00", 10, 15)
