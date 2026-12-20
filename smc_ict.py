@@ -5,6 +5,7 @@ This module reports confluence; it does not place trades or alter risk levels.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -26,6 +27,44 @@ def _valid_candles(candles: Any, minimum: int = 5) -> list[dict]:
             return []
         result.append({"open": o, "high": h, "low": l, "close": c})
     return result
+
+
+def _validate_mtf_timestamps(h1: Any, m15: Any, m5: Any) -> bool:
+    """Validate timestamped inputs when supplied; allow legacy OHLC-only callers."""
+    datasets = {"H1": h1, "M15": m15, "M5": m5}
+    present = [isinstance(data, list) and any(isinstance(c, dict) and "time" in c for c in data)
+               for data in datasets.values()]
+    if not any(present):
+        return True
+    if not all(present):
+        return False
+    durations = {"H1": 60, "M15": 15, "M5": 5}
+    latest_close = {}
+    try:
+        for name, data in datasets.items():
+            if not isinstance(data, list) or not data:
+                return False
+            stamps = []
+            for candle in data:
+                if not isinstance(candle, dict) or not isinstance(candle.get("time"), str):
+                    return False
+                stamp = datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
+                if stamp.tzinfo is None or stamp.utcoffset() is None:
+                    return False
+                stamp = stamp.astimezone(timezone.utc)
+                if stamp.second or stamp.microsecond or stamp.minute % durations[name]:
+                    return False
+                stamps.append(stamp)
+            if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
+                return False
+            latest_close[name] = stamps[-1].timestamp() + durations[name] * 60
+        return (
+            latest_close["H1"] <= latest_close["M15"] <= latest_close["M5"]
+            and latest_close["M15"] - latest_close["H1"] <= 60 * 60
+            and latest_close["M5"] - latest_close["M15"] <= 15 * 60
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _finite(value: float) -> bool:
@@ -416,6 +455,8 @@ def premium_discount(raw: Any, lookback: int = 50) -> dict:
 
 def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
     """Return multi-timeframe confluence. Missing/invalid TFs fail closed."""
+    if not _validate_mtf_timestamps(h1, m15, m5):
+        return {"ready": False, "bias": "NEUTRAL", "confirmations": [], "reason": "Invalid or misaligned H1/M15/M5 timestamps"}
     h1_data = _valid_candles(h1, minimum=20)
     m15_data = _valid_candles(m15, minimum=10)
     m5_data = _valid_candles(m5, minimum=10)
