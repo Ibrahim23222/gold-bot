@@ -220,5 +220,38 @@ class InvalidatedRetestTests(unittest.TestCase):
         self.assertIsNone(smc_ict.detect_breaker_block(data)["bullish"])
 
 
+
+class MultiTimeframeTimestampTests(unittest.TestCase):
+    def _dated(self, start, count, minutes):
+        from datetime import datetime, timedelta, timezone
+        base = datetime.fromisoformat(start).replace(tzinfo=timezone.utc)
+        return [{
+            "time": (base + timedelta(minutes=i * minutes)).isoformat().replace("+00:00", "Z"),
+            "open": 100, "high": 101, "low": 99, "close": 100,
+        } for i in range(count)]
+
+    def test_timestamped_timeframes_must_be_chronologically_aligned(self):
+        h1 = self._dated("2026-12-16T05:00:00", 20, 60)
+        m15 = self._dated("2026-12-16T06:15:00", 10, 15)
+        m5 = self._dated("2026-12-16T07:10:00", 10, 5)
+        result = smc_ict.analyze_smc_ict(h1, m15, m5)
+        self.assertTrue(result["ready"])
+
+    def test_misaligned_timeframes_fail_closed(self):
+        h1 = self._dated("2026-12-16T05:00:00", 20, 60)
+        m15 = self._dated("2026-12-16T06:15:00", 10, 15)
+        m5 = self._dated("2026-12-16T06:00:00", 10, 5)
+        result = smc_ict.analyze_smc_ict(h1, m15, m5)
+        self.assertFalse(result["ready"])
+        self.assertFalse(result.get("confirmed", False))
+
+    def test_partial_timestamps_fail_closed(self):
+        h1 = self._dated("2026-12-16T05:00:00", 20, 60)
+        m15 = self._dated("2026-12-16T06:15:00", 10, 15)
+        m5 = self._dated("2026-12-16T07:10:00", 10, 5)
+        del m5[-1]["time"]
+        self.assertFalse(smc_ict.analyze_smc_ict(h1, m15, m5)["ready"])
+
+
 if __name__ == "__main__":
     unittest.main()
