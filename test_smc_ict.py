@@ -231,9 +231,9 @@ class MultiTimeframeTimestampTests(unittest.TestCase):
         } for i in range(count)]
 
     def test_timestamped_timeframes_must_be_chronologically_aligned(self):
-        h1 = self._dated("2026-12-16T05:00:00", 20, 60)
+        h1 = self._dated("2026-12-15T12:00:00", 20, 60)
         m15 = self._dated("2026-12-16T06:15:00", 10, 15)
-        m5 = self._dated("2026-12-16T07:10:00", 10, 5)
+        m5 = self._dated("2026-12-16T08:00:00", 10, 5)
         result = smc_ict.analyze_smc_ict(h1, m15, m5)
         self.assertTrue(result["ready"])
 
