@@ -4,6 +4,7 @@
 # Version 2.5
 
 from smc_ict import analyze_smc_ict
+from market_regime import analyze_market_regime
 
 SYMBOL = "XAUUSD"
 
@@ -368,6 +369,7 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
     rsi_divergence = calculate_rsi_divergence(candles,rsi_series)
     atr = calculate_atr(candles)
     adx_data = calculate_adx(candles, ADX_PERIOD)
+    market_regime = analyze_market_regime(candles, adx_data, ema9, ema21)
 
     entry = closes[-1]
     current = candles[-1]
@@ -433,6 +435,7 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
     common_data = {
         "base_setup": base_setup,
         "smc_ict": smc_ict_data,
+        "market_regime": market_regime,
         "symbol": SYMBOL,
         "adx": round(adx, 2),
         "plus_di": round(plus_di, 2),
