@@ -194,9 +194,12 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     }
     last_mtf_key = None
     cached_smc = None
+    cached_mtf_candles = None
     phase_seconds = {"mtf_indexing": 0.0, "smc_recompute": 0.0,
                      "indicator_engine": 0.0, "outcome_simulation": 0.0}
     smc_recomputations = 0
+    outcome_simulation_calls = 0
+    outcome_cache_hits = 0
 
     for index in range(199, len(m1)):
         window = m1[max(0, index - 199):index + 1]
@@ -215,12 +218,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             skipped_mtf += 1
             continue
 
-        h1 = data["H1"][:ends["H1"]]
-        m15 = data["M15"][:ends["M15"]]
-        m5_closed = data["M5"][:ends["M5"]]
         mtf_key = (ends["H1"], ends["M15"], ends["M5"])
         if mtf_key != last_mtf_key:
             phase_started = perf_counter()
+            h1 = data["H1"][:ends["H1"]]
+            m15 = data["M15"][:ends["M15"]]
+            m5_closed = data["M5"][:ends["M5"]]
+            cached_mtf_candles = {"H1": h1, "M15": m15, "M5": m5_closed}
             # Research replay only: cap structural history to a rolling window.
             # Pattern detectors use at most 50-bar lookbacks; 500 bars retains
             # substantial recent swing context without rescanning full history.
@@ -237,7 +241,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         evaluated += 1
         phase_started = perf_counter()
         analysis = analyze_gold(
-            window, mtf_candles={"H1": h1, "M15": m15, "M5": m5_closed},
+            window, mtf_candles=cached_mtf_candles,
             smc_ict_data=cached_smc,
         )
         phase_seconds["indicator_engine"] += perf_counter() - phase_started
@@ -294,6 +298,23 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         future_start = bisect_left(m5_times, decision_time)
         future_end = closed_bar_end_index(m5_close_times, end_bound)
         future = m5[future_start:future_end]
+        # Outcomes for the same signal/stop are identical across independent
+        # portfolios. Simulate each stop variant once, then reuse the immutable
+        # result while keeping each portfolio's own chronological lock/counters.
+        outcome_cache = {}
+
+        def outcome_for(distance: float) -> dict:
+            nonlocal outcome_simulation_calls, outcome_cache_hits
+            key = float(distance)
+            if key in outcome_cache:
+                outcome_cache_hits += 1
+                return outcome_cache[key]
+            started = perf_counter()
+            result = simulate_outcome(analysis, future, stop_distance=key)
+            phase_seconds["outcome_simulation"] += perf_counter() - started
+            outcome_simulation_calls += 1
+            outcome_cache[key] = result
+            return result
 
         # Each news window has its own chronological portfolio and active-trade lock.
         for minutes in news_minutes:
@@ -305,7 +326,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             if active_until is not None and decision_time < active_until:
                 portfolio["skipped_while_trade_active"] += 1
                 continue
-            news_result = simulate_outcome(analysis, future, stop_distance=10.0)
+            news_result = outcome_for(10.0)
             portfolio["signals_considered"] += 1
             news_outcome = news_result["outcome"]
             portfolio["outcomes"][news_outcome] = portfolio["outcomes"].get(news_outcome, 0) + 1
@@ -349,7 +370,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             if active_until is not None and decision_time < active_until:
                 portfolio["skipped_while_trade_active"] += 1
                 continue
-            result = simulate_outcome(analysis, future, stop_distance=10.0)
+            result = outcome_for(10.0)
             portfolio["signals_considered"] += 1
             outcome = result["outcome"]
             portfolio["outcomes"][outcome] = portfolio["outcomes"].get(outcome, 0) + 1
@@ -363,9 +384,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             if active_until is not None and decision_time < active_until:
                 skipped_active_by_stop[distance] += 1
                 continue
-            phase_started = perf_counter()
-            result = simulate_outcome(analysis, future, stop_distance=float(distance))
-            phase_seconds["outcome_simulation"] += perf_counter() - phase_started
+            result = outcome_for(float(distance))
             stop_comparison_results[distance].append(result)
             last_bar_index = result.get("last_bar_index")
             if last_bar_index is not None and 0 <= last_bar_index < len(future):
@@ -479,9 +498,11 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "performance_diagnostics": {
             "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
             "smc_recomputations": smc_recomputations,
+            "outcome_simulation_calls": outcome_simulation_calls,
+            "outcome_cache_hits": outcome_cache_hits,
             "smc_rolling_lookbacks": {"H1": 500, "M15": 500, "M5": 500},
             "m1_decisions_considered": max(0, len(m1) - 199),
-            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, cached SMC/ICT per unchanged H1/M15/M5 candle set, and bounded 500-bar structural windows",
+            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, cached MTF candle slices and SMC/ICT per unchanged H1/M15/M5 candle set, shared outcome simulation per signal/stop across independent portfolios, and bounded 500-bar structural windows",
         },
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
