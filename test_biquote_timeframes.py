@@ -64,7 +64,7 @@ class BiQuoteTimeframeTests(unittest.TestCase):
             } for i in range(count)]
         return {
             "H1": bars(datetime(2026, 12, 15, 11, 0, tzinfo=timezone.utc), 20, 60),
-            "M15": bars(datetime(2026, 12, 16, 4, 15, tzinfo=timezone.utc), 10, 15),
+            "M15": bars(datetime(2026, 12, 16, 4, 30, tzinfo=timezone.utc), 10, 15),
             "M5": bars(datetime(2026, 12, 16, 6, 10, tzinfo=timezone.utc), 10, 5),
         }, now
 
@@ -74,9 +74,8 @@ class BiQuoteTimeframeTests(unittest.TestCase):
 
     def test_mtf_validator_rejects_stale_latest_candle(self):
         datasets, now = self._aligned_sets()
-        datasets["M5"][-1]["time"] = "2026-12-16T05:00:00Z"
         with self.assertRaises(ValueError):
-            biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now)
+            biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now + timedelta(minutes=8))
 
     def test_mtf_validator_rejects_unexpected_internal_gap(self):
         datasets, now = self._aligned_sets()
@@ -86,7 +85,7 @@ class BiQuoteTimeframeTests(unittest.TestCase):
 
     def test_mtf_validator_rejects_cross_timeframe_misalignment(self):
         datasets, now = self._aligned_sets()
-        datasets["M15"][-1]["time"] = "2026-12-16T06:45:00Z"
+        datasets["M15"][-1]["time"] = "2026-12-16T06:15:00Z"
         with self.assertRaises(ValueError):
             biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now)
 
