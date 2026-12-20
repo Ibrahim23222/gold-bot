@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 
 import biquote_timeframes
 
@@ -53,6 +54,41 @@ class BiQuoteTimeframeTests(unittest.TestCase):
         payload["bars"][0]["openTime"] = payload["bars"][1]["openTime"]
         with self.assertRaises(ValueError):
             biquote_timeframes.parse_closed_timeframe(payload, interval="5m", minimum=1)
+
+    def _aligned_sets(self):
+        now = datetime(2026, 12, 16, 7, 0, tzinfo=timezone.utc)
+        def bars(start, count, minutes):
+            return [{
+                "time": (start + timedelta(minutes=i * minutes)).isoformat().replace("+00:00", "Z"),
+                "open": 100, "high": 101, "low": 99, "close": 100,
+            } for i in range(count)]
+        return {
+            "H1": bars(datetime(2026, 12, 15, 11, 0, tzinfo=timezone.utc), 20, 60),
+            "M15": bars(datetime(2026, 12, 16, 4, 15, tzinfo=timezone.utc), 10, 15),
+            "M5": bars(datetime(2026, 12, 16, 6, 10, tzinfo=timezone.utc), 10, 5),
+        }, now
+
+    def test_mtf_validator_accepts_fresh_aligned_closed_timeframes(self):
+        datasets, now = self._aligned_sets()
+        self.assertTrue(biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now))
+
+    def test_mtf_validator_rejects_stale_latest_candle(self):
+        datasets, now = self._aligned_sets()
+        datasets["M5"][-1]["time"] = "2026-12-16T05:00:00Z"
+        with self.assertRaises(ValueError):
+            biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now)
+
+    def test_mtf_validator_rejects_unexpected_internal_gap(self):
+        datasets, now = self._aligned_sets()
+        datasets["M5"][5]["time"] = "2026-12-16T06:45:00Z"
+        with self.assertRaises(ValueError):
+            biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now)
+
+    def test_mtf_validator_rejects_cross_timeframe_misalignment(self):
+        datasets, now = self._aligned_sets()
+        datasets["M15"][-1]["time"] = "2026-12-16T06:45:00Z"
+        with self.assertRaises(ValueError):
+            biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now)
 
 
 if __name__ == "__main__":
