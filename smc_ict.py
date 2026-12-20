@@ -5,7 +5,7 @@ This module reports confluence; it does not place trades or alter risk levels.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
@@ -57,6 +57,27 @@ def _validate_mtf_timestamps(h1: Any, m15: Any, m5: Any) -> bool:
                 stamps.append(stamp)
             if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
                 return False
+            expected = timedelta(minutes=durations[name])
+            for previous, current in zip(stamps, stamps[1:]):
+                delta = current - previous
+                if delta < expected:
+                    return False
+                if delta > expected:
+                    weekend_gap = (
+                        delta > timedelta(hours=12)
+                        and previous.weekday() in (4, 5)
+                        and current.weekday() in (5, 6, 0)
+                    )
+                    maintenance_gap = False
+                    if delta <= timedelta(hours=2):
+                        cursor = previous.replace(minute=0, second=0, microsecond=0)
+                        while cursor <= current:
+                            if cursor.hour in (21, 22):
+                                maintenance_gap = True
+                                break
+                            cursor += timedelta(hours=1)
+                    if not (weekend_gap or maintenance_gap):
+                        return False
             latest_close[name] = stamps[-1].timestamp() + durations[name] * 60
         return (
             latest_close["H1"] <= latest_close["M15"] <= latest_close["M5"]
