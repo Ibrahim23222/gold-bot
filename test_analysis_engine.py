@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 
 import analysis_engine as engine
 
@@ -66,14 +67,16 @@ class M5EntryAnalysisTests(unittest.TestCase):
     def test_primary_indicators_use_m5_and_regime_uses_m15(self):
         from unittest.mock import patch
 
+        m5_start = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+        m15_start = datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)
         m5 = [
-            {"time": f"2026-12-22T10:{(i * 5) % 60:02d}:00Z",
+            {"time": (m5_start + timedelta(minutes=5 * i)).isoformat(),
              "open": 1000.0 + i, "high": 1002.0 + i,
              "low": 999.0 + i, "close": 1001.0 + i}
             for i in range(200)
         ]
         m15 = [
-            {"time": f"2026-12-21T00:{(i * 15) % 60:02d}:00Z",
+            {"time": (m15_start + timedelta(minutes=15 * i)).isoformat(),
              "open": 900.0 + i, "high": 902.0 + i,
              "low": 899.0 + i, "close": 901.0 + i}
             for i in range(200)
@@ -108,8 +111,8 @@ class SmcIctSignalGateTests(unittest.TestCase):
     def _analyze(self, smc):
         from unittest.mock import patch
         candles = [{"open": 999, "high": 1001, "low": 998, "close": 1000} for _ in range(200)]
-        # Five calls serve the original M1 indicators; two more serve the
-        # descriptive Market Regime EMA pair.
+        # Five calls serve the primary entry-timeframe indicators; two more serve
+        # the descriptive M15 Market Regime EMA pair.
         with patch.object(engine, "calculate_ema", side_effect=[
             1010, 1005, 995, 990, 985, 1010, 1005
         ]), \
