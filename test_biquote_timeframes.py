@@ -90,5 +90,47 @@ class BiQuoteTimeframeTests(unittest.TestCase):
             biquote_timeframes.validate_smc_ict_timeframes(datasets, now=now)
 
 
+    def _market_gap_datasets(self, h1_start, h1_end, m15_start, m5_start):
+        def bars(start, count, minutes):
+            base = datetime.fromisoformat(start).replace(tzinfo=timezone.utc)
+            return [{
+                "time": (base + timedelta(minutes=i * minutes)).isoformat().replace("+00:00", "Z"),
+                "open": 100, "high": 101, "low": 99, "close": 100,
+            } for i in range(count)]
+        h1 = bars(h1_start, 20, 60) + bars(h1_end, 1, 60)
+        return {
+            "H1": h1,
+            "M15": bars(m15_start, 10, 15),
+            "M5": bars(m5_start, 10, 5),
+        }
+
+    def test_mtf_validator_accepts_friday_close_and_good_friday_gaps(self):
+        friday = self._market_gap_datasets(
+            "2026-07-31T01:00:00", "2026-08-01T00:00:00",
+            "2026-07-31T22:30:00", "2026-08-01T00:10:00",
+        )
+        self.assertTrue(biquote_timeframes.validate_smc_ict_timeframes(
+            friday, now=datetime(2026, 8, 1, 1, 1, tzinfo=timezone.utc)
+        ))
+
+        good_friday = self._market_gap_datasets(
+            "2026-04-02T01:00:00", "2026-04-05T00:00:00",
+            "2026-04-04T22:30:00", "2026-04-05T00:10:00",
+        )
+        self.assertTrue(biquote_timeframes.validate_smc_ict_timeframes(
+            good_friday, now=datetime(2026, 4, 5, 1, 1, tzinfo=timezone.utc)
+        ))
+
+    def test_mtf_validator_still_rejects_multi_hour_weekday_outage(self):
+        weekday_gap = self._market_gap_datasets(
+            "2026-07-29T01:00:00", "2026-07-30T00:00:00",
+            "2026-07-29T22:30:00", "2026-07-30T00:10:00",
+        )
+        with self.assertRaisesRegex(ValueError, "Unexpected H1 candle gap"):
+            biquote_timeframes.validate_smc_ict_timeframes(
+                weekday_gap, now=datetime(2026, 7, 30, 1, 1, tzinfo=timezone.utc)
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
