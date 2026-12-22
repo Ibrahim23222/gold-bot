@@ -130,13 +130,18 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
 
 
-def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
+def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, outcome_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
     start_bound = _time(decision_start) if isinstance(decision_start, str) else decision_start
     end_bound = _time(decision_end) if isinstance(decision_end, str) else decision_end
+    outcome_bound = _time(outcome_end) if isinstance(outcome_end, str) else outcome_end
+    if outcome_bound is None:
+        outcome_bound = end_bound
     if start_bound is not None and end_bound is not None and start_bound >= end_bound:
         raise ValueError("decision_start must be earlier than decision_end")
+    if end_bound is not None and outcome_bound is not None and outcome_bound < end_bound:
+        raise ValueError("outcome_end must not be earlier than decision_end")
     if len(m1) < 200:
         raise ValueError(f"Need at least 200 closed M1 candles; received {len(m1)}")
 
@@ -296,7 +301,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             continue
 
         future_start = bisect_left(m5_times, decision_time)
-        future_end = closed_bar_end_index(m5_close_times, end_bound)
+        future_end = closed_bar_end_index(m5_close_times, outcome_bound)
         future = m5[future_start:future_end]
         # Outcomes for the same signal/stop are identical across independent
         # portfolios. Simulate each stop variant once, then reuse the immutable
@@ -495,6 +500,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "provider": provider,
         "decision_window_utc": {"start_inclusive": start_bound.isoformat() if start_bound else None,
                                 "end_exclusive": end_bound.isoformat() if end_bound else None},
+        "outcome_window_end_exclusive_utc": outcome_bound.isoformat() if outcome_bound else None,
         "performance_diagnostics": {
             "phase_seconds": {key: round(value, 3) for key, value in phase_seconds.items()},
             "smc_recomputations": smc_recomputations,
