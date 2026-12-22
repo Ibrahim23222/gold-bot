@@ -371,7 +371,7 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
     adx_data = calculate_adx(candles, ADX_PERIOD)
 
     # Prefer the independent, provider-built closed M15 candles for regime
-    # context; use M1 only when the multi-timeframe feed is unavailable.
+    # context; fall back to the primary M5 candles when M15 is unavailable.
     regime_candles = (
         mtf_candles.get("M15")
         if isinstance(mtf_candles, dict) and isinstance(mtf_candles.get("M15"), list)
@@ -385,7 +385,7 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
         calculate_ema(regime_closes, 9),
         calculate_ema(regime_closes, 21),
     )
-    market_regime["timeframe"] = "M15" if regime_candles is not candles else "M1"
+    market_regime["timeframe"] = "M15" if regime_candles is not candles else "M5"
 
     entry = closes[-1]
     current = candles[-1]
