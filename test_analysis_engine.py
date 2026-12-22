@@ -62,6 +62,48 @@ class RsiDivergenceTests(unittest.TestCase):
         })
 
 
+class M5EntryAnalysisTests(unittest.TestCase):
+    def test_primary_indicators_use_m5_and_regime_uses_m15(self):
+        from unittest.mock import patch
+
+        m5 = [
+            {"time": f"2026-12-22T10:{(i * 5) % 60:02d}:00Z",
+             "open": 1000.0 + i, "high": 1002.0 + i,
+             "low": 999.0 + i, "close": 1001.0 + i}
+            for i in range(200)
+        ]
+        m15 = [
+            {"time": f"2026-12-21T00:{(i * 15) % 60:02d}:00Z",
+             "open": 900.0 + i, "high": 902.0 + i,
+             "low": 899.0 + i, "close": 901.0 + i}
+            for i in range(200)
+        ]
+        mtf = {"H1": [], "M15": m15, "M5": m5}
+        with patch.object(engine, "calculate_ema", side_effect=[1010, 1005, 995, 990, 985, 1010, 1005]) as ema, \\
+             patch.object(engine, "calculate_rsi", return_value=60) as rsi, \\
+             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200) as rsi_series, \\
+             patch.object(engine, "calculate_rsi_divergence", return_value={}) as divergence, \\
+             patch.object(engine, "calculate_atr", return_value=2) as atr, \\
+             patch.object(engine, "calculate_adx", return_value={"adx": 30, "plus_di": 30, "minus_di": 10}) as adx:
+            engine.analyze_gold(
+                m5,
+                mtf_candles=mtf,
+                smc_ict_data={"ready": True, "confirmed": False, "bias": "NEUTRAL", "confirmations": []},
+            )
+
+        m5_closes = [candle["close"] for candle in m5]
+        m15_closes = [candle["close"] for candle in m15]
+        self.assertEqual(ema.call_args_list[0].args[0], m5_closes)
+        self.assertEqual(ema.call_args_list[4].args[0], m5_closes)
+        self.assertEqual(ema.call_args_list[5].args[0], m15_closes)
+        self.assertEqual(rsi.call_args.args[0], m5_closes)
+        self.assertEqual(rsi_series.call_args.args[0], m5_closes)
+        self.assertEqual(divergence.call_args.args[0], m5)
+        self.assertEqual(atr.call_args.args[0], m5)
+        self.assertEqual(adx.call_args_list[0].args[0], m5)
+        self.assertEqual(adx.call_args_list[1].args[0], m15)
+
+
 class SmcIctSignalGateTests(unittest.TestCase):
     def _analyze(self, smc):
         from unittest.mock import patch
