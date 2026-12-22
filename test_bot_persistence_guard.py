@@ -76,9 +76,15 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.old_current_candle = bot.current_candle
         self.old_market_builder = bot.MARKET_CANDLE_BUILDER
         self.old_market_gap_guard = bot.MARKET_GAP_GUARD
+        self.old_smc_ict_candles = bot.SMC_ICT_CANDLES
+        self.old_smc_ict_last_refresh = bot.SMC_ICT_LAST_REFRESH
+        self.old_last_analyzed_m5 = bot.LAST_ANALYZED_M5_CANDLE
 
         bot.CANDLES = []
         bot.current_candle = None
+        bot.SMC_ICT_CANDLES = None
+        bot.SMC_ICT_LAST_REFRESH = None
+        bot.LAST_ANALYZED_M5_CANDLE = None
         bot.MARKET_CANDLE_BUILDER = bot.MinuteCandleBuilder("XAUUSD")
         bot.MARKET_GAP_GUARD = bot.MarketGapGuard("XAUUSD")
         bot.STATE_FILE = str(self.state_path)
@@ -99,6 +105,9 @@ class BotPersistenceFailureTests(unittest.TestCase):
         bot.current_candle = self.old_current_candle
         bot.MARKET_CANDLE_BUILDER = self.old_market_builder
         bot.MARKET_GAP_GUARD = self.old_market_gap_guard
+        bot.SMC_ICT_CANDLES = self.old_smc_ict_candles
+        bot.SMC_ICT_LAST_REFRESH = self.old_smc_ict_last_refresh
+        bot.LAST_ANALYZED_M5_CANDLE = self.old_last_analyzed_m5
         if self.old_admin_db_path is None:
             os.environ.pop("GOLD_AI_ADMIN_DB_PATH", None)
         else:
@@ -634,6 +643,81 @@ class BotPersistenceFailureTests(unittest.TestCase):
             asyncio.run(bot.process_price(tick, None))
         self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:01:00Z")
         self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+
+    def _prepare_fresh_m5_analysis_window(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        boundary = now.replace(second=0, microsecond=0)
+        boundary -= timedelta(minutes=boundary.minute % 5)
+        history_end = boundary - timedelta(minutes=2)
+        bot.CANDLES = [
+            {
+                "time": (history_end - timedelta(minutes=199 - i)).isoformat().replace("+00:00", "Z"),
+                "open": 1999.0, "high": 2001.0, "low": 1998.0, "close": 2000.0,
+            }
+            for i in range(200)
+        ]
+        m5 = [
+            {
+                "time": (boundary - timedelta(minutes=5 * (200 - i))).isoformat().replace("+00:00", "Z"),
+                "open": 1999.0, "high": 2001.0, "low": 1998.0, "close": 2000.0,
+            }
+            for i in range(200)
+        ]
+        bot.SMC_ICT_CANDLES = {"H1": [], "M15": [], "M5": m5}
+        bot.SMC_ICT_LAST_REFRESH = datetime.now(timezone.utc)
+        bot.LAST_ANALYZED_M5_CANDLE = None
+        return boundary, m5
+
+    def test_live_entry_analysis_uses_closed_m5_once_and_never_repeats_same_bar(self):
+        boundary, m5 = self._prepare_fresh_m5_analysis_window()
+        first_tick = self._live_tick((boundary - __import__("datetime").timedelta(minutes=1) + __import__("datetime").timedelta(seconds=10)).isoformat().replace("+00:00", "Z"))
+        closing_tick = self._live_tick((boundary + __import__("datetime").timedelta(seconds=10)).isoformat().replace("+00:00", "Z"))
+        next_tick = self._live_tick((boundary + __import__("datetime").timedelta(minutes=1, seconds=10)).isoformat().replace("+00:00", "Z"))
+        analysis_result = {"signal": "WAIT"}
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()):
+            with mock.patch.object(bot, "analyze_gold", return_value=analysis_result) as analyze:
+                with mock.patch.object(bot, "publish_signal", new=mock.AsyncMock()) as publish:
+                    asyncio.run(bot.process_price(first_tick, None))
+                    asyncio.run(bot.process_price(closing_tick, None))
+                    analyze.assert_called_once()
+                    supplied_m5 = analyze.call_args.args[0]
+                    self.assertEqual(
+                        [bar["time"] for bar in supplied_m5],
+                        [bar["time"] for bar in m5],
+                    )
+                    self.assertEqual(analyze.call_args.kwargs["mtf_candles"], bot.SMC_ICT_CANDLES)
+                    self.assertEqual(
+                        bot.LAST_ANALYZED_M5_CANDLE,
+                        m5[-1]["time"],
+                    )
+                    publish.assert_awaited_once_with(
+                        None, analysis_result, m5[-1]["time"], closing_tick["mid"]
+                    )
+                    asyncio.run(bot.process_price(next_tick, None))
+                    analyze.assert_called_once()
+                    publish.assert_awaited_once()
+
+    def test_failed_m5_analysis_does_not_consume_bar_and_retries_next_cycle(self):
+        boundary, m5 = self._prepare_fresh_m5_analysis_window()
+        first_tick = self._live_tick((boundary - __import__("datetime").timedelta(minutes=1) + __import__("datetime").timedelta(seconds=10)).isoformat().replace("+00:00", "Z"))
+        closing_tick = self._live_tick((boundary + __import__("datetime").timedelta(seconds=10)).isoformat().replace("+00:00", "Z"))
+        retry_tick = self._live_tick((boundary + __import__("datetime").timedelta(minutes=1, seconds=10)).isoformat().replace("+00:00", "Z"))
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()):
+            with mock.patch.object(
+                bot, "analyze_gold",
+                side_effect=[RuntimeError("simulated analysis failure"), {"signal": "WAIT"}],
+            ) as analyze:
+                with mock.patch.object(bot, "publish_signal", new=mock.AsyncMock()) as publish:
+                    asyncio.run(bot.process_price(first_tick, None))
+                    with self.assertRaisesRegex(RuntimeError, "simulated analysis failure"):
+                        asyncio.run(bot.process_price(closing_tick, None))
+                    self.assertIsNone(bot.LAST_ANALYZED_M5_CANDLE)
+                    asyncio.run(bot.process_price(retry_tick, None))
+                    self.assertEqual(analyze.call_count, 2)
+                    self.assertEqual(bot.LAST_ANALYZED_M5_CANDLE, m5[-1]["time"])
+                    publish.assert_awaited_once()
 
     def test_startup_history_to_live_gap_discards_stale_baseline(self):
         self._seed_history()
