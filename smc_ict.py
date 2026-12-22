@@ -63,9 +63,13 @@ def _validate_mtf_timestamps(h1: Any, m15: Any, m5: Any) -> bool:
                 if delta < expected:
                     return False
                 if delta > expected:
+                    # Permit normal Friday market close and holiday-weekend
+                    # closures (for example, Good Friday) without accepting
+                    # arbitrary multi-hour gaps during active weekdays.
                     weekend_gap = (
-                        delta > timedelta(hours=12)
-                        and previous.weekday() in (4, 5)
+                        delta > timedelta(hours=2)
+                        and previous.weekday() in (3, 4)
+                        and previous.hour >= 18
                         and current.weekday() in (5, 6, 0)
                     )
                     maintenance_gap = False
