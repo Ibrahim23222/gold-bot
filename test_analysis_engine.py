@@ -127,6 +127,13 @@ class SmcIctSignalGateTests(unittest.TestCase):
              }):
             return engine.analyze_gold(candles, smc_ict_data=smc)
 
+    def test_market_regime_fallback_labels_primary_m5_correctly(self):
+        result = self._analyze({
+            "ready": True, "confirmed": False, "bias": "NEUTRAL",
+            "confirmations": [],
+        })
+        self.assertEqual(result["market_regime"]["timeframe"], "M5")
+
     def test_trend_setup_without_smc_ict_confirmation_stays_wait(self):
         result = self._analyze({
             "ready": True, "confirmed": False, "bias": "BULLISH",
