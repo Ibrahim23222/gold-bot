@@ -227,18 +227,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         mtf_key = (ends["H1"], ends["M15"], ends["M5"])
         if mtf_key != last_mtf_key:
             phase_started = perf_counter()
-            h1 = data["H1"][:ends["H1"]]
-            m15 = data["M15"][:ends["M15"]]
-            m5_closed = data["M5"][:ends["M5"]]
+            # Match the live BiQuote fetch limits exactly for both the SMC
+            # structures and the market-regime context passed into analyze_gold.
+            h1 = data["H1"][:ends["H1"]][-SMC_LOOKBACKS["H1"]:]
+            m15 = data["M15"][:ends["M15"]][-SMC_LOOKBACKS["M15"]:]
+            m5_closed = data["M5"][:ends["M5"]][-SMC_LOOKBACKS["M5"]:]
             cached_mtf_candles = {"H1": h1, "M15": m15, "M5": m5_closed}
-            # Match the live BiQuote fetch limits exactly so structure and indicator
-            # calculations use the same amount of closed-candle history.
-            smc_lookbacks = SMC_LOOKBACKS
-            cached_smc = analyze_smc_ict(
-                h1[-smc_lookbacks["H1"]:],
-                m15[-smc_lookbacks["M15"]:],
-                m5_closed[-smc_lookbacks["M5"]:],
-            )
+            cached_smc = analyze_smc_ict(h1, m15, m5_closed)
             phase_seconds["smc_recompute"] += perf_counter() - phase_started
             smc_recomputations += 1
             last_mtf_key = mtf_key
