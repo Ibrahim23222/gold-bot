@@ -20,6 +20,8 @@ from news_calendar_filter import is_in_news_blackout
 DURATIONS = {"M1": timedelta(minutes=1), "M5": timedelta(minutes=5),
              "M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
 MINIMUMS = {"H1": 20, "M15": 10, "M5": 10}
+PRIMARY_M5_WINDOW = 288
+SMC_LOOKBACKS = {"H1": 168, "M15": 192, "M5": 288}
 
 
 def _time(value: str) -> datetime:
@@ -142,8 +144,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         raise ValueError("decision_start must be earlier than decision_end")
     if end_bound is not None and outcome_bound is not None and outcome_bound < end_bound:
         raise ValueError("outcome_end must not be earlier than decision_end")
-    if len(m5) < 200:
-        raise ValueError(f"Need at least 200 closed M5 candles; received {len(m5)}")
+    if len(m5) < PRIMARY_M5_WINDOW:
+        raise ValueError(f"Need at least {PRIMARY_M5_WINDOW} closed M5 candles; received {len(m5)}")
 
     counts = {"BUY": 0, "SELL": 0}
     outcomes = {"TP1_PROTECTED": 0, "TP1_OPEN": 0, "TP2_PROTECTED": 0,
@@ -205,8 +207,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     outcome_simulation_calls = 0
     outcome_cache_hits = 0
 
-    for index in range(199, len(m5)):
-        window = m5[max(0, index - 199):index + 1]
+    for index in range(PRIMARY_M5_WINDOW - 1, len(m5)):
+        window = m5[max(0, index - PRIMARY_M5_WINDOW + 1):index + 1]
         decision_time = m5_times[index] + DURATIONS["M5"]
         if start_bound is not None and decision_time < start_bound:
             continue
@@ -229,10 +231,9 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             m15 = data["M15"][:ends["M15"]]
             m5_closed = data["M5"][:ends["M5"]]
             cached_mtf_candles = {"H1": h1, "M15": m15, "M5": m5_closed}
-            # Research replay only: cap structural history to a rolling window.
-            # Pattern detectors use at most 50-bar lookbacks; 500 bars retains
-            # substantial recent swing context without rescanning full history.
-            smc_lookbacks = {"H1": 500, "M15": 500, "M5": 500}
+            # Match the live BiQuote fetch limits exactly so structure and indicator
+            # calculations use the same amount of closed-candle history.
+            smc_lookbacks = SMC_LOOKBACKS
             cached_smc = analyze_smc_ict(
                 h1[-smc_lookbacks["H1"]:],
                 m15[-smc_lookbacks["M15"]:],
@@ -495,7 +496,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         }
     return {
         "symbol": "XAUUSD",
-        "method": "closed M5-candle primary multi-timeframe replay; no lookahead; conservative M5 exits; side-aware Bid/Ask when supplied",
+        "method": "closed M5-candle primary replay using live-provider window sizes; no lookahead; conservative M5 exits; side-aware Bid/Ask when supplied",
         "provider": provider,
         "decision_window_utc": {"start_inclusive": start_bound.isoformat() if start_bound else None,
                                 "end_exclusive": end_bound.isoformat() if end_bound else None},
@@ -505,10 +506,10 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "smc_recomputations": smc_recomputations,
             "outcome_simulation_calls": outcome_simulation_calls,
             "outcome_cache_hits": outcome_cache_hits,
-            "smc_rolling_lookbacks": {"H1": 500, "M15": 500, "M5": 500},
+            "smc_rolling_lookbacks": dict(SMC_LOOKBACKS),
             "decision_timeframe": "M5",
-            "m5_decisions_considered": max(0, len(m5) - 199),
-            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, cached MTF candle slices and SMC/ICT per unchanged H1/M15/M5 candle set, shared outcome simulation per signal/stop across independent portfolios, and bounded 500-bar structural windows",
+            "m5_decisions_considered": max(0, len(m5) - PRIMARY_M5_WINDOW + 1),
+            "optimization": "preparsed timestamps, binary-search timeframe cutoffs, cached MTF candle slices and SMC/ICT per unchanged H1/M15/M5 candle set, shared outcome simulation per signal/stop across independent portfolios, and provider-aligned H1/M15/M5 windows",
         },
         "window_counts": {key: len(value) for key, value in data.items()},
         "evaluated_decisions": evaluated,
