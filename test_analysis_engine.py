@@ -82,12 +82,14 @@ class M5EntryAnalysisTests(unittest.TestCase):
             for i in range(200)
         ]
         mtf = {"H1": [], "M15": m15, "M5": m5}
-        with patch.object(engine, "calculate_ema", side_effect=[1010, 1005, 995, 990, 985, 1010, 1005]) as ema, \\
-             patch.object(engine, "calculate_rsi", return_value=60) as rsi, \\
-             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200) as rsi_series, \\
-             patch.object(engine, "calculate_rsi_divergence", return_value={}) as divergence, \\
-             patch.object(engine, "calculate_atr", return_value=2) as atr, \\
-             patch.object(engine, "calculate_adx", return_value={"adx": 30, "plus_di": 30, "minus_di": 10}) as adx:
+        with (
+            patch.object(engine, "calculate_ema", side_effect=[1010, 1005, 995, 990, 985, 1010, 1005]) as ema,
+            patch.object(engine, "calculate_rsi", return_value=60) as rsi,
+            patch.object(engine, "calculate_rsi_series", return_value=[50] * 200) as rsi_series,
+            patch.object(engine, "calculate_rsi_divergence", return_value={}) as divergence,
+            patch.object(engine, "calculate_atr", return_value=2) as atr,
+            patch.object(engine, "calculate_adx", return_value={"adx": 30, "plus_di": 30, "minus_di": 10}) as adx,
+        ):
             engine.analyze_gold(
                 m5,
                 mtf_candles=mtf,
