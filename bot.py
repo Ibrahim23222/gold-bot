@@ -29,6 +29,7 @@ from analysis_engine import analyze_gold
 from biquote_history import fetch_biquote_ohlc_backfill
 from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
+from m5_entry_gate import select_new_closed_m5_candle
 from market_gap_guard import MarketGapGuard
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
 from smart_early_exit import evaluate_smart_early_exit, should_execute_smart_early_exit
@@ -59,6 +60,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 CANDLES = []
 SMC_ICT_CANDLES = None
 SMC_ICT_LAST_REFRESH = None
+LAST_ANALYZED_M5_CANDLE = None
 current_candle = None
 
 # Provider timestamps, not local receive time, define UTC candle boundaries.
@@ -1675,20 +1677,43 @@ async def process_price(data, app):
     )
 
     if len(CANDLES) >= 200:
+        global LAST_ANALYZED_M5_CANDLE
         mtf_candles = None
         if SMC_ICT_CANDLES is not None and SMC_ICT_LAST_REFRESH is not None:
             age_seconds = (datetime.now(timezone.utc) - SMC_ICT_LAST_REFRESH).total_seconds()
             if 0 <= age_seconds <= 180:
                 mtf_candles = SMC_ICT_CANDLES
-        analysis = analyze_gold(CANDLES, mtf_candles=mtf_candles)
+
+        m5_candle = select_new_closed_m5_candle(
+            mtf_candles,
+            data.get("timestamp"),
+            LAST_ANALYZED_M5_CANDLE,
+        )
+        if m5_candle is None:
+            logging.info(
+                "Entry analysis waiting for a fresh, newly closed M5 candle; "
+                "M1 candles remain feed diagnostics only."
+            )
+            return
+
+        # Mark the provider-built M5 candle before analysis so repeated M1 ticks
+        # cannot evaluate or publish the same entry candle more than once.
+        LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
+        analysis = analyze_gold([{
+            "time": candle["time"],
+            "open": candle["open"],
+            "high": candle["high"],
+            "low": candle["low"],
+            "close": candle["close"],
+        } for candle in mtf_candles["M5"]], mtf_candles=mtf_candles)
         print(
-            f"Gold analysis: {analysis}",
+            f"Gold analysis (M5 entry candle {m5_candle['time']}): {analysis}",
             flush=True
         )
         await publish_signal(
             app,
             analysis,
-            closed_candle["time"],
+            m5_candle["time"],
             price
         )
     else:
