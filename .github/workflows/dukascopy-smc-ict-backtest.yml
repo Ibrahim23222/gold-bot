@@ -2,8 +2,7 @@ name: SMC ICT six-month validation (Dukascopy + Exness, Mar-Aug 2026)
 
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "analysis_engine.py"
       - "smc_ict.py"
@@ -12,6 +11,7 @@ on:
       - "test_news_calendar_filter.py"
       - "dukascopy_backtest_data.py"
       - "smc_ict_dukascopy_replay.py"
+      - "smc_ict_dukascopy_monthly_replay.py"
       - "test_dukascopy_backtest_data.py"
       - "test_smc_ict_backtest.py"
       - "exness_tick_backtest_data.py"
@@ -21,8 +21,7 @@ on:
       - ".github/workflows/dukascopy-smc-ict-backtest.yml"
       - ".github/workflows/exness-smc-ict-mar-aug-validation.yml"
   push:
-    branches:
-      - codex/gold-ai-elite-integration
+    branches: [codex/gold-ai-elite-integration]
     paths:
       - "analysis_engine.py"
       - "smc_ict.py"
@@ -31,6 +30,7 @@ on:
       - "test_news_calendar_filter.py"
       - "dukascopy_backtest_data.py"
       - "smc_ict_dukascopy_replay.py"
+      - "smc_ict_dukascopy_monthly_replay.py"
       - "test_dukascopy_backtest_data.py"
       - "test_smc_ict_backtest.py"
       - "exness_tick_backtest_data.py"
@@ -45,9 +45,9 @@ permissions:
   contents: read
 
 jobs:
-  dukascopy-replay:
+  dukascopy-data:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Download pinned historical USD high-impact calendar snapshot
@@ -64,33 +64,109 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Download public XAUUSD BID history with January-February warm-up and March-August 2026 holdout
+      - name: Download public XAUUSD BID history with January-February warm-up
         run: |
+          set -euo pipefail
           mkdir -p historical-data
           for timeframe in m1 m5 m15 h1; do
             npx --yes dukascopy-node@1.52.0 \
-              -i xauusd \
-              -from 2026-01-01 \
-              -to 2026-08-31 \
-              -t "$timeframe" \
-              -p bid \
-              -f csv \
-              -dir historical-data \
-              -fn "xauusd-$timeframe" \
-              --cache \
-              --retries 3 \
-              --batch-pause 2000
+              -i xauusd -from 2026-01-01 -to 2026-08-31 \
+              -t "$timeframe" -p bid -f csv -dir historical-data \
+              -fn "xauusd-$timeframe" --cache --retries 3 --batch-pause 2000
           done
-      - name: Compile historical replay modules
-        run: python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_replay.py news_calendar_filter.py test_news_calendar_filter.py
-      - name: Validate source files and run independent holdout replay
-        run: python smc_ict_dukascopy_replay.py
-      - name: Upload Dukascopy diagnostic replay report
+      - name: Validate Python modules and unit tests
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_monthly_replay.py news_calendar_filter.py
+          python -m unittest discover -v
+      - name: Upload shared historical data and calendar
         uses: actions/upload-artifact@v4
         with:
-          name: smc-ict-dukascopy-validation-mar-aug-2026
-          path: smc_ict_dukascopy_results.json
+          name: dukascopy-historical-data
+          path: |
+            historical-data/
+            forexfactory_calendar.csv
           if-no-files-found: error
+          retention-days: 2
+
+  dukascopy-monthly-replay:
+    needs: dukascopy-data
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        month: ["2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download shared historical data
+        uses: actions/download-artifact@v4
+        with:
+          name: dukascopy-historical-data
+          path: .
+      - name: Compile monthly replay
+        run: python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_monthly_replay.py news_calendar_filter.py
+      - name: Run monthly holdout replay with full warm-up and exit window
+        run: |
+          set -euo pipefail
+          python smc_ict_dukascopy_monthly_replay.py --month "${{ matrix.month }}"
+      - name: Upload completed monthly report immediately
+        uses: actions/upload-artifact@v4
+        with:
+          name: smc-ict-dukascopy-month-${{ matrix.month }}
+          path: smc_ict_dukascopy_${{ matrix.month }}_results.json
+          if-no-files-found: error
+          retention-days: 30
+
+  dukascopy-aggregate:
+    needs: dukascopy-monthly-replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download all monthly reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: smc-ict-dukascopy-month-*
+          path: monthly-results
+          merge-multiple: true
+      - name: Build six-month diagnostic index
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files = sorted(Path("monthly-results").glob("smc_ict_dukascopy_2026-*_results.json"))
+          expected = 6
+          if len(files) != expected:
+              raise SystemExit(f"Expected {expected} monthly reports, found {len(files)}")
+          reports = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+          summary = {
+              "symbol": "XAUUSD",
+              "provider": "Dukascopy public BID candles (research-only)",
+              "period_utc": {"start_inclusive": "2026-03-01T00:00:00+00:00", "end_exclusive": "2026-09-01T00:00:00+00:00"},
+              "aggregation_note": "Monthly reports are independent portfolios with a monthly lock reset. Do not sum their results as one continuous six-month portfolio.",
+              "months_completed": [report["holdout_month_utc"] for report in reports],
+              "monthly_reports": reports,
+          }
+          Path("smc_ict_dukascopy_mar_aug_2026_monthly_index.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print("Completed monthly reports:", summary["months_completed"])
+          PY
+      - name: Upload combined monthly report index
+        uses: actions/upload-artifact@v4
+        with:
+          name: smc-ict-dukascopy-validation-mar-aug-2026-monthly-index
+          path: smc_ict_dukascopy_mar_aug_2026_monthly_index.json
+          if-no-files-found: error
+          retention-days: 30
 
   exness-replay:
     runs-on: ubuntu-latest
