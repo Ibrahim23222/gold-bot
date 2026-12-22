@@ -153,8 +153,8 @@ class SmcIctBacktestTests(unittest.TestCase):
             }
 
         m5 = [candle(base + timedelta(minutes=5 * i)) for i in range(205)]
-        m15 = [candle(base - timedelta(hours=30) + timedelta(minutes=15 * i)) for i in range(160)]
-        h1 = [candle(base - timedelta(hours=30) + timedelta(hours=i)) for i in range(40)]
+        m15 = [candle(base - timedelta(hours=30) + timedelta(minutes=15 * i)) for i in range(188)]
+        h1 = [candle(base - timedelta(hours=30) + timedelta(hours=i)) for i in range(47)]
         smc = {
             "confirmed": False, "bias": None, "confirmations": [],
             "m15_trigger_confirmations": [], "location_aligned": False,
