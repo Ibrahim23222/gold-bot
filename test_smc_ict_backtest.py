@@ -1,9 +1,10 @@
 # Regression coverage for conservative entry fills and single-position replay.
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, simulate_outcome
+from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome
 
 
 class SmcIctBacktestTests(unittest.TestCase):
@@ -140,6 +141,47 @@ class SmcIctBacktestTests(unittest.TestCase):
         sell = calculate_risk_levels(2000, 7.5, "SELL")
         self.assertEqual(buy, (1990, [2010, 2015, 2020], 10))
         self.assertEqual(sell, (2010, [1990, 1985, 1980], 10))
+
+
+    def test_replay_uses_closed_m5_candles_as_primary_decision_timeframe(self):
+        base = datetime(2026, 3, 1, tzinfo=timezone.utc)
+
+        def candle(stamp):
+            return {
+                "time": stamp.isoformat().replace("+00:00", "Z"),
+                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5,
+            }
+
+        m5 = [candle(base + timedelta(minutes=5 * i)) for i in range(205)]
+        m15 = [candle(base - timedelta(hours=30) + timedelta(minutes=15 * i)) for i in range(160)]
+        h1 = [candle(base - timedelta(hours=30) + timedelta(hours=i)) for i in range(40)]
+        smc = {
+            "confirmed": False, "bias": None, "confirmations": [],
+            "m15_trigger_confirmations": [], "location_aligned": False,
+            "h1_structure": {"bias": "NEUTRAL", "prior_bias": "NEUTRAL",
+                             "high_trend": "UNKNOWN", "low_trend": "UNKNOWN",
+                             "high_pivot_count": 0, "low_pivot_count": 0},
+            "m5_structure": {"bias": "NEUTRAL"},
+        }
+        observed_windows = []
+
+        def fake_analyze(candles, **kwargs):
+            observed_windows.append(candles)
+            return {"signal": "WAIT", "reason": "test wait", "base_setup": None,
+                    "smc_ict": kwargs["smc_ict_data"]}
+
+        data = {"M1": [], "M5": m5, "M15": m15, "H1": h1}
+        with patch("smc_ict_backtest.analyze_smc_ict", return_value=smc), \
+             patch("smc_ict_backtest.analyze_gold", side_effect=fake_analyze):
+            result = run_backtest(data)
+
+        self.assertEqual(len(observed_windows), 6)
+        self.assertTrue(all(len(window) == 200 for window in observed_windows))
+        self.assertEqual(observed_windows[0][0]["time"], m5[0]["time"])
+        self.assertEqual(observed_windows[0][-1]["time"], m5[199]["time"])
+        self.assertEqual(result["performance_diagnostics"]["decision_timeframe"], "M5")
+        self.assertEqual(result["performance_diagnostics"]["m5_decisions_considered"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()
