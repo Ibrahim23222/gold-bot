@@ -152,9 +152,9 @@ class SmcIctBacktestTests(unittest.TestCase):
                 "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5,
             }
 
-        m5 = [candle(base + timedelta(minutes=5 * i)) for i in range(205)]
-        m15 = [candle(base - timedelta(hours=30) + timedelta(minutes=15 * i)) for i in range(188)]
-        h1 = [candle(base - timedelta(hours=30) + timedelta(hours=i)) for i in range(47)]
+        m5 = [candle(base + timedelta(minutes=5 * i)) for i in range(293)]
+        m15 = [candle(base - timedelta(hours=30) + timedelta(minutes=15 * i)) for i in range(218)]
+        h1 = [candle(base - timedelta(hours=30) + timedelta(hours=i)) for i in range(55)]
         smc = {
             "confirmed": False, "bias": None, "confirmations": [],
             "m15_trigger_confirmations": [], "location_aligned": False,
@@ -176,9 +176,9 @@ class SmcIctBacktestTests(unittest.TestCase):
             result = run_backtest(data)
 
         self.assertEqual(len(observed_windows), 6)
-        self.assertTrue(all(len(window) == 200 for window in observed_windows))
+        self.assertTrue(all(len(window) == 288 for window in observed_windows))
         self.assertEqual(observed_windows[0][0]["time"], m5[0]["time"])
-        self.assertEqual(observed_windows[0][-1]["time"], m5[199]["time"])
+        self.assertEqual(observed_windows[0][-1]["time"], m5[287]["time"])
         self.assertEqual(result["performance_diagnostics"]["decision_timeframe"], "M5")
         self.assertEqual(result["performance_diagnostics"]["m5_decisions_considered"], 6)
 
