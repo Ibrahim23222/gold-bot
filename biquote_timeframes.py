@@ -90,8 +90,14 @@ def fetch_timeframe(interval, limit, *, symbol="XAUUSD", timeout=15):
 
 
 def _is_market_session_gap(previous, current, delta):
-    # Gold has a weekend closure and a short daily maintenance break.
-    if delta > timedelta(hours=12) and previous.weekday() in (4, 5) and current.weekday() in (5, 6, 0):
+    # Permit the normal Friday close and evening holiday closures
+    # (for example, Good Friday), while rejecting weekday data outages.
+    if (
+        delta > timedelta(hours=2)
+        and previous.weekday() in (3, 4)
+        and previous.hour >= 18
+        and current.weekday() in (5, 6, 0)
+    ):
         return True
     if delta <= timedelta(hours=2):
         cursor = previous.replace(minute=0, second=0, microsecond=0)
