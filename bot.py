@@ -1696,9 +1696,9 @@ async def process_price(data, app):
             )
             return
 
-        # Mark the provider-built M5 candle before analysis so repeated M1 ticks
-        # cannot evaluate or publish the same entry candle more than once.
-        LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
+        # Analyze first. If the analysis itself raises, leave this candle
+        # eligible for the next valid processing cycle instead of silently
+        # consuming it. Once analysis returns, mark it before any Telegram send.
         analysis = analyze_gold([{
             "time": candle["time"],
             "open": candle["open"],
@@ -1706,6 +1706,7 @@ async def process_price(data, app):
             "low": candle["low"],
             "close": candle["close"],
         } for candle in mtf_candles["M5"]], mtf_candles=mtf_candles)
+        LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
         print(
             f"Gold analysis (M5 entry candle {m5_candle['time']}): {analysis}",
             flush=True
