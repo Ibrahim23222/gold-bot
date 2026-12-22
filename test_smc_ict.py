@@ -263,5 +263,26 @@ class MultiTimeframeTimestampTests(unittest.TestCase):
         self.assertFalse(smc_ict.analyze_smc_ict(h1, m15, m5)["ready"])
 
 
+    def test_friday_close_and_good_friday_market_gaps_are_accepted(self):
+        friday_h1 = self._dated("2026-07-31T01:00:00", 20, 60)
+        friday_h1 += self._dated("2026-08-01T00:00:00", 1, 60)
+        friday_m15 = self._dated("2026-07-31T22:30:00", 10, 15)
+        friday_m5 = self._dated("2026-08-01T00:10:00", 10, 5)
+        self.assertTrue(smc_ict._validate_mtf_timestamps(friday_h1, friday_m15, friday_m5))
+
+        holiday_h1 = self._dated("2026-04-02T01:00:00", 20, 60)
+        holiday_h1 += self._dated("2026-04-05T00:00:00", 1, 60)
+        holiday_m15 = self._dated("2026-04-04T22:30:00", 10, 15)
+        holiday_m5 = self._dated("2026-04-05T00:10:00", 10, 5)
+        self.assertTrue(smc_ict._validate_mtf_timestamps(holiday_h1, holiday_m15, holiday_m5))
+
+    def test_multi_hour_weekday_data_gap_remains_rejected(self):
+        h1 = self._dated("2026-07-29T01:00:00", 20, 60)
+        h1 += self._dated("2026-07-30T00:00:00", 1, 60)
+        m15 = self._dated("2026-07-29T22:30:00", 10, 15)
+        m5 = self._dated("2026-07-30T00:10:00", 10, 5)
+        self.assertFalse(smc_ict._validate_mtf_timestamps(h1, m15, m5))
+
+
 if __name__ == "__main__":
     unittest.main()
