@@ -4,10 +4,28 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome
+from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup
 
 
 class SmcIctBacktestTests(unittest.TestCase):
+    def test_smc_gate_diagnostics_identify_each_missing_sell_confirmation(self):
+        checks = smc_gate_checks_for_setup("SELL", {
+            "bias": "BEARISH",
+            "m15_trigger_confirmations": [],
+            "location_aligned": False,
+            "m5_structure": {"bias": "BULLISH", "bos": None, "choch": None},
+        })
+        self.assertEqual(checks, {
+            "h1_bias_aligned": True,
+            "m15_trigger_aligned": False,
+            "m5_structure_aligned": False,
+            "m5_break_aligned": False,
+            "location_aligned": False,
+        })
+
+    def test_smc_gate_diagnostics_ignore_non_setup(self):
+        self.assertEqual(smc_gate_checks_for_setup("NONE", {}), {})
+
     def test_decision_window_is_start_inclusive_and_end_exclusive(self):
         start = datetime(2026, 12, 1, tzinfo=timezone.utc)
         end = datetime(2027, 1, 1, tzinfo=timezone.utc)
