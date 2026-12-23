@@ -36,6 +36,21 @@ def closed_asof(candles: list[dict], asof: datetime, duration: timedelta) -> lis
     return [bar for bar in candles if _time(bar["time"]) + duration <= asof]
 
 
+def smc_gate_checks_for_setup(base_setup: str, smc: dict) -> dict:
+    """Explain which independent SMC/ICT confirmations block an indicator setup."""
+    expected = {"BUY": "BULLISH", "SELL": "BEARISH"}.get(base_setup)
+    if expected is None:
+        return {}
+    structure = smc.get("m5_structure", {}) if isinstance(smc, dict) else {}
+    return {
+        "h1_bias_aligned": smc.get("bias") == expected,
+        "m15_trigger_aligned": bool(smc.get("m15_trigger_confirmations")),
+        "m5_structure_aligned": structure.get("bias") == expected,
+        "m5_break_aligned": structure.get("bos") == expected or structure.get("choch") == expected,
+        "location_aligned": smc.get("location_aligned") is True,
+    }
+
+
 def _touches(bar: dict, level: float) -> bool:
     return float(bar["low"]) <= level <= float(bar["high"])
 
@@ -161,6 +176,9 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     h1_pivot_counts = {}
     m5_bias_counts = {}
     smc_confirmed_count = 0
+    smc_gate_evaluations = 0
+    smc_gate_passed = 0
+    smc_gate_failures = {name: 0 for name in ("h1_bias_aligned", "m15_trigger_aligned", "m5_structure_aligned", "m5_break_aligned", "location_aligned")}
     smc_confirmation_counts = {}
     m15_trigger_distribution = {}
     location_aligned_count = 0
@@ -251,6 +269,14 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         base_setup = analysis.get("base_setup") or "NONE"
         base_setup_counts[base_setup] = base_setup_counts.get(base_setup, 0) + 1
         smc = analysis.get("smc_ict", {})
+        if base_setup in ("BUY", "SELL"):
+            checks = smc_gate_checks_for_setup(base_setup, smc)
+            smc_gate_evaluations += 1
+            if all(checks.values()) and smc.get("confirmed") is True and smc.get("bias") == ("BULLISH" if base_setup == "BUY" else "BEARISH"):
+                smc_gate_passed += 1
+            for check_name, passed in checks.items():
+                if not passed:
+                    smc_gate_failures[check_name] += 1
         if m15:
             event_key = m15[-1]["time"]
             sweep = smc.get("m15_liquidity_sweep", {})
@@ -520,6 +546,12 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "h1_swing_progression_distribution": h1_swing_progression_counts,
         "m5_structure_bias_counts": m5_bias_counts,
         "smc_ict_confirmed_decisions": smc_confirmed_count,
+        "smc_gate_diagnostics_for_indicator_setups": {
+            "evaluated_setups": smc_gate_evaluations,
+            "fully_confirmed_setups": smc_gate_passed,
+            "failed_checks": smc_gate_failures,
+            "note": "Failure counts overlap; each is counted independently for every BUY/SELL indicator setup. Diagnostic only; entry rules are unchanged.",
+        },
         "aligned_confirmation_count_distribution": smc_confirmation_counts,
         "m15_trigger_count_distribution": m15_trigger_distribution,
         "location_aligned_decisions": location_aligned_count,
