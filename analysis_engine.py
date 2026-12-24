@@ -350,7 +350,14 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
         return {
             "signal": "WAIT",
             "reason": "Need 200 closed candles",
-            "candles": len(candles)
+            "candles": len(candles),
+            "diagnostics": {
+                "entry_timeframe": "M5",
+                "required_closed_candles": 200,
+                "received_closed_candles": len(candles),
+                "indicators_calculated": False,
+                "blocked_at": "M5_HISTORY_WARMUP",
+            },
         }
 
     closes = [
@@ -401,7 +408,22 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
         return {
             "symbol": SYMBOL,
             "signal": "WAIT",
-            "reason": "Invalid market data or indicators"
+            "reason": "Invalid market data or indicators",
+            "diagnostics": {
+                "entry_timeframe": "M5",
+                "m5_closed_candles": len(candles),
+                "indicators_available": {
+                    "ema9": ema9 is not None,
+                    "ema21": ema21 is not None,
+                    "ema50": ema50 is not None,
+                    "ema100": ema100 is not None,
+                    "ema200": ema200 is not None,
+                    "rsi": rsi is not None,
+                    "atr": atr is not None and atr > 0,
+                    "adx": adx_data is not None,
+                },
+                "blocked_at": "INDICATOR_VALIDATION",
+            },
         }
 
     adx = adx_data["adx"]
@@ -448,7 +470,70 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
     )
     base_setup = "BUY" if bullish_setup else "SELL" if bearish_setup else None
 
+    entry_diagnostics = {
+        "entry_timeframe": "M5",
+        "m5_closed_candles": len(candles),
+        "mtf_closed_candles": {
+            name: len(mtf_candles.get(name, []))
+            for name in ("H1", "M15", "M5")
+        } if isinstance(mtf_candles, dict) else {"H1": 0, "M15": 0, "M5": 0},
+        "indicators_available": {
+            "ema9": ema9 is not None,
+            "ema21": ema21 is not None,
+            "ema50": ema50 is not None,
+            "ema100": ema100 is not None,
+            "ema200": ema200 is not None,
+            "rsi": rsi is not None,
+            "atr": atr is not None and atr > 0,
+            "adx": adx_data is not None,
+        },
+        "indicator_values": {
+            "adx": round(adx, 2),
+            "plus_di": round(plus_di, 2),
+            "minus_di": round(minus_di, 2),
+            "rsi": round(rsi, 2),
+        },
+        "entry_gates": {
+            "BUY": {
+                "ema_alignment": ema9 > ema21 > ema50 > ema100 > ema200,
+                "price_above_ema50": entry > ema50,
+                "adx_at_least_minimum": adx >= ADX_MINIMUM,
+                "plus_di_above_minus_di": plus_di > minus_di,
+                "rsi_in_range": 52 < rsi < 68,
+                "m5_candle_bullish": bullish_candle,
+                "base_setup": bullish_setup,
+            },
+            "SELL": {
+                "ema_alignment": ema9 < ema21 < ema50 < ema100 < ema200,
+                "price_below_ema50": entry < ema50,
+                "adx_at_least_minimum": adx >= ADX_MINIMUM,
+                "minus_di_above_plus_di": minus_di > plus_di,
+                "rsi_in_range": 32 < rsi < 48,
+                "m5_candle_bearish": bearish_candle,
+                "base_setup": bearish_setup,
+            },
+        },
+        "smc_ict_gate": {
+            "ready": smc_ict_data.get("ready"),
+            "reason": smc_ict_data.get("reason"),
+            "bias": smc_ict_data.get("bias"),
+            "confirmed": smc_ict_data.get("confirmed") is True,
+            "bias_aligned_buy": smc_ict_data.get("bias") == "BULLISH",
+            "bias_aligned_sell": smc_ict_data.get("bias") == "BEARISH",
+            "m15_trigger_count": len(smc_ict_data.get("m15_trigger_confirmations", []))
+                if isinstance(smc_ict_data.get("m15_trigger_confirmations"), list) else 0,
+            "location_aligned": smc_ict_data.get("location_aligned"),
+            "m5_structure_bias": (smc_ict_data.get("m5_structure") or {}).get("bias")
+                if isinstance(smc_ict_data.get("m5_structure"), dict) else None,
+            "m5_bos": (smc_ict_data.get("m5_structure") or {}).get("bos")
+                if isinstance(smc_ict_data.get("m5_structure"), dict) else None,
+            "m5_choch": (smc_ict_data.get("m5_structure") or {}).get("choch")
+                if isinstance(smc_ict_data.get("m5_structure"), dict) else None,
+        },
+    }
+
     common_data = {
+        "diagnostics": entry_diagnostics,
         "base_setup": base_setup,
         "smc_ict": smc_ict_data,
         "market_regime": market_regime,
