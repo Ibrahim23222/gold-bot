@@ -1679,10 +1679,26 @@ async def process_price(data, app):
     if len(CANDLES) >= 200:
         global LAST_ANALYZED_M5_CANDLE
         mtf_candles = None
+        mtf_age_seconds = None
+        mtf_cache_status = "MISSING"
         if SMC_ICT_CANDLES is not None and SMC_ICT_LAST_REFRESH is not None:
-            age_seconds = (datetime.now(timezone.utc) - SMC_ICT_LAST_REFRESH).total_seconds()
-            if 0 <= age_seconds <= 180:
+            mtf_age_seconds = (
+                datetime.now(timezone.utc) - SMC_ICT_LAST_REFRESH
+            ).total_seconds()
+            if 0 <= mtf_age_seconds <= 180:
                 mtf_candles = SMC_ICT_CANDLES
+                mtf_cache_status = "FRESH"
+            else:
+                mtf_cache_status = "STALE"
+
+        if mtf_candles is None:
+            logging.warning(
+                "ENTRY_GATE_BLOCKED reason=MTF_CACHE_%s age_seconds=%s "
+                "live_m1_closed=%s; waiting for fresh H1/M15/M5 provider candles",
+                mtf_cache_status,
+                round(mtf_age_seconds, 1) if mtf_age_seconds is not None else None,
+                len(CANDLES),
+            )
 
         m5_candle = select_new_closed_m5_candle(
             mtf_candles,
@@ -1690,9 +1706,19 @@ async def process_price(data, app):
             LAST_ANALYZED_M5_CANDLE,
         )
         if m5_candle is None:
+            latest_m5_time = None
+            if isinstance(mtf_candles, dict) and isinstance(mtf_candles.get("M5"), list) and mtf_candles["M5"]:
+                latest_m5_time = mtf_candles["M5"][-1].get("time")
             logging.info(
-                "Entry analysis waiting for a fresh, newly closed M5 candle; "
-                "M1 candles remain feed diagnostics only."
+                "ENTRY_GATE_BLOCKED reason=NO_FRESH_CLOSED_M5 "
+                "tick_timestamp=%s latest_m5_open_time=%s last_analyzed_m5=%s "
+                "mtf_cache_status=%s mtf_age_seconds=%s live_m1_closed=%s",
+                data.get("timestamp"),
+                latest_m5_time,
+                LAST_ANALYZED_M5_CANDLE,
+                mtf_cache_status,
+                round(mtf_age_seconds, 1) if mtf_age_seconds is not None else None,
+                len(CANDLES),
             )
             return
 
@@ -1732,7 +1758,16 @@ async def smc_ict_timeframe_loop():
             refreshed = await asyncio.to_thread(fetch_smc_ict_timeframes)
             SMC_ICT_CANDLES = refreshed
             SMC_ICT_LAST_REFRESH = datetime.now(timezone.utc)
-            logging.info("SMC/ICT closed H1/M15/M5 candle cache refreshed")
+            logging.info(
+                "SMC/ICT_TIMEFRAME_CACHE_REFRESHED counts=H1:%s,M15:%s,M5:%s "
+                "latest_open_times=H1:%s,M15:%s,M5:%s",
+                len(refreshed.get("H1", [])),
+                len(refreshed.get("M15", [])),
+                len(refreshed.get("M5", [])),
+                refreshed.get("H1", [])[-1].get("time") if refreshed.get("H1") else None,
+                refreshed.get("M15", [])[-1].get("time") if refreshed.get("M15") else None,
+                refreshed.get("M5", [])[-1].get("time") if refreshed.get("M5") else None,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
