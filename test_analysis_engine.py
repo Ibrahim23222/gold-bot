@@ -141,6 +141,14 @@ class SmcIctSignalGateTests(unittest.TestCase):
         })
         self.assertEqual(result["base_setup"], "BUY")
         self.assertEqual(result["signal"], "WAIT")
+        gates = result["diagnostics"]["entry_gates"]["BUY"]
+        self.assertTrue(gates["ema_alignment"])
+        self.assertTrue(gates["price_above_ema50"])
+        self.assertTrue(gates["adx_at_least_minimum"])
+        self.assertTrue(gates["plus_di_above_minus_di"])
+        self.assertTrue(gates["rsi_in_range"])
+        self.assertTrue(gates["m5_candle_bullish"])
+        self.assertFalse(result["diagnostics"]["smc_ict_gate"]["confirmed"])
 
     def test_buy_requires_bullish_smc_ict_confirmation(self):
         result = self._analyze({
@@ -150,6 +158,8 @@ class SmcIctSignalGateTests(unittest.TestCase):
         self.assertEqual(result["signal"], "BUY")
         self.assertEqual(result["stop_loss"], 990.0)
         self.assertEqual(result["take_profit"], [1010.0, 1015.0, 1020.0])
+        self.assertTrue(result["diagnostics"]["entry_gates"]["BUY"]["base_setup"])
+        self.assertTrue(result["diagnostics"]["smc_ict_gate"]["bias_aligned_buy"])
 
     def test_opposite_smc_ict_bias_blocks_buy(self):
         result = self._analyze({
@@ -157,6 +167,16 @@ class SmcIctSignalGateTests(unittest.TestCase):
             "confirmations": ["LIQUIDITY_SWEEP", "M5_BOS", "PREMIUM"],
         })
         self.assertEqual(result["signal"], "WAIT")
+
+
+class EntryDiagnosticsWarmupTests(unittest.TestCase):
+    def test_insufficient_m5_history_reports_warmup_without_indicators(self):
+        candles = [{"open": 1, "high": 2, "low": 0.5, "close": 1.5} for _ in range(199)]
+        result = engine.analyze_gold(candles)
+        self.assertEqual(result["signal"], "WAIT")
+        self.assertEqual(result["diagnostics"]["blocked_at"], "M5_HISTORY_WARMUP")
+        self.assertEqual(result["diagnostics"]["received_closed_candles"], 199)
+        self.assertFalse(result["diagnostics"]["indicators_calculated"])
 
 
 if __name__=="__main__":
