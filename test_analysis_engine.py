@@ -137,7 +137,7 @@ class SmcIctSignalGateTests(unittest.TestCase):
         }
         with patch.object(engine, "calculate_ema", side_effect=[
             1010, 1005, 995, 990, 985, 1010, 1005
-        ]), \
+        ] * 2), \
              patch.object(engine, "calculate_rsi", return_value=51), \
              patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \
              patch.object(engine, "calculate_rsi_divergence", return_value={}), \
