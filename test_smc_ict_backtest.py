@@ -294,7 +294,7 @@ class SmcIctBacktestTests(unittest.TestCase):
              patch("smc_ict_backtest.analyze_gold", side_effect=fake_analyze):
             result = run_backtest(data)
 
-        self.assertEqual(len(observed_windows), 6)
+        self.assertEqual(len(observed_windows), 6 * 5)
         self.assertTrue(all(len(window) == 288 for window in observed_windows))
         self.assertEqual(observed_windows[0][0]["time"], m5[0]["time"])
         self.assertEqual(observed_windows[0][-1]["time"], m5[287]["time"])
