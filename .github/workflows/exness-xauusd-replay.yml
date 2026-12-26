@@ -1,0 +1,89 @@
+name: Exness XAUUSD side-aware SMC ICT replay
+
+on:
+  push:
+    branches:
+      - codex/gold-ai-elite-integration
+    paths:
+      - ".github/workflows/exness-xauusd-replay.yml"
+      - "smc_ict_backtest.py"
+      - "smc_ict_exness_replay.py"
+      - "exness_tick_backtest_data.py"
+      - "analysis_engine.py"
+      - "smc_ict.py"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout research code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download verified Exness monthly archive artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: exness-xauusd-sep-dec-2026
+          repository: Ibrahim23222/gold-bot
+          run-id: 49779849619
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: exness-months
+
+      - name: Repackage monthly ZIPs for the loader
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          files=sorted(Path("exness-months").glob("*.zip"))
+          if len(files) < 3:
+              raise SystemExit(f"Expected at least three monthly archives, found {len(files)}")
+          with zipfile.ZipFile("exness-xauusd-sep-dec-2026.zip", "w", zipfile.ZIP_STORED) as outer:
+              for path in files:
+                  outer.write(path, arcname=path.name)
+          print("Prepared monthly archives:", [path.name for path in files])
+          PY
+
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+          test -s forexfactory_calendar.csv
+          head -n 1 forexfactory_calendar.csv
+
+      - name: Run side-aware Exness replay
+        run: |
+          set -euo pipefail
+          python smc_ict_exness_replay.py \
+            --archive exness-xauusd-sep-dec-2026.zip \
+            --output smc_ict_exness_results.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result=json.loads(Path("smc_ict_exness_results.json").read_text())
+          summary={key:result.get(key) for key in (
+              "provider","window_counts","evaluated_decisions","signals",
+              "outcomes","resolved_trades","wins","win_rate_percent",
+              "net_approved_points","stop_distance_comparison_independent_replays"
+          )}
+          print(json.dumps(summary, indent=2))
+          PY
+
+      - name: Upload Exness research replay report
+        uses: actions/upload-artifact@v4
+        with:
+          name: exness-xauusd-side-aware-replay-report
+          path: smc_ict_exness_results.json
+          if-no-files-found: error
+          retention-days: 14

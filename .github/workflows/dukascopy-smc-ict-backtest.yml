@@ -1,0 +1,252 @@
+name: SMC ICT six-month validation (Dukascopy + Exness, Mar-Aug 2026)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "analysis_engine.py"
+      - "smc_ict.py"
+      - "smc_ict_backtest.py"
+      - "news_calendar_filter.py"
+      - "test_news_calendar_filter.py"
+      - "dukascopy_backtest_data.py"
+      - "smc_ict_dukascopy_replay.py"
+      - "smc_ict_dukascopy_monthly_replay.py"
+      - "test_dukascopy_backtest_data.py"
+      - "test_smc_ict_backtest.py"
+      - "exness_tick_backtest_data.py"
+      - "smc_ict_exness_replay.py"
+      - "test_exness_tick_backtest_data.py"
+      - "requirements.txt"
+      - ".github/workflows/dukascopy-smc-ict-backtest.yml"
+      - ".github/workflows/exness-smc-ict-mar-aug-validation.yml"
+  push:
+    branches: [codex/gold-ai-elite-integration]
+    paths:
+      - "analysis_engine.py"
+      - "smc_ict.py"
+      - "smc_ict_backtest.py"
+      - "news_calendar_filter.py"
+      - "test_news_calendar_filter.py"
+      - "dukascopy_backtest_data.py"
+      - "smc_ict_dukascopy_replay.py"
+      - "smc_ict_dukascopy_monthly_replay.py"
+      - "test_dukascopy_backtest_data.py"
+      - "test_smc_ict_backtest.py"
+      - "exness_tick_backtest_data.py"
+      - "smc_ict_exness_replay.py"
+      - "test_exness_tick_backtest_data.py"
+      - "requirements.txt"
+      - ".github/workflows/dukascopy-smc-ict-backtest.yml"
+      - ".github/workflows/exness-smc-ict-mar-aug-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dukascopy-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+          test -s forexfactory_calendar.csv
+          head -n 1 forexfactory_calendar.csv
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download public XAUUSD BID history with January-February warm-up
+        run: |
+          set -euo pipefail
+          mkdir -p historical-data
+          for timeframe in m1 m5 m15 h1; do
+            npx --yes dukascopy-node@1.52.0 \
+              -i xauusd -from 2026-01-01 -to 2026-08-31 \
+              -t "$timeframe" -p bid -f csv -dir historical-data \
+              -fn "xauusd-$timeframe" --cache --retries 3 --batch-pause 2000
+          done
+      - name: Validate Python modules and unit tests
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_monthly_replay.py news_calendar_filter.py
+          python -m unittest discover -v
+      - name: Upload shared historical data and calendar
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukascopy-historical-data
+          path: |
+            historical-data/
+            forexfactory_calendar.csv
+          if-no-files-found: error
+          retention-days: 2
+
+  dukascopy-monthly-replay:
+    needs: dukascopy-data
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        month: ["2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download shared historical data
+        uses: actions/download-artifact@v4
+        with:
+          name: dukascopy-historical-data
+          path: .
+      - name: Compile monthly replay
+        run: python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_monthly_replay.py news_calendar_filter.py
+      - name: Run monthly holdout replay with full warm-up and exit window
+        run: |
+          set -euo pipefail
+          python smc_ict_dukascopy_monthly_replay.py --month "${{ matrix.month }}"
+      - name: Upload completed monthly report immediately
+        uses: actions/upload-artifact@v4
+        with:
+          name: smc-ict-dukascopy-month-${{ matrix.month }}
+          path: smc_ict_dukascopy_${{ matrix.month }}_results.json
+          if-no-files-found: error
+          retention-days: 30
+
+  dukascopy-aggregate:
+    needs: dukascopy-monthly-replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download all monthly reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: smc-ict-dukascopy-month-*
+          path: monthly-results
+          merge-multiple: true
+      - name: Build six-month diagnostic index
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files = sorted(Path("monthly-results").glob("smc_ict_dukascopy_2026-*_results.json"))
+          expected = 6
+          if len(files) != expected:
+              raise SystemExit(f"Expected {expected} monthly reports, found {len(files)}")
+          reports = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+          summary = {
+              "symbol": "XAUUSD",
+              "provider": "Dukascopy public BID candles (research-only)",
+              "period_utc": {"start_inclusive": "2026-03-01T00:00:00+00:00", "end_exclusive": "2026-09-01T00:00:00+00:00"},
+              "aggregation_note": "Monthly reports are independent portfolios with a monthly lock reset. Do not sum their results as one continuous six-month portfolio.",
+              "months_completed": [report["holdout_month_utc"] for report in reports],
+              "monthly_reports": reports,
+          }
+          Path("smc_ict_dukascopy_mar_aug_2026_monthly_index.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print("Completed monthly reports:", summary["months_completed"])
+          PY
+      - name: Upload combined monthly report index
+        uses: actions/upload-artifact@v4
+        with:
+          name: smc-ict-dukascopy-validation-mar-aug-2026-monthly-index
+          path: smc_ict_dukascopy_mar_aug_2026_monthly_index.json
+          if-no-files-found: error
+          retention-days: 30
+
+  exness-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+          test -s forexfactory_calendar.csv
+          head -n 1 forexfactory_calendar.csv
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Download January-August Exness XAUUSD archives (Jan-Feb warm-up)
+        run: |
+          set -euo pipefail
+          mkdir -p exness-months
+          for month in 01 02 03 04 05 06 07 08; do
+            url="https://ticks.ex2archive.com/ticks/XAUUSD/2026/${month}/Exness_XAUUSD_2026_${month}.zip"
+            echo "Downloading Exness XAUUSD 2026-${month}"
+            curl --fail --location --retry 2 --max-time 360 "${url}" \
+              -o "exness-months/XAUUSD_2026_${month}.zip"
+            unzip -t "exness-months/XAUUSD_2026_${month}.zip"
+          done
+      - name: Package monthly archives
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          files=sorted(Path("exness-months").glob("*.zip"))
+          if len(files) != 8:
+              raise SystemExit(f"Expected 8 monthly archives including warm-up, found {len(files)}")
+          with zipfile.ZipFile("exness-xauusd-jan-aug-2026.zip", "w", zipfile.ZIP_STORED) as outer:
+              for path in files:
+                  outer.write(path, arcname=path.name)
+          print("Prepared monthly archives:", [path.name for path in files])
+          PY
+      - name: Compile replay and run unit tests
+        run: |
+          set -euo pipefail
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py news_calendar_filter.py test_news_calendar_filter.py exness_tick_backtest_data.py smc_ict_exness_replay.py
+          python -m unittest discover -v
+      - name: Run side-aware Exness March-August replay with Jan-Feb warm-up
+        run: |
+          set -euo pipefail
+          python smc_ict_exness_replay.py \
+            --archive exness-xauusd-jan-aug-2026.zip \
+            --decision-start 2026-03-01T00:00:00+00:00 \
+            --decision-end 2026-09-01T00:00:00+00:00 \
+            --output smc_ict_exness_mar_aug_results.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result=json.loads(Path("smc_ict_exness_mar_aug_results.json").read_text())
+          expected={"start_inclusive":"2026-03-01T00:00:00+00:00","end_exclusive":"2026-09-01T00:00:00+00:00"}
+          if result.get("decision_window_utc") != expected:
+              raise SystemExit(f"Wrong decision window: {result.get('decision_window_utc')}")
+          print(json.dumps({key:result.get(key) for key in (
+              "provider","decision_window_utc","window_counts","evaluated_decisions",
+              "signals","outcomes","resolved_trades","wins","win_rate_percent",
+              "net_approved_points","entry_filter_independent_chronological_replays",
+              "news_calendar_events_used","news_calendar_unique_release_times",
+              "news_filter_independent_chronological_replays"
+          )}, indent=2))
+          PY
+      - name: Upload Exness diagnostic replay report
+        uses: actions/upload-artifact@v4
+        with:
+          name: exness-smc-ict-validation-mar-aug-2026
+          path: smc_ict_exness_mar_aug_results.json
+          if-no-files-found: error
+          retention-days: 30
