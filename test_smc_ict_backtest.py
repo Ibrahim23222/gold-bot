@@ -4,10 +4,38 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup
+from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
+    def test_gate_drop_ablation_omits_exactly_one_failed_gate(self):
+        smc = {
+            "bias": "BEARISH",
+            "m15_trigger_confirmations": ["BREAKER_BLOCK"],
+            "location_aligned": True,
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        passes = smc_gate_drop_passes("BUY", smc)
+        self.assertTrue(passes["without_h1_bias_aligned"])
+        self.assertEqual(
+            [name for name, passed in passes.items() if passed],
+            ["without_h1_bias_aligned"],
+        )
+
+    def test_gate_drop_ablation_returns_all_variants_when_baseline_is_confirmed(self):
+        smc = {
+            "bias": "BULLISH",
+            "m15_trigger_confirmations": ["BREAKER_BLOCK"],
+            "location_aligned": True,
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        passes = smc_gate_drop_passes("BUY", smc)
+        self.assertEqual(len(passes), 5)
+        self.assertTrue(all(passes.values()))
+
+    def test_gate_drop_ablation_ignores_non_setup(self):
+        self.assertEqual(smc_gate_drop_passes("NONE", {}), {})
+
     def test_smc_gate_diagnostics_identify_each_missing_sell_confirmation(self):
         checks = smc_gate_checks_for_setup("SELL", {
             "bias": "BEARISH",
