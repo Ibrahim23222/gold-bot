@@ -110,7 +110,7 @@ class M5EntryAnalysisTests(unittest.TestCase):
 
 
 class SmcIctSignalGateTests(unittest.TestCase):
-    def _analyze(self, smc):
+    def _analyze(self, smc, **threshold_overrides):
         from unittest.mock import patch
         candles = [{"open": 999, "high": 1001, "low": 998, "close": 1000} for _ in range(200)]
         # Five calls serve the primary entry-timeframe indicators; two more serve
@@ -125,7 +125,38 @@ class SmcIctSignalGateTests(unittest.TestCase):
              patch.object(engine, "calculate_adx", return_value={
                  "adx": 30, "plus_di": 30, "minus_di": 10,
              }):
-            return engine.analyze_gold(candles, smc_ict_data=smc)
+            return engine.analyze_gold(
+                candles, smc_ict_data=smc, **threshold_overrides
+            )
+
+    def test_relaxed_adx_and_rsi_thresholds_are_opt_in_only(self):
+        from unittest.mock import patch
+        smc = {
+            "ready": True, "confirmed": True, "bias": "BULLISH",
+            "confirmations": ["LIQUIDITY_SWEEP", "M5_BOS", "DISCOUNT"],
+        }
+        with patch.object(engine, "calculate_ema", side_effect=[
+            1010, 1005, 995, 990, 985, 1010, 1005
+        ]), \\
+             patch.object(engine, "calculate_rsi", return_value=51), \\
+             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \\
+             patch.object(engine, "calculate_rsi_divergence", return_value={}), \\
+             patch.object(engine, "calculate_atr", return_value=2), \\
+             patch.object(engine, "calculate_adx", return_value={
+                 "adx": 19, "plus_di": 30, "minus_di": 10,
+             }):
+            baseline = engine.analyze_gold(
+                [{"open": 999, "high": 1001, "low": 998, "close": 1000} for _ in range(200)],
+                smc_ict_data=smc,
+            )
+            relaxed = engine.analyze_gold(
+                [{"open": 999, "high": 1001, "low": 998, "close": 1000} for _ in range(200)],
+                smc_ict_data=smc,
+                adx_minimum=18,
+                rsi_buy_range=(50, 70),
+            )
+        self.assertEqual(baseline["signal"], "WAIT")
+        self.assertEqual(relaxed["signal"], "BUY")
 
     def test_market_regime_fallback_labels_primary_m5_correctly(self):
         result = self._analyze({
