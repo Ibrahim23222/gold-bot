@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes
+from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_neutral_h1_fallback_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
@@ -35,6 +35,77 @@ class SmcIctBacktestTests(unittest.TestCase):
 
     def test_gate_drop_ablation_ignores_non_setup(self):
         self.assertEqual(smc_gate_drop_passes("NONE", {}), {})
+
+    def test_neutral_h1_fallback_requires_same_side_lower_timeframe_confluence(self):
+        smc = {
+            "ready": True,
+            "bias": "NEUTRAL",
+            "confirmed": False,
+            "h1_structure": {
+                "bias": "NEUTRAL", "prior_bias": "NEUTRAL",
+                "high_trend": "HIGHER", "low_trend": "LOWER",
+            },
+            "bullish_confirmations": ["FVG_RETEST", "DISCOUNT", "M5_STRUCTURE"],
+            "bearish_confirmations": [],
+            "m15_premium_discount": {"zone": "DISCOUNT"},
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        self.assertTrue(smc_neutral_h1_fallback_passes("BUY", smc))
+        self.assertFalse(smc_neutral_h1_fallback_passes("SELL", smc))
+
+    def test_neutral_h1_fallback_rejects_opposing_h1_bias(self):
+        smc = {
+            "ready": True, "bias": "BEARISH", "confirmed": False,
+            "h1_structure": {
+                "bias": "BEARISH", "prior_bias": "BEARISH",
+                "high_trend": "LOWER", "low_trend": "LOWER",
+            },
+            "bullish_confirmations": ["FVG_RETEST"],
+            "m15_premium_discount": {"zone": "DISCOUNT"},
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        self.assertFalse(smc_neutral_h1_fallback_passes("BUY", smc))
+
+    def test_neutral_h1_fallback_rejects_missing_m15_trigger(self):
+        smc = {
+            "ready": True, "bias": "NEUTRAL", "confirmed": False,
+            "h1_structure": {
+                "bias": "NEUTRAL", "prior_bias": "NEUTRAL",
+                "high_trend": "HIGHER", "low_trend": "LOWER",
+            },
+            "bullish_confirmations": ["DISCOUNT", "M5_STRUCTURE"],
+            "m15_premium_discount": {"zone": "DISCOUNT"},
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        self.assertFalse(smc_neutral_h1_fallback_passes("BUY", smc))
+
+    def test_neutral_h1_fallback_rejects_unformed_h1_structure(self):
+        smc = {
+            "ready": True, "bias": "NEUTRAL", "confirmed": False,
+            "h1_structure": {
+                "bias": "NEUTRAL", "prior_bias": "NEUTRAL",
+                "high_trend": "UNKNOWN", "low_trend": "UNKNOWN",
+            },
+            "bullish_confirmations": ["FVG_RETEST"],
+            "m15_premium_discount": {"zone": "DISCOUNT"},
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        self.assertFalse(smc_neutral_h1_fallback_passes("BUY", smc))
+
+    def test_aligned_h1_path_requires_all_baseline_confirmations(self):
+        smc = {
+            "ready": True, "bias": "BULLISH", "confirmed": True,
+            "h1_structure": {
+                "bias": "BULLISH", "prior_bias": "BULLISH",
+                "high_trend": "HIGHER", "low_trend": "HIGHER",
+            },
+            "m15_trigger_confirmations": ["FVG_RETEST"],
+            "location_aligned": True,
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        self.assertTrue(smc_neutral_h1_fallback_passes("BUY", smc))
+        smc["confirmed"] = False
+        self.assertFalse(smc_neutral_h1_fallback_passes("BUY", smc))
 
     def test_smc_gate_diagnostics_identify_each_missing_sell_confirmation(self):
         checks = smc_gate_checks_for_setup("SELL", {
