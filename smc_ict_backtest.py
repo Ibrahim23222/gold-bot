@@ -294,6 +294,18 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "signals_considered": 0, "skipped_while_trade_active": 0,
         "outcomes": {}, "net_approved_points": 0,
     }
+    threshold_variant_specs = {
+        "ADX>=18": {"adx_minimum": 18, "rsi_buy_range": (52, 68), "rsi_sell_range": (32, 48)},
+        "ADX>=16": {"adx_minimum": 16, "rsi_buy_range": (52, 68), "rsi_sell_range": (32, 48)},
+        "RSI_wide": {"adx_minimum": 20, "rsi_buy_range": (50, 70), "rsi_sell_range": (30, 50)},
+        "ADX>=18+RSI_wide": {"adx_minimum": 18, "rsi_buy_range": (50, 70), "rsi_sell_range": (30, 50)},
+    }
+    threshold_variant_active_until = {name: None for name in threshold_variant_specs}
+    threshold_variant_replays = {
+        name: {"signals_considered": 0, "skipped_while_trade_active": 0,
+               "outcomes": {}, "net_approved_points": 0}
+        for name in threshold_variant_specs
+    }
     news_event_times = sorted(news_event_times or [])
     news_minutes = (10, 30, 60)
     news_active_until = {minutes: None for minutes in news_minutes}
@@ -356,6 +368,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             window, mtf_candles=cached_mtf_candles,
             smc_ict_data=cached_smc,
         )
+        threshold_variant_analyses = {
+            name: analyze_gold(
+                window, mtf_candles=cached_mtf_candles,
+                smc_ict_data=cached_smc, **parameters,
+            )
+            for name, parameters in threshold_variant_specs.items()
+        }
         phase_seconds["indicator_engine"] += perf_counter() - phase_started
         side = analysis.get("signal")
         reason = analysis.get("reason", "SIGNAL")
@@ -477,6 +496,57 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
                             neutral_h1_active_until = (
                                 _time(gate_future[neutral_last_bar]["time"]) + DURATIONS["M5"]
                             )
+
+        # Independent chronological portfolios for ADX/RSI threshold experiments.
+        # The production thresholds and signal path above remain unchanged.
+        threshold_future_start = bisect_left(m5_times, decision_time)
+        threshold_future_end = closed_bar_end_index(m5_close_times, outcome_bound)
+        threshold_future = m5[threshold_future_start:threshold_future_end]
+        for variant_name, variant_analysis in threshold_variant_analyses.items():
+            variant_side = variant_analysis.get("signal")
+            if variant_side not in ("BUY", "SELL"):
+                variant_setup = variant_analysis.get("base_setup")
+                variant_smc = variant_analysis.get("smc_ict", {})
+                if variant_setup not in ("BUY", "SELL") or not smc_neutral_h1_fallback_passes(variant_setup, variant_smc):
+                    continue
+                variant_side = variant_setup
+                variant_entry = float(window[-1]["close"])
+                variant_atr = float(variant_analysis["atr"])
+                variant_zone_low, variant_zone_high, variant_reference_entry = calculate_entry_zone(
+                    variant_entry, variant_atr
+                )
+                variant_stop, variant_targets, _ = calculate_risk_levels(
+                    variant_reference_entry, variant_atr, variant_side
+                )
+                variant_signal = {
+                    "signal": variant_side,
+                    "entry": variant_reference_entry,
+                    "entry_zone": [variant_zone_low, variant_zone_high],
+                    "stop_loss": round(variant_stop, 2),
+                    "take_profit": [round(target, 2) for target in variant_targets],
+                }
+            else:
+                variant_signal = variant_analysis
+
+            portfolio = threshold_variant_replays[variant_name]
+            active_until = threshold_variant_active_until[variant_name]
+            if active_until is not None and decision_time < active_until:
+                portfolio["skipped_while_trade_active"] += 1
+                continue
+            variant_result = simulate_outcome(
+                variant_signal, threshold_future, stop_distance=10.0
+            )
+            portfolio["signals_considered"] += 1
+            variant_outcome = variant_result["outcome"]
+            portfolio["outcomes"][variant_outcome] = (
+                portfolio["outcomes"].get(variant_outcome, 0) + 1
+            )
+            portfolio["net_approved_points"] += variant_result["points"]
+            variant_last_bar = variant_result.get("last_bar_index")
+            if variant_last_bar is not None and 0 <= variant_last_bar < len(threshold_future):
+                threshold_variant_active_until[variant_name] = (
+                    _time(threshold_future[variant_last_bar]["time"]) + DURATIONS["M5"]
+                )
 
         if side not in ("BUY", "SELL"):
             continue
@@ -683,6 +753,31 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "portfolio_lock": "independent chronological lock; baseline aligned-H1 entries plus neutral-H1 fallback entries",
         "variant": "baseline confirmations remain unchanged; H1-neutral entries are allowed only with same-side M15 trigger, M5 structure, M5 BOS/CHoCH, and premium/discount alignment; opposing or unavailable H1 is never bypassed",
     }
+    threshold_variant_summary = {}
+    for variant_name, portfolio in threshold_variant_replays.items():
+        variant_outcomes = portfolio["outcomes"]
+        variant_resolved = sum(
+            count for outcome, count in variant_outcomes.items()
+            if outcome not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN")
+        )
+        variant_wins = sum(
+            count for outcome, count in variant_outcomes.items()
+            if outcome.endswith("_PROTECTED") or outcome == "TP3"
+        )
+        threshold_variant_summary[variant_name] = {
+            "signals_considered": portfolio["signals_considered"],
+            "skipped_while_trade_active": portfolio["skipped_while_trade_active"],
+            "outcomes": variant_outcomes,
+            "resolved_trades": variant_resolved,
+            "wins": variant_wins,
+            "losses": variant_resolved - variant_wins,
+            "win_rate_percent": round(100 * variant_wins / variant_resolved, 2) if variant_resolved else None,
+            "net_approved_points": portfolio["net_approved_points"],
+            "stop_distance_usd": 10,
+            "portfolio_lock": "independent chronological lock per threshold variant",
+            "variant": variant_name,
+            "h1_neutral_fallback": "allowed only with same-side M15 trigger, M5 structure, M5 BOS/CHoCH and premium/discount alignment; opposing H1 is never bypassed",
+        }
     news_filter_summary = {}
     for minutes, portfolio in news_filter_portfolios.items():
         news_outcomes = portfolio["outcomes"]
@@ -772,6 +867,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "entry_filter_independent_chronological_replays": filter_replay_summary,
         "smc_gate_drop_independent_chronological_replays": gate_drop_summary,
         "smc_neutral_h1_fallback_independent_chronological_replay": neutral_h1_summary,
+        "adx_rsi_threshold_independent_chronological_replays": threshold_variant_summary,
         "news_calendar_events_used": len(news_event_times),
         "news_calendar_unique_release_times": len(set(news_event_times)),
         "news_calendar_timezone": "UTC (source calendar labels times GMT)",
