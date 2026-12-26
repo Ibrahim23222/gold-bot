@@ -344,7 +344,12 @@ def calculate_rsi_divergence(candles, rsi_values, lookback=60, pivot_span=3):
     return result
 
 
-def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
+def analyze_gold(
+    candles, mtf_candles=None, smc_ict_data=None, *,
+    adx_minimum=ADX_MINIMUM,
+    rsi_buy_range=(52, 68),
+    rsi_sell_range=(32, 48),
+):
 
     if len(candles) < 200:
         return {
@@ -448,7 +453,9 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
         and entry < ema50
     )
 
-    strong_trend = adx >= ADX_MINIMUM
+    strong_trend = adx >= float(adx_minimum)
+    buy_rsi_low, buy_rsi_high = map(float, rsi_buy_range)
+    sell_rsi_low, sell_rsi_high = map(float, rsi_sell_range)
 
     bullish_di = plus_di > minus_di
     bearish_di = minus_di > plus_di
@@ -462,11 +469,11 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
 
     bullish_setup = (
         bullish_trend and strong_trend and bullish_di
-        and 52 < rsi < 68 and bullish_candle
+        and buy_rsi_low < rsi < buy_rsi_high and bullish_candle
     )
     bearish_setup = (
         bearish_trend and strong_trend and bearish_di
-        and 32 < rsi < 48 and bearish_candle
+        and sell_rsi_low < rsi < sell_rsi_high and bearish_candle
     )
     base_setup = "BUY" if bullish_setup else "SELL" if bearish_setup else None
 
@@ -497,7 +504,7 @@ def analyze_gold(candles, mtf_candles=None, smc_ict_data=None):
             "BUY": {
                 "ema_alignment": ema9 > ema21 > ema50 > ema100 > ema200,
                 "price_above_ema50": entry > ema50,
-                "adx_at_least_minimum": adx >= ADX_MINIMUM,
+                "adx_at_least_minimum": adx >= float(adx_minimum),
                 "plus_di_above_minus_di": plus_di > minus_di,
                 "rsi_in_range": 52 < rsi < 68,
                 "m5_candle_bullish": bullish_candle,
