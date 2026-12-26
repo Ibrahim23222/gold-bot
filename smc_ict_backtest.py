@@ -65,6 +65,68 @@ def smc_gate_drop_passes(base_setup: str, smc: dict) -> dict:
     }
 
 
+def smc_neutral_h1_fallback_passes(base_setup: str, smc: dict) -> bool:
+    """Allow a neutral H1 only when the setup side has full M15/M5/location confirmation.
+
+    Directionally opposing H1 bias is never bypassed. The aligned-H1 path remains
+    identical to the baseline; only structurally valid neutral H1 can use this
+    lower-timeframe fallback.
+    """
+    expected = {"BUY": "BULLISH", "SELL": "BEARISH"}.get(base_setup)
+    if expected is None or not isinstance(smc, dict) or smc.get("ready") is not True:
+        return False
+
+    checks = smc_gate_checks_for_setup(base_setup, smc)
+    if smc.get("bias") == expected:
+        return all(checks.values()) and smc.get("confirmed") is True
+    if smc.get("bias") != "NEUTRAL":
+        return False
+
+    h1_structure = smc.get("h1_structure", {})
+    if not isinstance(h1_structure, dict):
+        return False
+    if (
+        h1_structure.get("bias") != "NEUTRAL"
+        or h1_structure.get("prior_bias") != "NEUTRAL"
+        or h1_structure.get("high_trend") in (None, "UNKNOWN")
+        or h1_structure.get("low_trend") in (None, "UNKNOWN")
+    ):
+        return False
+
+    directional_confirmations = smc.get(
+        "bullish_confirmations" if expected == "BULLISH" else "bearish_confirmations",
+        [],
+    )
+    m15_trigger_names = {
+        "LIQUIDITY_SWEEP", "FVG_RETEST", "IFVG", "ORDER_BLOCK_RETEST",
+        "BREAKER_BLOCK", "DEMAND_RETEST", "SUPPLY_RETEST",
+    }
+    has_directional_m15_trigger = (
+        isinstance(directional_confirmations, list)
+        and any(item in m15_trigger_names for item in directional_confirmations)
+    )
+    m5_structure = smc.get("m5_structure", {})
+    if not isinstance(m5_structure, dict):
+        return False
+    m5_structure_aligned = m5_structure.get("bias") == expected
+    m5_break_aligned = (
+        m5_structure.get("bos") == expected
+        or m5_structure.get("choch") == expected
+    )
+    premium_discount = smc.get("m15_premium_discount", {})
+    if not isinstance(premium_discount, dict):
+        return False
+    expected_zone = "DISCOUNT" if expected == "BULLISH" else "PREMIUM"
+    location_aligned = premium_discount.get("zone") == expected_zone
+
+    return (
+        has_directional_m15_trigger
+        and m5_structure_aligned
+        and m5_break_aligned
+        and location_aligned
+    )
+
+
 def _touches(bar: dict, level: float) -> bool:
     return float(bar["low"]) <= level <= float(bar["high"])
 
@@ -227,6 +289,11 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
                "outcomes": {}, "net_approved_points": 0}
         for name in gate_drop_names
     }
+    neutral_h1_active_until = None
+    neutral_h1_replay = {
+        "signals_considered": 0, "skipped_while_trade_active": 0,
+        "outcomes": {}, "net_approved_points": 0,
+    }
     news_event_times = sorted(news_event_times or [])
     news_minutes = (10, 30, 60)
     news_active_until = {minutes: None for minutes in news_minutes}
@@ -349,7 +416,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         # the other four SMC/ICT checks, omitting exactly one check per portfolio.
         if base_setup in ("BUY", "SELL"):
             candidate_passes = smc_gate_drop_passes(base_setup, smc)
-            if any(candidate_passes.values()):
+            neutral_h1_pass = smc_neutral_h1_fallback_passes(base_setup, smc)
+            if any(candidate_passes.values()) or neutral_h1_pass:
                 future_start = bisect_left(m5_times, decision_time)
                 future_end = closed_bar_end_index(m5_close_times, outcome_bound)
                 gate_future = m5[future_start:future_end]
@@ -390,6 +458,25 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
                         active_until_by_gate_drop[gate_name] = (
                             _time(gate_future[gate_last_bar]["time"]) + DURATIONS["M5"]
                         )
+
+                if neutral_h1_pass:
+                    if neutral_h1_active_until is not None and decision_time < neutral_h1_active_until:
+                        neutral_h1_replay["skipped_while_trade_active"] += 1
+                    else:
+                        neutral_result = simulate_outcome(
+                            candidate_signal, gate_future, stop_distance=10.0
+                        )
+                        neutral_h1_replay["signals_considered"] += 1
+                        neutral_outcome = neutral_result["outcome"]
+                        neutral_h1_replay["outcomes"][neutral_outcome] = (
+                            neutral_h1_replay["outcomes"].get(neutral_outcome, 0) + 1
+                        )
+                        neutral_h1_replay["net_approved_points"] += neutral_result["points"]
+                        neutral_last_bar = neutral_result.get("last_bar_index")
+                        if neutral_last_bar is not None and 0 <= neutral_last_bar < len(gate_future):
+                            neutral_h1_active_until = (
+                                _time(gate_future[neutral_last_bar]["time"]) + DURATIONS["M5"]
+                            )
 
         if side not in ("BUY", "SELL"):
             continue
@@ -574,6 +661,28 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "portfolio_lock": "independent chronological lock per omitted gate",
             "variant": f"baseline indicator setup with only {gate_name.removeprefix('without_')} omitted; all other SMC/ICT gates remain required",
         }
+    neutral_outcomes = neutral_h1_replay["outcomes"]
+    neutral_resolved = sum(
+        count for outcome, count in neutral_outcomes.items()
+        if outcome not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN")
+    )
+    neutral_wins = sum(
+        count for outcome, count in neutral_outcomes.items()
+        if outcome.endswith("_PROTECTED") or outcome == "TP3"
+    )
+    neutral_h1_summary = {
+        "signals_considered": neutral_h1_replay["signals_considered"],
+        "skipped_while_trade_active": neutral_h1_replay["skipped_while_trade_active"],
+        "outcomes": neutral_outcomes,
+        "resolved_trades": neutral_resolved,
+        "wins": neutral_wins,
+        "losses": neutral_resolved - neutral_wins,
+        "win_rate_percent": round(100 * neutral_wins / neutral_resolved, 2) if neutral_resolved else None,
+        "net_approved_points": neutral_h1_replay["net_approved_points"],
+        "stop_distance_usd": 10,
+        "portfolio_lock": "independent chronological lock; baseline aligned-H1 entries plus neutral-H1 fallback entries",
+        "variant": "baseline confirmations remain unchanged; H1-neutral entries are allowed only with same-side M15 trigger, M5 structure, M5 BOS/CHoCH, and premium/discount alignment; opposing or unavailable H1 is never bypassed",
+    }
     news_filter_summary = {}
     for minutes, portfolio in news_filter_portfolios.items():
         news_outcomes = portfolio["outcomes"]
@@ -662,6 +771,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "stop_distance_comparison_independent_replays": stop_comparison,
         "entry_filter_independent_chronological_replays": filter_replay_summary,
         "smc_gate_drop_independent_chronological_replays": gate_drop_summary,
+        "smc_neutral_h1_fallback_independent_chronological_replay": neutral_h1_summary,
         "news_calendar_events_used": len(news_event_times),
         "news_calendar_unique_release_times": len(set(news_event_times)),
         "news_calendar_timezone": "UTC (source calendar labels times GMT)",
