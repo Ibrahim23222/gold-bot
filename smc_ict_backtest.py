@@ -12,7 +12,7 @@ from time import perf_counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from analysis_engine import analyze_gold
+from analysis_engine import analyze_gold, calculate_entry_zone, calculate_risk_levels
 from smc_ict import analyze_smc_ict
 from biquote_timeframes import fetch_backtest_timeframes
 from news_calendar_filter import is_in_news_blackout
@@ -39,15 +39,29 @@ def closed_asof(candles: list[dict], asof: datetime, duration: timedelta) -> lis
 def smc_gate_checks_for_setup(base_setup: str, smc: dict) -> dict:
     """Explain which independent SMC/ICT confirmations block an indicator setup."""
     expected = {"BUY": "BULLISH", "SELL": "BEARISH"}.get(base_setup)
-    if expected is None:
+    if expected is None or not isinstance(smc, dict):
         return {}
-    structure = smc.get("m5_structure", {}) if isinstance(smc, dict) else {}
+    structure = smc.get("m5_structure", {})
+    if not isinstance(structure, dict):
+        structure = {}
     return {
         "h1_bias_aligned": smc.get("bias") == expected,
         "m15_trigger_aligned": bool(smc.get("m15_trigger_confirmations")),
         "m5_structure_aligned": structure.get("bias") == expected,
         "m5_break_aligned": structure.get("bos") == expected or structure.get("choch") == expected,
         "location_aligned": smc.get("location_aligned") is True,
+    }
+
+
+def smc_gate_drop_passes(base_setup: str, smc: dict) -> dict:
+    """Return independent candidates that omit exactly one SMC/ICT gate."""
+    checks = smc_gate_checks_for_setup(base_setup, smc)
+    return {
+        f"without_{omitted_gate}": all(
+            passed for gate_name, passed in checks.items()
+            if gate_name != omitted_gate
+        )
+        for omitted_gate in checks
     }
 
 
@@ -200,6 +214,19 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
                "outcomes": {}, "net_approved_points": 0}
         for name in filter_names
     }
+    gate_drop_names = tuple(
+        f"without_{name}" for name in (
+            "h1_bias_aligned", "m15_trigger_aligned",
+            "m5_structure_aligned", "m5_break_aligned",
+            "location_aligned",
+        )
+    )
+    active_until_by_gate_drop = {name: None for name in gate_drop_names}
+    gate_drop_replays = {
+        name: {"signals_considered": 0, "skipped_while_trade_active": 0,
+               "outcomes": {}, "net_approved_points": 0}
+        for name in gate_drop_names
+    }
     news_event_times = sorted(news_event_times or [])
     news_minutes = (10, 30, 60)
     news_active_until = {minutes: None for minutes in news_minutes}
@@ -318,6 +345,52 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         if smc.get("location_aligned") is True:
             location_aligned_count += 1
         smc_confirmation_counts[str(confirmation_count)] = smc_confirmation_counts.get(str(confirmation_count), 0) + 1
+        # Counterfactual gate ablation: retain the indicator setup and require
+        # the other four SMC/ICT checks, omitting exactly one check per portfolio.
+        if base_setup in ("BUY", "SELL"):
+            candidate_passes = smc_gate_drop_passes(base_setup, smc)
+            if any(candidate_passes.values()):
+                future_start = bisect_left(m5_times, decision_time)
+                future_end = closed_bar_end_index(m5_close_times, outcome_bound)
+                gate_future = m5[future_start:future_end]
+                entry_close = float(window[-1]["close"])
+                atr_value = float(analysis["atr"])
+                zone_low, zone_high, reference_entry = calculate_entry_zone(
+                    entry_close, atr_value
+                )
+                stop_loss, targets, _ = calculate_risk_levels(
+                    reference_entry, atr_value, base_setup
+                )
+                candidate_signal = {
+                    "signal": base_setup,
+                    "entry": reference_entry,
+                    "entry_zone": [zone_low, zone_high],
+                    "stop_loss": round(stop_loss, 2),
+                    "take_profit": [round(target, 2) for target in targets],
+                }
+                for gate_name, passed in candidate_passes.items():
+                    if not passed:
+                        continue
+                    portfolio = gate_drop_replays[gate_name]
+                    active_until = active_until_by_gate_drop[gate_name]
+                    if active_until is not None and decision_time < active_until:
+                        portfolio["skipped_while_trade_active"] += 1
+                        continue
+                    gate_result = simulate_outcome(
+                        candidate_signal, gate_future, stop_distance=10.0
+                    )
+                    portfolio["signals_considered"] += 1
+                    gate_outcome = gate_result["outcome"]
+                    portfolio["outcomes"][gate_outcome] = (
+                        portfolio["outcomes"].get(gate_outcome, 0) + 1
+                    )
+                    portfolio["net_approved_points"] += gate_result["points"]
+                    gate_last_bar = gate_result.get("last_bar_index")
+                    if gate_last_bar is not None and 0 <= gate_last_bar < len(gate_future):
+                        active_until_by_gate_drop[gate_name] = (
+                            _time(gate_future[gate_last_bar]["time"]) + DURATIONS["M5"]
+                        )
+
         if side not in ("BUY", "SELL"):
             continue
 
@@ -366,7 +439,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         adx_value = analysis.get("adx")
         adx_value = float(adx_value) if adx_value is not None else None
         triggers = analysis.get("smc_ict", {}).get("m15_trigger_confirmations", [])
-        has_fvg = "FVG" in triggers
+        # The confirmed trigger is named FVG_RETEST in smc_ict.py.
+        has_fvg = "FVG_RETEST" in triggers
         has_ifvg = "IFVG" in triggers
         has_breaker = "BREAKER_BLOCK" in triggers
         strong_adx = adx_value is not None and adx_value >= 25
@@ -476,6 +550,30 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "stop_distance_usd": 10,
             "portfolio_lock": "independent chronological lock per filter",
         }
+    gate_drop_summary = {}
+    for gate_name, portfolio in gate_drop_replays.items():
+        gate_outcomes = portfolio["outcomes"]
+        gate_resolved = sum(
+            count for outcome, count in gate_outcomes.items()
+            if outcome not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN")
+        )
+        gate_wins = sum(
+            count for outcome, count in gate_outcomes.items()
+            if outcome.endswith("_PROTECTED") or outcome == "TP3"
+        )
+        gate_drop_summary[gate_name] = {
+            "signals_considered": portfolio["signals_considered"],
+            "skipped_while_trade_active": portfolio["skipped_while_trade_active"],
+            "outcomes": gate_outcomes,
+            "resolved_trades": gate_resolved,
+            "wins": gate_wins,
+            "losses": gate_resolved - gate_wins,
+            "win_rate_percent": round(100 * gate_wins / gate_resolved, 2) if gate_resolved else None,
+            "net_approved_points": portfolio["net_approved_points"],
+            "stop_distance_usd": 10,
+            "portfolio_lock": "independent chronological lock per omitted gate",
+            "variant": f"baseline indicator setup with only {gate_name.removeprefix('without_')} omitted; all other SMC/ICT gates remain required",
+        }
     news_filter_summary = {}
     for minutes, portfolio in news_filter_portfolios.items():
         news_outcomes = portfolio["outcomes"]
@@ -563,12 +661,14 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "net_approved_points": points,
         "stop_distance_comparison_independent_replays": stop_comparison,
         "entry_filter_independent_chronological_replays": filter_replay_summary,
+        "smc_gate_drop_independent_chronological_replays": gate_drop_summary,
         "news_calendar_events_used": len(news_event_times),
         "news_calendar_unique_release_times": len(set(news_event_times)),
         "news_calendar_timezone": "UTC (source calendar labels times GMT)",
         "news_filter_independent_chronological_replays": news_filter_summary,
         "limitations": [
-            "Each stop-distance variant and entry filter uses its own independent active-trade lock and eligible trade sequence.",
+            "Each stop-distance variant, entry filter, and single-gate omission uses its own independent active-trade lock and eligible trade sequence.",
+            "SMC/ICT gate-drop replays keep the indicator setup and all four non-omitted SMC/ICT confirmations; only the named gate is omitted.",
             "When decision_end is supplied, M5 outcome candles are truncated to bars fully closed by that boundary; no post-window price data is used to resolve trades.",
             "When decision_start is supplied, earlier candles are retained only as indicator/structure warm-up; no decisions before the start boundary are counted.",
             "Entry fills use Ask for BUY and Bid for SELL; exits use Bid for BUY and Ask for SELL when quote-side OHLC is available.",
