@@ -101,6 +101,38 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  dukascopy-continuous:
+    needs: dukascopy-data
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download shared historical data
+        uses: actions/download-artifact@v4
+        with:
+          name: oos-dukascopy-historical-data
+          path: .
+      - name: Run one continuous Sep-Nov portfolio replay
+        run: |
+          set -euo pipefail
+          python smc_ict_dukascopy_monthly_replay.py \
+            --decision-start 2026-09-01T00:00:00+00:00 \
+            --decision-end 2026-12-01T00:00:00+00:00 \
+            --minimum-decision-start 2026-09-01T00:00:00+00:00 \
+            --outcome-end 2026-12-01T00:00:00+00:00 \
+            --news-start 2026-09-01T00:00:00+00:00 \
+            --output smc_ict_dukascopy_sep_nov_2026_continuous.json
+      - name: Upload continuous portfolio report
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos-dukascopy-sep-nov-continuous
+          path: smc_ict_dukascopy_sep_nov_2026_continuous.json
+          if-no-files-found: error
+          retention-days: 30
+
   exness:
     runs-on: ubuntu-latest
     timeout-minutes: 150
