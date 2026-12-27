@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_neutral_h1_fallback_passes
+from smc_ict_backtest import build_replay_trade_record, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_neutral_h1_fallback_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
@@ -303,6 +303,42 @@ class SmcIctBacktestTests(unittest.TestCase):
         self.assertTrue(all(len(item["M5"]) == 288 for item in observed_mtf))
         self.assertEqual(result["performance_diagnostics"]["decision_timeframe"], "M5")
         self.assertEqual(result["performance_diagnostics"]["m5_decisions_considered"], 6)
+
+
+    def test_trade_risk_metrics_use_chronological_resolved_trades_only(self):
+        trades = [
+            {"decision_time_utc": "2026-01-01T00:00:00+00:00", "outcome": "TP2_PROTECTED", "points": 150},
+            {"decision_time_utc": "2026-01-02T00:00:00+00:00", "outcome": "SL", "points": -100},
+            {"decision_time_utc": "2026-01-03T00:00:00+00:00", "outcome": "SL", "points": -100},
+            {"decision_time_utc": "2026-01-04T00:00:00+00:00", "outcome": "TP1_PROTECTED", "points": 100},
+            {"decision_time_utc": "2026-01-05T00:00:00+00:00", "outcome": "UNRESOLVED", "points": 0},
+            {"decision_time_utc": "2026-01-06T00:00:00+00:00", "outcome": "SL", "points": -100},
+        ]
+        metrics = calculate_trade_risk_metrics(trades)
+        self.assertEqual(metrics["resolved_trades"], 5)
+        self.assertEqual(metrics["net_points"], -50)
+        self.assertEqual(metrics["max_drawdown_points"], 200)
+        self.assertEqual(metrics["max_consecutive_losses"], 2)
+        self.assertEqual(metrics["max_consecutive_wins"], 1)
+        self.assertEqual(metrics["gross_profit_points"], 250)
+        self.assertEqual(metrics["gross_loss_points"], 300)
+
+    def test_gate_drop_trade_record_captures_first_touch_and_exit_close(self):
+        decision = datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc)
+        future = [
+            {"time": "2026-03-01T10:00:00Z", "low": 99, "high": 100},
+            {"time": "2026-03-01T10:05:00Z", "low": 89, "high": 100},
+        ]
+        signal = {
+            "signal": "BUY", "entry": 100, "entry_zone": [99.5, 100.5],
+            "stop_loss": 90, "take_profit": [110, 115, 120],
+        }
+        result = {"outcome": "SL", "points": -100, "last_bar_index": 1}
+        record = build_replay_trade_record(decision, "BUY", signal, future, result)
+        self.assertEqual(record["first_entry_zone_touch_candle_open_utc"], future[0]["time"])
+        self.assertEqual(record["exit_candle_close_utc"], "2026-03-01T10:10:00+00:00")
+        self.assertEqual(record["points"], -100)
+        self.assertEqual(record["bars_from_first_zone_touch_to_resolution"], 2)
 
 
 if __name__ == "__main__":
