@@ -19,13 +19,14 @@ def main() -> None:
     parser.add_argument("--decision-start", help="Inclusive UTC decision window start, e.g. 2026-03-01T00:00:00+00:00")
     parser.add_argument("--decision-end", help="Exclusive UTC decision window end, e.g. 2026-09-01T00:00:00+00:00")
     parser.add_argument("--news-calendar", default="forexfactory_calendar.csv", help="Historical Forex Factory calendar CSV")
+    parser.add_argument("--news-start", default="2026-03-01T00:00:00+00:00")
     args = parser.parse_args()
 
     data, metadata = load_exness_archive(args.archive)
     news_events = load_usd_high_impact_event_times(
         args.news_calendar,
-        start=datetime(2026, 3, 1, tzinfo=timezone.utc),
-        end=datetime(2026, 9, 1, tzinfo=timezone.utc),
+        start=datetime.fromisoformat(args.news_start.replace("Z", "+00:00")),
+        end=datetime.fromisoformat((args.decision_end or "2026-09-01T00:00:00+00:00").replace("Z", "+00:00")),
     )
     result = run_backtest(
         data,
