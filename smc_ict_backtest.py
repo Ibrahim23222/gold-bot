@@ -223,6 +223,102 @@ def simulate_outcome(signal: dict, future_m5: list[dict], stop_distance: float |
     return {"outcome": "UNRESOLVED", "points": 0, "last_bar_index": len(future_m5) - 1}
 
 
+
+def calculate_trade_risk_metrics(trades: list[dict]) -> dict:
+    """Calculate realized-equity drawdown and loss streaks from chronological fills."""
+    unresolved = {"NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN"}
+    resolved = sorted(
+        (trade for trade in trades if trade.get("outcome") not in unresolved),
+        key=lambda trade: trade.get("decision_time_utc", ""),
+    )
+    equity = 0.0
+    peak_equity = 0.0
+    max_drawdown = 0.0
+    current_loss_streak = 0
+    max_loss_streak = 0
+    current_win_streak = 0
+    max_win_streak = 0
+    gross_profit = 0.0
+    gross_loss = 0.0
+    for trade in resolved:
+        points = float(trade.get("points", 0))
+        equity += points
+        peak_equity = max(peak_equity, equity)
+        max_drawdown = max(max_drawdown, peak_equity - equity)
+        if points > 0:
+            gross_profit += points
+            current_win_streak += 1
+            current_loss_streak = 0
+        elif points < 0:
+            gross_loss += abs(points)
+            current_loss_streak += 1
+            current_win_streak = 0
+        else:
+            current_loss_streak = 0
+            current_win_streak = 0
+        max_loss_streak = max(max_loss_streak, current_loss_streak)
+        max_win_streak = max(max_win_streak, current_win_streak)
+
+    return {
+        "resolved_trades": len(resolved),
+        "net_points": round(equity, 2),
+        "max_drawdown_points": round(max_drawdown, 2),
+        "max_consecutive_losses": max_loss_streak,
+        "max_consecutive_wins": max_win_streak,
+        "gross_profit_points": round(gross_profit, 2),
+        "gross_loss_points": round(gross_loss, 2),
+        "profit_factor": round(gross_profit / gross_loss, 3) if gross_loss else (None if not gross_profit else "infinite"),
+        "drawdown_method": "realized closed-trade equity; initial equity 0; unresolved/open/not-filled outcomes excluded",
+        "trade_order": "decision_time_utc",
+    }
+
+
+def build_replay_trade_record(
+    decision_time: datetime,
+    side: str,
+    signal: dict,
+    future_m5: list[dict],
+    result: dict,
+) -> dict | None:
+    """Record a filled candidate trade for downstream risk analysis; no engine behavior changes."""
+    fill_index = next(
+        (
+            index for index, bar in enumerate(future_m5)
+            if (
+                _entry_range(bar, side)[0] <= float(signal["entry_zone"][1])
+                and _entry_range(bar, side)[1] >= float(signal["entry_zone"][0])
+            )
+        ),
+        None,
+    )
+    if fill_index is None:
+        return None
+    last_index = result.get("last_bar_index")
+    exit_bar = (
+        future_m5[last_index]
+        if isinstance(last_index, int) and 0 <= last_index < len(future_m5)
+        else None
+    )
+    fill_bar = future_m5[fill_index]
+    return {
+        "decision_time_utc": decision_time.isoformat(),
+        "first_entry_zone_touch_candle_open_utc": fill_bar["time"],
+        "exit_candle_close_utc": (
+            (_time(exit_bar["time"]) + DURATIONS["M5"]).isoformat()
+            if exit_bar is not None else None
+        ),
+        "direction": side,
+        "entry_reference": round(float(signal["entry"]), 4),
+        "stop_loss": round(float(signal["stop_loss"]), 4),
+        "take_profit": [round(float(value), 4) for value in signal["take_profit"]],
+        "outcome": result.get("outcome"),
+        "points": result.get("points", 0),
+        "bars_from_first_zone_touch_to_resolution": (
+            last_index - fill_index + 1
+            if isinstance(last_index, int) and last_index >= fill_index else None
+        ),
+    }
+
 def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, outcome_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
@@ -286,7 +382,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     active_until_by_gate_drop = {name: None for name in gate_drop_names}
     gate_drop_replays = {
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
-               "outcomes": {}, "net_approved_points": 0}
+               "outcomes": {}, "net_approved_points": 0, "trades": []}
         for name in gate_drop_names
     }
     neutral_h1_active_until = None
@@ -472,6 +568,11 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
                         portfolio["outcomes"].get(gate_outcome, 0) + 1
                     )
                     portfolio["net_approved_points"] += gate_result["points"]
+                    gate_trade = build_replay_trade_record(
+                        decision_time, base_setup, candidate_signal, gate_future, gate_result
+                    )
+                    if gate_trade is not None:
+                        portfolio["trades"].append(gate_trade)
                     gate_last_bar = gate_result.get("last_bar_index")
                     if gate_last_bar is not None and 0 <= gate_last_bar < len(gate_future):
                         active_until_by_gate_drop[gate_name] = (
@@ -727,6 +828,8 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "losses": gate_resolved - gate_wins,
             "win_rate_percent": round(100 * gate_wins / gate_resolved, 2) if gate_resolved else None,
             "net_approved_points": portfolio["net_approved_points"],
+            "risk_metrics": calculate_trade_risk_metrics(portfolio["trades"]),
+            "trades": portfolio["trades"],
             "stop_distance_usd": 10,
             "portfolio_lock": "independent chronological lock per omitted gate",
             "variant": f"baseline indicator setup with only {gate_name.removeprefix('without_')} omitted; all other SMC/ICT gates remain required",
