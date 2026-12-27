@@ -22,7 +22,9 @@ def month_bounds(month: str) -> tuple[datetime, datetime]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--month", required=True, help="Holdout month in YYYY-MM format")
+    parser.add_argument("--month", default=None, help="Holdout month in YYYY-MM format")
+    parser.add_argument("--decision-start", default=None, help="Continuous portfolio start, ISO-8601 UTC")
+    parser.add_argument("--decision-end", default=None, help="Continuous portfolio end, ISO-8601 UTC")
     parser.add_argument("--data-dir", default="historical-data")
     parser.add_argument("--output", default=None)
     parser.add_argument("--minimum-decision-start", default="2026-03-01T00:00:00+00:00")
@@ -30,7 +32,19 @@ def main() -> None:
     parser.add_argument("--news-start", default=None)
     args = parser.parse_args()
 
-    decision_start, decision_end = month_bounds(args.month)
+    if args.month and (args.decision_start or args.decision_end):
+        raise SystemExit("Use --month or --decision-start/--decision-end, not both")
+    if args.month:
+        decision_start, decision_end = month_bounds(args.month)
+        portfolio_label = args.month
+    elif args.decision_start and args.decision_end:
+        decision_start = datetime.fromisoformat(args.decision_start.replace("Z", "+00:00"))
+        decision_end = datetime.fromisoformat(args.decision_end.replace("Z", "+00:00"))
+        portfolio_label = f"{decision_start.date()}_to_{decision_end.date()}"
+    else:
+        raise SystemExit("Provide --month or both --decision-start and --decision-end")
+    if decision_start.tzinfo is None or decision_end.tzinfo is None or decision_start >= decision_end:
+        raise SystemExit("Decision window must be ordered timezone-aware timestamps")
     minimum_decision_start = datetime.fromisoformat(args.minimum_decision_start.replace("Z", "+00:00"))
     outcome_end = datetime.fromisoformat(args.outcome_end.replace("Z", "+00:00"))
     if decision_start < minimum_decision_start or decision_end > outcome_end:
@@ -50,18 +64,20 @@ def main() -> None:
         decision_end=decision_end,
         outcome_end=outcome_end,
     )
-    result["holdout_month_utc"] = args.month
     result["portfolio_scope"] = (
-        "Independent monthly portfolio; January-February history is retained as warm-up. "
-        f"Trades opened in this month may resolve using candles through {outcome_end.isoformat()}. "
-        "The monthly portfolio lock resets at each month boundary, so monthly figures "
-        "must not be summed as a continuous six-month portfolio."
+        ("Continuous chronological portfolio across the full requested decision window; " if not args.month else "Independent monthly portfolio; January-February history is retained as warm-up. ")
+        + f"Trades may resolve using candles through {outcome_end.isoformat()}. "
+        + ("The active-trade lock is continuous across the entire requested window." if not args.month else "The monthly portfolio lock resets at each month boundary; do not sum monthly results as one continuous portfolio.")
     )
+    if args.month:
+        result["holdout_month_utc"] = args.month
+    else:
+        result["continuous_decision_window_utc"] = result["decision_window_utc"]
     result["data_source_note"] = (
         "Independent public Dukascopy BID history. Prices may differ from the live "
         "BiQuote/MT5 broker feed; results are diagnostic and are not production performance."
     )
-    output = Path(args.output or f"smc_ict_dukascopy_{args.month}_results.json")
+    output = Path(args.output or f"smc_ict_dukascopy_{portfolio_label}_results.json")
     output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     summary = {key: value for key, value in result.items() if key != "trades"}
     print(json.dumps(summary, indent=2))
