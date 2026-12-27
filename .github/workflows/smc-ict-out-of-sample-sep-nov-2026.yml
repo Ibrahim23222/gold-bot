@@ -1,0 +1,164 @@
+name: SMC ICT out-of-sample validation (Sep-Nov 2026)
+
+on:
+  push:
+    branches: [codex/gold-ai-elite-integration]
+    paths:
+      - "smc_ict_backtest.py"
+      - "smc_ict_dukascopy_monthly_replay.py"
+      - "smc_ict_exness_replay.py"
+      - ".github/workflows/smc-ict-out-of-sample-sep-nov-2026.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "smc_ict_backtest.py"
+      - "smc_ict_dukascopy_monthly_replay.py"
+      - "smc_ict_exness_replay.py"
+      - ".github/workflows/smc-ict-out-of-sample-sep-nov-2026.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dukascopy-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+          test -s forexfactory_calendar.csv
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download public XAUUSD BID history with Jan-Aug warm-up
+        run: |
+          set -euo pipefail
+          mkdir -p historical-data
+          for timeframe in m1 m5 m15 h1; do
+            npx --yes dukascopy-node@1.52.0 \
+              -i xauusd -from 2026-01-01 -to 2026-11-30 \
+              -t "$timeframe" -p bid -f csv -dir historical-data \
+              -fn "xauusd-$timeframe" --cache --retries 3 --batch-pause 2000
+          done
+      - name: Install dependencies and run tests
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py dukascopy_backtest_data.py smc_ict_dukascopy_monthly_replay.py news_calendar_filter.py
+          python -m unittest discover -v
+      - name: Upload shared historical data and calendar
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos-dukascopy-historical-data
+          path: |
+            historical-data/
+            forexfactory_calendar.csv
+          if-no-files-found: error
+          retention-days: 2
+
+  dukascopy-monthly:
+    needs: dukascopy-data
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        month: ["2026-09", "2026-10", "2026-11"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download shared historical data
+        uses: actions/download-artifact@v4
+        with:
+          name: oos-dukascopy-historical-data
+          path: .
+      - name: Run out-of-sample monthly replay
+        run: |
+          set -euo pipefail
+          python smc_ict_dukascopy_monthly_replay.py \
+            --month "${{ matrix.month }}" \
+            --minimum-decision-start 2026-09-01T00:00:00+00:00 \
+            --outcome-end 2026-12-01T00:00:00+00:00 \
+            --news-start 2026-09-01T00:00:00+00:00
+      - name: Upload monthly report
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos-dukascopy-month-${{ matrix.month }}
+          path: smc_ict_dukascopy_${{ matrix.month }}_results.json
+          if-no-files-found: error
+          retention-days: 30
+
+  exness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned historical USD high-impact calendar snapshot
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/janickfarrell/forfac/6324d6b0400eb5cc960bb449910ad76e589e73bd/forexfactory_calendar.csv \
+            -o forexfactory_calendar.csv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Download Exness XAUUSD archives Jan-Nov 2026
+        run: |
+          set -euo pipefail
+          mkdir -p exness-months
+          for month in 01 02 03 04 05 06 07 08 09 10 11; do
+            url="https://ticks.ex2archive.com/ticks/XAUUSD/2026/${month}/Exness_XAUUSD_2026_${month}.zip"
+            curl --fail --location --retry 2 --max-time 360 "${url}" -o "exness-months/XAUUSD_2026_${month}.zip"
+            unzip -t "exness-months/XAUUSD_2026_${month}.zip"
+          done
+      - name: Package monthly archives
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          files=sorted(Path("exness-months").glob("*.zip"))
+          if len(files) != 11:
+              raise SystemExit(f"Expected 11 monthly archives, found {len(files)}")
+          with zipfile.ZipFile("exness-xauusd-jan-nov-2026.zip", "w", zipfile.ZIP_STORED) as outer:
+              for path in files:
+                  outer.write(path, arcname=path.name)
+          PY
+      - name: Compile and run tests
+        run: |
+          set -euo pipefail
+          python -m py_compile analysis_engine.py smc_ict.py smc_ict_backtest.py news_calendar_filter.py exness_tick_backtest_data.py smc_ict_exness_replay.py
+          python -m unittest discover -v
+      - name: Run Sep-Nov out-of-sample Exness replay
+        run: |
+          set -euo pipefail
+          python smc_ict_exness_replay.py \
+            --archive exness-xauusd-jan-nov-2026.zip \
+            --decision-start 2026-09-01T00:00:00+00:00 \
+            --decision-end 2026-12-01T00:00:00+00:00 \
+            --news-start 2026-09-01T00:00:00+00:00 \
+            --output smc_ict_exness_sep_nov_2026_oos.json
+      - name: Upload Exness out-of-sample report
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos-exness-sep-nov-2026
+          path: smc_ict_exness_sep_nov_2026_oos.json
+          if-no-files-found: error
+          retention-days: 30
