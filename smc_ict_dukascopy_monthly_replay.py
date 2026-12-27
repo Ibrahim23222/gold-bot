@@ -25,17 +25,21 @@ def main() -> None:
     parser.add_argument("--month", required=True, help="Holdout month in YYYY-MM format")
     parser.add_argument("--data-dir", default="historical-data")
     parser.add_argument("--output", default=None)
+    parser.add_argument("--minimum-decision-start", default="2026-03-01T00:00:00+00:00")
+    parser.add_argument("--outcome-end", default="2026-09-01T00:00:00+00:00")
+    parser.add_argument("--news-start", default=None)
     args = parser.parse_args()
 
     decision_start, decision_end = month_bounds(args.month)
-    outcome_end = datetime(2026, 9, 1, tzinfo=timezone.utc)
-    if decision_start < datetime(2026, 3, 1, tzinfo=timezone.utc) or decision_end > outcome_end:
-        raise SystemExit("Monthly holdout must be within March-August 2026")
+    minimum_decision_start = datetime.fromisoformat(args.minimum_decision_start.replace("Z", "+00:00"))
+    outcome_end = datetime.fromisoformat(args.outcome_end.replace("Z", "+00:00"))
+    if decision_start < minimum_decision_start or decision_end > outcome_end:
+        raise SystemExit("Monthly holdout is outside the configured decision/outcome window")
 
     data = load_dukascopy_timeframes(Path(args.data_dir))
     news_events = load_usd_high_impact_event_times(
         Path("forexfactory_calendar.csv"),
-        start=datetime(2026, 3, 1, tzinfo=timezone.utc),
+        start=datetime.fromisoformat((args.news_start or decision_start.isoformat()).replace("Z", "+00:00")),
         end=outcome_end,
     )
     result = run_backtest(
@@ -49,7 +53,7 @@ def main() -> None:
     result["holdout_month_utc"] = args.month
     result["portfolio_scope"] = (
         "Independent monthly portfolio; January-February history is retained as warm-up. "
-        "Trades opened in this month may resolve using candles through 2026-09-01. "
+        f"Trades opened in this month may resolve using candles through {outcome_end.isoformat()}. "
         "The monthly portfolio lock resets at each month boundary, so monthly figures "
         "must not be summed as a continuous six-month portfolio."
     )
