@@ -349,6 +349,16 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     skipped_mtf = 0
     engine_reasons = {}
     base_setup_counts = {"BUY": 0, "SELL": 0, "NONE": 0}
+    indicator_gate_names = (
+        "ema_alignment", "price_location_vs_ema50",
+        "adx_at_least_minimum", "directional_di",
+        "rsi_in_range", "m5_candle_direction", "base_setup",
+    )
+    indicator_gate_counts = {
+        side: {name: 0 for name in indicator_gate_names}
+        for side in ("BUY", "SELL")
+    }
+    indicator_gate_evaluations = {"BUY": 0, "SELL": 0}
     h1_bias_counts = {}
     h1_prior_bias_counts = {}
     h1_swing_progression_counts = {}
@@ -484,6 +494,19 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         engine_reasons[reason] = engine_reasons.get(reason, 0) + 1
         base_setup = analysis.get("base_setup") or "NONE"
         base_setup_counts[base_setup] = base_setup_counts.get(base_setup, 0) + 1
+
+        # Count every individual indicator gate, including rejected BUY/SELL
+        # candidates, so the report identifies the true scarcity bottleneck.
+        entry_gates = (analysis.get("diagnostics") or {}).get("entry_gates", {})
+        if isinstance(entry_gates, dict):
+            for side_name, gate_values in entry_gates.items():
+                if side_name not in indicator_gate_counts or not isinstance(gate_values, dict):
+                    continue
+                indicator_gate_evaluations[side_name] += 1
+                for gate_name, passed in gate_values.items():
+                    if gate_name in indicator_gate_counts[side_name] and passed is True:
+                        indicator_gate_counts[side_name][gate_name] += 1
+
         smc = analysis.get("smc_ict", {})
         if base_setup in ("BUY", "SELL"):
             checks = smc_gate_checks_for_setup(base_setup, smc)
@@ -956,6 +979,19 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "signals": counts,
         "engine_wait_reasons": engine_reasons,
         "baseline_indicator_setups": base_setup_counts,
+        "indicator_gate_diagnostics": {
+            "evaluations_by_side": indicator_gate_evaluations,
+            "passed_counts_by_side": indicator_gate_counts,
+            "pass_rates_percent_by_side": {
+                side: {
+                    name: round(100 * count / indicator_gate_evaluations[side], 2)
+                    if indicator_gate_evaluations[side] else None
+                    for name, count in indicator_gate_counts[side].items()
+                }
+                for side in ("BUY", "SELL")
+            },
+            "note": "Counts include every decision window, not only completed setups. Gate pass rates are diagnostic and do not alter entry rules.",
+        },
         "h1_structure_bias_counts": h1_bias_counts,
         "h1_prior_structure_bias_counts": h1_prior_bias_counts,
         "h1_pivot_count_distribution": h1_pivot_counts,
