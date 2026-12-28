@@ -513,7 +513,7 @@ def analyze_gold(
             "SELL": {
                 "ema_alignment": ema9 < ema21 < ema50 < ema100 < ema200,
                 "price_below_ema50": entry < ema50,
-                "adx_at_least_minimum": adx >= ADX_MINIMUM,
+                "adx_at_least_minimum": adx >= float(adx_minimum),
                 "minus_di_above_plus_di": minus_di > plus_di,
                 "rsi_in_range": sell_rsi_low < rsi < sell_rsi_high,
                 "m5_candle_bearish": bearish_candle,
