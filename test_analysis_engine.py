@@ -200,6 +200,34 @@ class SmcIctSignalGateTests(unittest.TestCase):
         self.assertEqual(result["signal"], "WAIT")
 
 
+    def test_sell_adx_diagnostic_uses_overridden_minimum(self):
+        from unittest.mock import patch
+        candles = [
+            {"open": 981, "high": 982, "low": 979, "close": 980}
+            for _ in range(200)
+        ]
+        with patch.object(engine, "calculate_ema", side_effect=[
+            990, 995, 1000, 1005, 1010, 1010, 1005
+        ]), \\
+             patch.object(engine, "calculate_rsi", return_value=40), \\
+             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \\
+             patch.object(engine, "calculate_rsi_divergence", return_value={}), \\
+             patch.object(engine, "calculate_atr", return_value=2), \\
+             patch.object(engine, "calculate_adx", return_value={
+                 "adx": 19, "plus_di": 10, "minus_di": 30,
+             }):
+            result = engine.analyze_gold(
+                candles,
+                smc_ict_data={"ready": True, "confirmed": False, "bias": "NEUTRAL"},
+                adx_minimum=18,
+                rsi_sell_range=(30, 50),
+            )
+        self.assertEqual(result["base_setup"], "SELL")
+        self.assertTrue(
+            result["diagnostics"]["entry_gates"]["SELL"]["adx_at_least_minimum"]
+        )
+
+
 class EntryDiagnosticsWarmupTests(unittest.TestCase):
     def test_insufficient_m5_history_reports_warmup_without_indicators(self):
         candles = [{"open": 1, "high": 2, "low": 0.5, "close": 1.5} for _ in range(199)]
