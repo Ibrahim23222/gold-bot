@@ -285,7 +285,7 @@ class SmcIctSignalGateTests(unittest.TestCase):
                 smc_ict_data={"ready": True, "confirmed": True, "bias": "BULLISH"},
                 ema_alignment_mode="FAST_WITH_200",
             )
-        self.assertEqual(result["base_setup"], "NONE")
+        self.assertIsNone(result["base_setup"])
         self.assertEqual(result["signal"], "WAIT")
 
 
