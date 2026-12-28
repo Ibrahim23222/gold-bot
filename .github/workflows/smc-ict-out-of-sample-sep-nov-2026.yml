@@ -11,6 +11,8 @@ on:
       - "smc_ict_backtest.py"
       - "smc_ict_dukascopy_monthly_replay.py"
       - "smc_ict_exness_replay.py"
+      - "test_analysis_engine.py"
+      - "test_smc_ict_backtest.py"
       - ".github/workflows/smc-ict-out-of-sample-sep-nov-2026.yml"
   workflow_dispatch:
 
