@@ -75,7 +75,7 @@ class SmcIctHardeningTests(unittest.TestCase):
         ])
         self.assertEqual(smc_ict.detect_breaker_block(data)["bearish"], [8.0, 10.5])
 
-    def _analyze_with_m5_structure(self, m5_structure):
+    def _analyze_with_m5_structure(self, m5_structure, zone="DISCOUNT"):
         from unittest.mock import patch
         with patch.object(smc_ict, "detect_market_structure", side_effect=[
             {"bias": "BULLISH", "bos": None, "choch": None},
@@ -92,7 +92,7 @@ class SmcIctHardeningTests(unittest.TestCase):
             "bullish": None, "bearish": None,
         }), patch.object(smc_ict, "premium_discount", return_value={
             "range_high": 110.0, "range_low": 90.0,
-            "equilibrium": 100.0, "zone": "DISCOUNT",
+            "equilibrium": 100.0, "zone": zone,
         }):
             return smc_ict.analyze_smc_ict(
                 candles([(100, 101, 99, 100)] * 20),
@@ -112,6 +112,19 @@ class SmcIctHardeningTests(unittest.TestCase):
         })
         self.assertTrue(result["confirmed"])
         self.assertIn("M5_BOS", result["confirmations"])
+
+    def test_bullish_setup_is_not_blocked_by_premium_zone(self):
+        result = self._analyze_with_m5_structure({
+            "bias": "BULLISH", "bos": "BULLISH", "choch": None,
+        }, zone="PREMIUM")
+        self.assertTrue(result["confirmed"])
+        self.assertFalse(result["location_aligned"])
+        self.assertEqual(result["location_role"], "CONFLUENCE_ONLY")
+        self.assertEqual(
+            result["confirmation_policy"],
+            "H1_BIAS+M15_TRIGGER+M5_STRUCTURE+M5_BOS_CHOCH",
+        )
+        self.assertNotIn("DISCOUNT", result["confirmations"])
 
 
 class SupplyDemandTests(unittest.TestCase):
