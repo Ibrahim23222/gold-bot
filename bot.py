@@ -1676,78 +1676,75 @@ async def process_price(data, app):
         flush=True
     )
 
-    if len(CANDLES) >= 200:
-        global LAST_ANALYZED_M5_CANDLE
-        mtf_candles = None
-        mtf_age_seconds = None
-        mtf_cache_status = "MISSING"
-        if SMC_ICT_CANDLES is not None and SMC_ICT_LAST_REFRESH is not None:
-            mtf_age_seconds = (
-                datetime.now(timezone.utc) - SMC_ICT_LAST_REFRESH
-            ).total_seconds()
-            if 0 <= mtf_age_seconds <= 180:
-                mtf_candles = SMC_ICT_CANDLES
-                mtf_cache_status = "FRESH"
-            else:
-                mtf_cache_status = "STALE"
+    # Entry readiness comes from the independently validated H1/M15/M5 feed
+    # and the closed-M5 selector below. The rolling M1 buffer is retained for
+    # feed continuity and trade management, not as a second 200-minute warm-up.
+    global LAST_ANALYZED_M5_CANDLE
+    mtf_candles = None
+    mtf_age_seconds = None
+    mtf_cache_status = "MISSING"
+    if SMC_ICT_CANDLES is not None and SMC_ICT_LAST_REFRESH is not None:
+        mtf_age_seconds = (
+            datetime.now(timezone.utc) - SMC_ICT_LAST_REFRESH
+        ).total_seconds()
+        if 0 <= mtf_age_seconds <= 180:
+            mtf_candles = SMC_ICT_CANDLES
+            mtf_cache_status = "FRESH"
+        else:
+            mtf_cache_status = "STALE"
 
-        if mtf_candles is None:
-            logging.warning(
-                "ENTRY_GATE_BLOCKED reason=MTF_CACHE_%s age_seconds=%s "
-                "live_m1_closed=%s; waiting for fresh H1/M15/M5 provider candles",
-                mtf_cache_status,
-                round(mtf_age_seconds, 1) if mtf_age_seconds is not None else None,
-                len(CANDLES),
-            )
+    if mtf_candles is None:
+        logging.warning(
+            "ENTRY_GATE_BLOCKED reason=MTF_CACHE_%s age_seconds=%s "
+            "live_m1_closed=%s; waiting for fresh H1/M15/M5 provider candles",
+            mtf_cache_status,
+            round(mtf_age_seconds, 1) if mtf_age_seconds is not None else None,
+            len(CANDLES),
+        )
 
-        m5_candle = select_new_closed_m5_candle(
-            mtf_candles,
+    m5_candle = select_new_closed_m5_candle(
+        mtf_candles,
+        data.get("timestamp"),
+        LAST_ANALYZED_M5_CANDLE,
+    )
+    if m5_candle is None:
+        latest_m5_time = None
+        if isinstance(mtf_candles, dict) and isinstance(mtf_candles.get("M5"), list) and mtf_candles["M5"]:
+            latest_m5_time = mtf_candles["M5"][-1].get("time")
+        logging.info(
+            "ENTRY_GATE_BLOCKED reason=NO_FRESH_CLOSED_M5 "
+            "tick_timestamp=%s latest_m5_open_time=%s last_analyzed_m5=%s "
+            "mtf_cache_status=%s mtf_age_seconds=%s live_m1_closed=%s",
             data.get("timestamp"),
+            latest_m5_time,
             LAST_ANALYZED_M5_CANDLE,
+            mtf_cache_status,
+            round(mtf_age_seconds, 1) if mtf_age_seconds is not None else None,
+            len(CANDLES),
         )
-        if m5_candle is None:
-            latest_m5_time = None
-            if isinstance(mtf_candles, dict) and isinstance(mtf_candles.get("M5"), list) and mtf_candles["M5"]:
-                latest_m5_time = mtf_candles["M5"][-1].get("time")
-            logging.info(
-                "ENTRY_GATE_BLOCKED reason=NO_FRESH_CLOSED_M5 "
-                "tick_timestamp=%s latest_m5_open_time=%s last_analyzed_m5=%s "
-                "mtf_cache_status=%s mtf_age_seconds=%s live_m1_closed=%s",
-                data.get("timestamp"),
-                latest_m5_time,
-                LAST_ANALYZED_M5_CANDLE,
-                mtf_cache_status,
-                round(mtf_age_seconds, 1) if mtf_age_seconds is not None else None,
-                len(CANDLES),
-            )
-            return
+        return
 
-        # Analyze first. If the analysis itself raises, leave this candle
-        # eligible for the next valid processing cycle instead of silently
-        # consuming it. Once analysis returns, mark it before any Telegram send.
-        analysis = analyze_gold([{
-            "time": candle["time"],
-            "open": candle["open"],
-            "high": candle["high"],
-            "low": candle["low"],
-            "close": candle["close"],
-        } for candle in mtf_candles["M5"]], mtf_candles=mtf_candles)
-        LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
-        print(
-            f"Gold analysis (M5 entry candle {m5_candle['time']}): {analysis}",
-            flush=True
-        )
-        await publish_signal(
-            app,
-            analysis,
-            m5_candle["time"],
-            price
-        )
-    else:
-        print(
-            f"Waiting for candles: {len(CANDLES)}/200",
-            flush=True
-        )
+    # Analyze first. If the analysis itself raises, leave this candle
+    # eligible for the next valid processing cycle instead of silently
+    # consuming it. Once analysis returns, mark it before any Telegram send.
+    analysis = analyze_gold([{
+        "time": candle["time"],
+        "open": candle["open"],
+        "high": candle["high"],
+        "low": candle["low"],
+        "close": candle["close"],
+    } for candle in mtf_candles["M5"]], mtf_candles=mtf_candles)
+    LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
+    print(
+        f"Gold analysis (M5 entry candle {m5_candle['time']}): {analysis}",
+        flush=True
+    )
+    await publish_signal(
+        app,
+        analysis,
+        m5_candle["time"],
+        price
+    )
 
 
 async def smc_ict_timeframe_loop():
