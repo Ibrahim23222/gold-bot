@@ -519,7 +519,7 @@ def analyze_gold(
         },
         "entry_gates": {
             "BUY": {
-                "ema_alignment": bullish_trend if False else (
+                "ema_alignment": (
                     ema9 > ema21 > ema50 > ema100 > ema200
                     if ema_alignment_mode == "STRICT"
                     else ema9 > ema21 > ema50 and entry > ema50 and entry > ema200
