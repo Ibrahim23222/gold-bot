@@ -1648,7 +1648,7 @@ async def process_price(data, app):
             MARKET_GAP_GUARD.reset_after_discarding_history()
             logging.critical(
                 "MARKET FEED GAP: recovery history unavailable or not aligned; "
-                "collecting a fresh 200-candle live window; discarded=%s; "
+                "discarded M1 buffer; waiting for fresh validated MTF candles; discarded=%s; "
                 "missing_minutes=%s; error_type=%s",
                 discarded,
                 result["missing_minutes"],
