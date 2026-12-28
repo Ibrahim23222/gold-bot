@@ -349,6 +349,7 @@ def analyze_gold(
     adx_minimum=ADX_MINIMUM,
     rsi_buy_range=(52, 68),
     rsi_sell_range=(32, 48),
+    ema_alignment_mode="STRICT",
 ):
 
     if len(candles) < 200:
@@ -443,15 +444,30 @@ def analyze_gold(
         float(current["close"]) < float(current["open"])
     )
 
-    bullish_trend = (
-        ema9 > ema21 > ema50 > ema100 > ema200
-        and entry > ema50
-    )
-
-    bearish_trend = (
-        ema9 < ema21 < ema50 < ema100 < ema200
-        and entry < ema50
-    )
+    if ema_alignment_mode == "STRICT":
+        bullish_trend = (
+            ema9 > ema21 > ema50 > ema100 > ema200
+            and entry > ema50
+        )
+        bearish_trend = (
+            ema9 < ema21 < ema50 < ema100 < ema200
+            and entry < ema50
+        )
+    elif ema_alignment_mode == "FAST_WITH_200":
+        # Research-only alternative: fast EMAs must agree while price stays
+        # on the correct side of both EMA50 and EMA200. Default stays STRICT.
+        bullish_trend = (
+            ema9 > ema21 > ema50
+            and entry > ema50
+            and entry > ema200
+        )
+        bearish_trend = (
+            ema9 < ema21 < ema50
+            and entry < ema50
+            and entry < ema200
+        )
+    else:
+        raise ValueError("ema_alignment_mode must be STRICT or FAST_WITH_200")
 
     strong_trend = adx >= float(adx_minimum)
     buy_rsi_low, buy_rsi_high = map(float, rsi_buy_range)
@@ -479,6 +495,7 @@ def analyze_gold(
 
     entry_diagnostics = {
         "entry_timeframe": "M5",
+        "ema_alignment_mode": ema_alignment_mode,
         "m5_closed_candles": len(candles),
         "mtf_closed_candles": {
             name: len(mtf_candles.get(name, []))
@@ -502,7 +519,11 @@ def analyze_gold(
         },
         "entry_gates": {
             "BUY": {
-                "ema_alignment": ema9 > ema21 > ema50 > ema100 > ema200,
+                "ema_alignment": bullish_trend if False else (
+                    ema9 > ema21 > ema50 > ema100 > ema200
+                    if ema_alignment_mode == "STRICT"
+                    else ema9 > ema21 > ema50 and entry > ema50 and entry > ema200
+                ),
                 "price_above_ema50": entry > ema50,
                 "adx_at_least_minimum": adx >= float(adx_minimum),
                 "plus_di_above_minus_di": plus_di > minus_di,
@@ -511,7 +532,11 @@ def analyze_gold(
                 "base_setup": bullish_setup,
             },
             "SELL": {
-                "ema_alignment": ema9 < ema21 < ema50 < ema100 < ema200,
+                "ema_alignment": (
+                    ema9 < ema21 < ema50 < ema100 < ema200
+                    if ema_alignment_mode == "STRICT"
+                    else ema9 < ema21 < ema50 and entry < ema50 and entry < ema200
+                ),
                 "price_below_ema50": entry < ema50,
                 "adx_at_least_minimum": adx >= float(adx_minimum),
                 "minus_di_above_plus_di": minus_di > plus_di,
