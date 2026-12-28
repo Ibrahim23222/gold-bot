@@ -430,7 +430,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     threshold_variant_active_until = {name: None for name in threshold_variant_specs}
     threshold_variant_replays = {
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
-               "outcomes": {}, "net_approved_points": 0}
+               "outcomes": {}, "net_approved_points": 0, "trades": []}
         for name in threshold_variant_specs
     }
     news_event_times = sorted(news_event_times or [])
@@ -686,6 +686,12 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
                 variant_signal, threshold_future, stop_distance=10.0
             )
             portfolio["signals_considered"] += 1
+            variant_trade = build_replay_trade_record(
+                decision_time, variant_side, variant_signal,
+                threshold_future, variant_result,
+            )
+            if variant_trade is not None:
+                portfolio["trades"].append(variant_trade)
             variant_outcome = variant_result["outcome"]
             portfolio["outcomes"][variant_outcome] = (
                 portfolio["outcomes"].get(variant_outcome, 0) + 1
@@ -928,6 +934,9 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "portfolio_lock": "independent chronological lock per threshold variant",
             "variant": variant_name,
             "parameters": threshold_variant_specs[variant_name],
+            "risk_metrics": calculate_trade_risk_metrics(portfolio["trades"]),
+            "filled_trade_count": len(portfolio["trades"]),
+            "trades": portfolio["trades"],
             "h1_neutral_fallback": "allowed only with same-side M15 trigger, M5 structure, M5 BOS/CHoCH and premium/discount alignment; opposing H1 is never bypassed",
         }
     news_filter_summary = {}
