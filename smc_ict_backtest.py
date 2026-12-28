@@ -53,6 +53,13 @@ def smc_gate_checks_for_setup(base_setup: str, smc: dict) -> dict:
     }
 
 
+def smc_required_gates_pass_for_setup(base_setup: str, smc: dict) -> bool:
+    """Return the active entry policy; location is reported but is not a veto."""
+    checks = smc_gate_checks_for_setup(base_setup, smc)
+    required = (name for name in checks if name != "location_aligned")
+    return bool(checks) and all(checks[name] for name in required)
+
+
 def smc_gate_drop_passes(base_setup: str, smc: dict) -> dict:
     """Return independent candidates that omit exactly one SMC/ICT gate."""
     checks = smc_gate_checks_for_setup(base_setup, smc)
@@ -481,7 +488,11 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         if base_setup in ("BUY", "SELL"):
             checks = smc_gate_checks_for_setup(base_setup, smc)
             smc_gate_evaluations += 1
-            if all(checks.values()) and smc.get("confirmed") is True and smc.get("bias") == ("BULLISH" if base_setup == "BUY" else "BEARISH"):
+            if (
+                smc_required_gates_pass_for_setup(base_setup, smc)
+                and smc.get("confirmed") is True
+                and smc.get("bias") == ("BULLISH" if base_setup == "BUY" else "BEARISH")
+            ):
                 smc_gate_passed += 1
             for check_name, passed in checks.items():
                 if not passed:
