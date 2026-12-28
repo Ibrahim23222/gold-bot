@@ -349,14 +349,21 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     skipped_mtf = 0
     engine_reasons = {}
     base_setup_counts = {"BUY": 0, "SELL": 0, "NONE": 0}
-    indicator_gate_names = (
-        "ema_alignment", "price_location_vs_ema50",
-        "adx_at_least_minimum", "directional_di",
-        "rsi_in_range", "m5_candle_direction", "base_setup",
-    )
+    indicator_gate_names = {
+        "BUY": (
+            "ema_alignment", "price_above_ema50", "adx_at_least_minimum",
+            "plus_di_above_minus_di", "rsi_in_range", "m5_candle_bullish",
+            "base_setup",
+        ),
+        "SELL": (
+            "ema_alignment", "price_below_ema50", "adx_at_least_minimum",
+            "minus_di_above_plus_di", "rsi_in_range", "m5_candle_bearish",
+            "base_setup",
+        ),
+    }
     indicator_gate_counts = {
-        side: {name: 0 for name in indicator_gate_names}
-        for side in ("BUY", "SELL")
+        side: {name: 0 for name in names}
+        for side, names in indicator_gate_names.items()
     }
     indicator_gate_evaluations = {"BUY": 0, "SELL": 0}
     h1_bias_counts = {}
