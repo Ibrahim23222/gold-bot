@@ -1,5 +1,9 @@
 name: SMC ICT out-of-sample validation (Sep-Nov 2026)
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [codex/gold-ai-elite-integration]
