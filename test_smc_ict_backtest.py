@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import build_replay_trade_record, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_neutral_h1_fallback_passes
+from smc_ict_backtest import build_replay_trade_record, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
@@ -124,6 +124,19 @@ class SmcIctBacktestTests(unittest.TestCase):
 
     def test_smc_gate_diagnostics_ignore_non_setup(self):
         self.assertEqual(smc_gate_checks_for_setup("NONE", {}), {})
+
+    def test_location_is_diagnostic_not_a_required_live_entry_gate(self):
+        smc = {
+            "bias": "BULLISH",
+            "m15_trigger_confirmations": ["FVG_RETEST"],
+            "location_aligned": False,
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+            "confirmed": True,
+        }
+        self.assertTrue(smc_required_gates_pass_for_setup("BUY", smc))
+        self.assertFalse(smc_gate_checks_for_setup("BUY", smc)["location_aligned"])
+        smc["m5_structure"]["bos"] = None
+        self.assertFalse(smc_required_gates_pass_for_setup("BUY", smc))
 
     def test_decision_window_is_start_inclusive_and_end_exclusive(self):
         start = datetime(2026, 12, 1, tzinfo=timezone.utc)
