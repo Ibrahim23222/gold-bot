@@ -206,16 +206,18 @@ class SmcIctSignalGateTests(unittest.TestCase):
             {"open": 981, "high": 982, "low": 979, "close": 980}
             for _ in range(200)
         ]
-        with patch.object(engine, "calculate_ema", side_effect=[
-            990, 995, 1000, 1005, 1010, 1010, 1005
-        ]), \\
-             patch.object(engine, "calculate_rsi", return_value=40), \\
-             patch.object(engine, "calculate_rsi_series", return_value=[50] * 200), \\
-             patch.object(engine, "calculate_rsi_divergence", return_value={}), \\
-             patch.object(engine, "calculate_atr", return_value=2), \\
-             patch.object(engine, "calculate_adx", return_value={
-                 "adx": 19, "plus_di": 10, "minus_di": 30,
-             }):
+        with (
+            patch.object(engine, "calculate_ema", side_effect=[
+                990, 995, 1000, 1005, 1010, 1010, 1005
+            ]),
+            patch.object(engine, "calculate_rsi", return_value=40),
+            patch.object(engine, "calculate_rsi_series", return_value=[50] * 200),
+            patch.object(engine, "calculate_rsi_divergence", return_value={}),
+            patch.object(engine, "calculate_atr", return_value=2),
+            patch.object(engine, "calculate_adx", return_value={
+                "adx": 19, "plus_di": 10, "minus_di": 30,
+            }),
+        ):
             result = engine.analyze_gold(
                 candles,
                 smc_ict_data={"ready": True, "confirmed": False, "bias": "NEUTRAL"},
