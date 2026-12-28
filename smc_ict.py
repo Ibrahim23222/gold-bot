@@ -539,13 +539,17 @@ def analyze_smc_ict(h1: Any, m15: Any, m5: Any) -> dict:
         "m15_trigger_confirmations": m15_triggers,
         "location_aligned": location_aligned,
         "confirmations": aligned,
+        # Premium/discount remains a quality/confluence label, not a hard
+        # veto. H1 direction, a same-side M15 trigger, aligned M5 structure,
+        # and a fresh same-side M5 BOS/CHoCH remain mandatory.
         "confirmed": (
             bias != "NEUTRAL"
             and bool(m15_triggers)
             and m5_structure["bias"] == bias
             and m5_break_confirmed
-            and location_aligned
         ),
+        "confirmation_policy": "H1_BIAS+M15_TRIGGER+M5_STRUCTURE+M5_BOS_CHOCH",
+        "location_role": "CONFLUENCE_ONLY",
         "h1_structure": h1_structure, "m15_liquidity_sweep": m15_sweep,
         "m15_fvg": m15_fvg, "m15_fvg_retest": m15_fvg_retest,
         "m15_ifvg": m15_ifvg, "m15_order_block": m15_ob,
