@@ -1,5 +1,9 @@
 name: Exness SMC ICT six-month validation (Mar-Aug 2026)
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
