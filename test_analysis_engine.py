@@ -229,6 +229,65 @@ class SmcIctSignalGateTests(unittest.TestCase):
             result["diagnostics"]["entry_gates"]["SELL"]["adx_at_least_minimum"]
         )
 
+    def test_fast_ema_alignment_is_opt_in_and_keeps_ema200_side_filter(self):
+        from unittest.mock import patch
+        candles = [
+            {"open": 999, "high": 1001, "low": 998, "close": 1000}
+            for _ in range(200)
+        ]
+        smc = {
+            "ready": True, "confirmed": True, "bias": "BULLISH",
+            "confirmations": ["LIQUIDITY_SWEEP", "M5_BOS"],
+        }
+        with (
+            patch.object(engine, "calculate_ema", side_effect=[
+                1010, 1005, 995, 1000, 990, 1010, 1005,
+                1010, 1005, 995, 1000, 990, 1010, 1005,
+            ]),
+            patch.object(engine, "calculate_rsi", return_value=60),
+            patch.object(engine, "calculate_rsi_series", return_value=[50] * 200),
+            patch.object(engine, "calculate_rsi_divergence", return_value={}),
+            patch.object(engine, "calculate_atr", return_value=2),
+            patch.object(engine, "calculate_adx", return_value={
+                "adx": 30, "plus_di": 30, "minus_di": 10,
+            }),
+        ):
+            strict = engine.analyze_gold(candles, smc_ict_data=smc)
+            fast = engine.analyze_gold(
+                candles, smc_ict_data=smc,
+                ema_alignment_mode="FAST_WITH_200",
+            )
+        self.assertEqual(strict["signal"], "WAIT")
+        self.assertEqual(fast["signal"], "BUY")
+        self.assertTrue(fast["diagnostics"]["entry_gates"]["BUY"]["ema_alignment"])
+        self.assertEqual(fast["diagnostics"]["ema_alignment_mode"], "FAST_WITH_200")
+
+    def test_fast_ema_alignment_still_requires_price_above_ema200(self):
+        from unittest.mock import patch
+        candles = [
+            {"open": 999, "high": 1001, "low": 998, "close": 980}
+            for _ in range(200)
+        ]
+        with (
+            patch.object(engine, "calculate_ema", side_effect=[
+                1010, 1005, 995, 1000, 990, 1010, 1005,
+            ]),
+            patch.object(engine, "calculate_rsi", return_value=60),
+            patch.object(engine, "calculate_rsi_series", return_value=[50] * 200),
+            patch.object(engine, "calculate_rsi_divergence", return_value={}),
+            patch.object(engine, "calculate_atr", return_value=2),
+            patch.object(engine, "calculate_adx", return_value={
+                "adx": 30, "plus_di": 30, "minus_di": 10,
+            }),
+        ):
+            result = engine.analyze_gold(
+                candles,
+                smc_ict_data={"ready": True, "confirmed": True, "bias": "BULLISH"},
+                ema_alignment_mode="FAST_WITH_200",
+            )
+        self.assertEqual(result["base_setup"], "NONE")
+        self.assertEqual(result["signal"], "WAIT")
+
 
 class EntryDiagnosticsWarmupTests(unittest.TestCase):
     def test_insufficient_m5_history_reports_warmup_without_indicators(self):
