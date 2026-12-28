@@ -847,3 +847,38 @@ class PublicResultForwardingTests(BotPersistenceFailureTests):
         bot.active_trade = None
         with self.assertRaisesRegex(RuntimeError, "unresolved public result forward"):
             bot.load_state()
+
+
+    def test_fresh_closed_m5_analysis_does_not_wait_for_200_m1_candles(self):
+        # The independent provider MTF cache already supplies the closed M5
+        # history. One completed live M1 candle must not impose a second,
+        # redundant 200-minute warm-up before M5 analysis.
+        bot.SMC_ICT_CANDLES = {
+            "H1": [],
+            "M15": [],
+            "M5": [{
+                "time": "2026-12-14T10:00:00Z",
+                "open": 2000.0, "high": 2002.0,
+                "low": 1999.0, "close": 2001.0,
+            }],
+        }
+        bot.SMC_ICT_LAST_REFRESH = datetime.now(timezone.utc)
+        bot.MARKET_CANDLE_BUILDER = bot.MinuteCandleBuilder("XAUUSD")
+        bot.CANDLES = []
+        bot.LAST_ANALYZED_M5_CANDLE = None
+        analysis = {"signal": "WAIT", "reason": "test"}
+        with mock.patch.object(bot, "analyze_gold", return_value=analysis) as analyze, \
+             mock.patch.object(bot, "publish_signal", new=mock.AsyncMock()) as publish:
+            asyncio.run(bot.process_price({
+                "symbol": "XAUUSD", "timestamp": "2026-12-14T10:05:10Z",
+                "bid": 2000.0, "ask": 2000.2, "mid": 2000.1,
+            }, None))
+            asyncio.run(bot.process_price({
+                "symbol": "XAUUSD", "timestamp": "2026-12-14T10:06:10Z",
+                "bid": 2000.1, "ask": 2000.3, "mid": 2000.2,
+            }, None))
+
+        self.assertEqual(len(bot.CANDLES), 1)
+        analyze.assert_called_once()
+        publish.assert_awaited_once()
+        self.assertEqual(publish.await_args.args[2], "2026-12-14T10:00:00Z")
