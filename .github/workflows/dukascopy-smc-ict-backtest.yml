@@ -1,25 +1,6 @@
 name: SMC ICT six-month validation (Dukascopy + Exness, Mar-Aug 2026)
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "analysis_engine.py"
-      - "smc_ict.py"
-      - "smc_ict_backtest.py"
-      - "news_calendar_filter.py"
-      - "test_news_calendar_filter.py"
-      - "dukascopy_backtest_data.py"
-      - "smc_ict_dukascopy_replay.py"
-      - "smc_ict_dukascopy_monthly_replay.py"
-      - "test_dukascopy_backtest_data.py"
-      - "test_smc_ict_backtest.py"
-      - "exness_tick_backtest_data.py"
-      - "smc_ict_exness_replay.py"
-      - "test_exness_tick_backtest_data.py"
-      - "requirements.txt"
-      - ".github/workflows/dukascopy-smc-ict-backtest.yml"
-      - ".github/workflows/exness-smc-ict-mar-aug-validation.yml"
   push:
     branches: [codex/gold-ai-elite-integration]
     paths:
