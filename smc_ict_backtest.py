@@ -419,6 +419,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "ADX>=16": {"adx_minimum": 16, "rsi_buy_range": (52, 68), "rsi_sell_range": (32, 48)},
         "RSI_wide": {"adx_minimum": 20, "rsi_buy_range": (50, 70), "rsi_sell_range": (30, 50)},
         "ADX>=18+RSI_wide": {"adx_minimum": 18, "rsi_buy_range": (50, 70), "rsi_sell_range": (30, 50)},
+        "EMA_FAST_WITH_200": {"ema_alignment_mode": "FAST_WITH_200"},
+        "EMA_FAST_WITH_200+ADX18+RSI_wide": {
+            "ema_alignment_mode": "FAST_WITH_200",
+            "adx_minimum": 18,
+            "rsi_buy_range": (50, 70),
+            "rsi_sell_range": (30, 50),
+        },
     }
     threshold_variant_active_until = {name: None for name in threshold_variant_specs}
     threshold_variant_replays = {
@@ -920,6 +927,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "stop_distance_usd": 10,
             "portfolio_lock": "independent chronological lock per threshold variant",
             "variant": variant_name,
+            "parameters": threshold_variant_specs[variant_name],
             "h1_neutral_fallback": "allowed only with same-side M15 trigger, M5 structure, M5 BOS/CHoCH and premium/discount alignment; opposing H1 is never bypassed",
         }
     news_filter_summary = {}
