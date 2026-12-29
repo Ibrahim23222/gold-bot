@@ -4,10 +4,21 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import build_replay_trade_record, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
+from smc_ict_backtest import build_replay_trade_record, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, live_confirmed_variant_signal, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
+    def test_threshold_variants_never_turn_wait_into_a_live_signal(self):
+        research_wait = {
+            "signal": "WAIT",
+            "base_setup": "BUY",
+            "smc_ict": {"bias": "NEUTRAL"},
+        }
+        self.assertIsNone(live_confirmed_variant_signal(research_wait))
+
+        live_buy = {"signal": "BUY", "entry": 2000.0}
+        self.assertIs(live_confirmed_variant_signal(live_buy), live_buy)
+
     def test_gate_drop_ablation_omits_exactly_one_failed_gate(self):
         smc = {
             "bias": "BEARISH",
