@@ -719,6 +719,53 @@ class BotPersistenceFailureTests(unittest.TestCase):
                     self.assertEqual(bot.LAST_ANALYZED_M5_CANDLE, m5[-1]["time"])
                     publish.assert_awaited_once()
 
+    def test_entry_zone_miss_retries_same_closed_m5_until_zone_is_reached(self):
+        boundary, m5 = self._prepare_fresh_m5_analysis_window()
+        first_tick = self._live_tick(
+            (boundary - timedelta(minutes=1) + timedelta(seconds=10)).isoformat().replace("+00:00", "Z"),
+            mid=1999.0,
+        )
+        first_analysis_tick = self._live_tick(
+            (boundary + timedelta(seconds=10)).isoformat().replace("+00:00", "Z"),
+            mid=1998.0,
+        )
+        retry_tick = self._live_tick(
+            (boundary + timedelta(minutes=1, seconds=10)).isoformat().replace("+00:00", "Z"),
+            mid=2000.0,
+        )
+        analysis_result = {"signal": "BUY", "entry_zone": [1999.5, 2000.5]}
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()):
+            with mock.patch.object(bot, "analyze_gold", return_value=analysis_result) as analyze:
+                with mock.patch.object(
+                    bot, "publish_signal", new=mock.AsyncMock(side_effect=[False, True])
+                ) as publish:
+                    asyncio.run(bot.process_price(first_tick, None))
+                    asyncio.run(bot.process_price(first_analysis_tick, None))
+                    self.assertIsNone(bot.LAST_ANALYZED_M5_CANDLE)
+                    asyncio.run(bot.process_price(retry_tick, None))
+
+        self.assertEqual(analyze.call_count, 2)
+        self.assertEqual(bot.LAST_ANALYZED_M5_CANDLE, m5[-1]["time"])
+        self.assertEqual(publish.await_count, 2)
+        self.assertEqual(publish.await_args_list[0].args[2], m5[-1]["time"])
+        self.assertEqual(publish.await_args_list[1].args[2], m5[-1]["time"])
+
+    def test_publish_signal_does_not_consume_m5_when_live_price_is_outside_zone(self):
+        result = {
+            "signal": "BUY",
+            "entry": 2000.0,
+            "entry_zone": [1999.5, 2000.5],
+            "stop_loss": 1990.0,
+            "take_profit": [2010.0, 2015.0, 2020.0],
+            "rsi": 55,
+            "atr": 2.0,
+        }
+        with self.assertLogs(level="INFO"):
+            consumed = asyncio.run(
+                bot.publish_signal(None, result, "2026-12-29T10:00:00Z", 2001.0)
+            )
+        self.assertIs(consumed, False)
+
     def test_startup_history_to_live_gap_discards_stale_baseline(self):
         self._seed_history()
         tick = self._live_tick("2026-12-14T10:03:10Z")
