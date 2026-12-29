@@ -921,22 +921,51 @@ async def publish_signal(app, result, candle_time, live_price):
     global PUBLIC_SIGNALS_DATE
 
     if result.get("signal") not in ("BUY", "SELL"):
+        logging.info(
+            "SIGNAL_PIPELINE_REJECTED stage=ENGINE signal=%s reason=%s candle=%s",
+            result.get("signal"),
+            str(result.get("reason", "No BUY/SELL decision")).replace("\\n", " ")[:180],
+            candle_time,
+        )
         return
 
     if active_trade is not None:
-
+        logging.info(
+            "SIGNAL_PIPELINE_REJECTED stage=ACTIVE_TRADE candle=%s ledger_trade_id=%s",
+            candle_time,
+            active_trade.get("ledger_trade_id") if isinstance(active_trade, dict) else None,
+        )
         print(
             "Signal skipped: another trade is active",
             flush=True
         )
-
         return
 
     if candle_time == last_signal_candle:
+        logging.info(
+            "SIGNAL_PIPELINE_REJECTED stage=DUPLICATE_CANDLE candle=%s",
+            candle_time,
+        )
         return
 
     if not validate_entry_zone(result, live_price):
+        logging.info(
+            "SIGNAL_PIPELINE_REJECTED stage=ENTRY_ZONE signal=%s candle=%s "
+            "live_price=%s entry_zone=%s",
+            result.get("signal"),
+            candle_time,
+            live_price,
+            result.get("entry_zone"),
+        )
         return
+
+    logging.info(
+        "SIGNAL_PIPELINE_ACCEPTED signal=%s candle=%s live_price=%s entry_zone=%s",
+        result.get("signal"),
+        candle_time,
+        live_price,
+        result.get("entry_zone"),
+    )
 
     today = datetime.now(SAUDI_TZ).date()
 
@@ -1769,8 +1798,10 @@ async def smc_ict_timeframe_loop():
             raise
         except Exception as exc:
             logging.warning(
-                "SMC/ICT timeframe refresh failed; cached data expires after 180 seconds; error_type=%s",
+                "SMC/ICT timeframe refresh failed; cached data expires after 180 seconds; "
+                "error_type=%s detail=%s",
                 type(exc).__name__,
+                str(exc).replace("\\n", " ")[:180],
             )
         await asyncio.sleep(60)
 
@@ -1811,9 +1842,9 @@ async def monitor_market_data(app):
                     )
                 else:
                     print(
-                        "Historical candles unavailable or invalid; "
-                        "starting live-only collection. No analysis until "
-                        "200 consecutive closed candles are verified.",
+                        "Historical M1 candles unavailable or invalid; "
+                        "continuing live feed. Entry analysis requires the "
+                        "independent validated H1/M15/M5 cache and 200 closed M5 candles.",
                         flush=True
                     )
 
