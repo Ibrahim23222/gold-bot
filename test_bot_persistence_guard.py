@@ -776,6 +776,48 @@ class BotPersistenceFailureTests(unittest.TestCase):
         self.assertEqual(bot.current_candle, before)
 
 
+    def test_signal_pipeline_logs_engine_wait_reason(self):
+        result = {"signal": "WAIT", "reason": "SMC/ICT multi-timeframe confirmation missing"}
+        with self.assertLogs(level="INFO") as captured:
+            asyncio.run(bot.publish_signal(None, result, "2026-12-29T10:00:00Z", 2000.0))
+        self.assertTrue(any(
+            "SIGNAL_PIPELINE_REJECTED stage=ENGINE" in line
+            and "SMC/ICT multi-timeframe confirmation missing" in line
+            for line in captured.output
+        ))
+
+    def test_signal_pipeline_logs_active_trade_block(self):
+        bot.active_trade = {"ledger_trade_id": 77}
+        result = {
+            "signal": "BUY", "entry": 2000.0, "entry_zone": [1999.5, 2000.5],
+            "stop_loss": 1990.0, "take_profit": [2010.0, 2015.0, 2020.0],
+            "rsi": 55, "atr": 2.0,
+        }
+        with self.assertLogs(level="INFO") as captured:
+            asyncio.run(bot.publish_signal(None, result, "2026-12-29T10:00:00Z", 2000.0))
+        self.assertTrue(any(
+            "SIGNAL_PIPELINE_REJECTED stage=ACTIVE_TRADE" in line
+            and "ledger_trade_id=77" in line
+            for line in captured.output
+        ))
+
+    def test_signal_pipeline_logs_duplicate_and_entry_zone_rejections(self):
+        result = {
+            "signal": "BUY", "entry": 2000.0, "entry_zone": [1999.5, 2000.5],
+            "stop_loss": 1990.0, "take_profit": [2010.0, 2015.0, 2020.0],
+            "rsi": 55, "atr": 2.0,
+        }
+        bot.last_signal_candle = "2026-12-29T10:00:00Z"
+        with self.assertLogs(level="INFO") as duplicate_logs:
+            asyncio.run(bot.publish_signal(None, result, bot.last_signal_candle, 2000.0))
+        self.assertTrue(any("stage=DUPLICATE_CANDLE" in line for line in duplicate_logs.output))
+
+        bot.last_signal_candle = None
+        with self.assertLogs(level="INFO") as zone_logs:
+            asyncio.run(bot.publish_signal(None, result, "2026-12-29T10:05:00Z", 2002.0))
+        self.assertTrue(any("stage=ENTRY_ZONE" in line for line in zone_logs.output))
+
+
 class PublicResultForwardingTests(BotPersistenceFailureTests):
     def test_unpublished_public_entry_forwards_exact_vip_result_once(self):
         bot.active_trade = {
