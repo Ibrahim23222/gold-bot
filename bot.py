@@ -924,7 +924,7 @@ async def publish_signal(app, result, candle_time, live_price):
         logging.info(
             "SIGNAL_PIPELINE_REJECTED stage=ENGINE signal=%s reason=%s candle=%s",
             result.get("signal"),
-            str(result.get("reason", "No BUY/SELL decision")).replace("\\n", " ")[:180],
+            str(result.get("reason", "No BUY/SELL decision")).replace("\n", " ")[:180],
             candle_time,
         )
         return
