@@ -927,7 +927,7 @@ async def publish_signal(app, result, candle_time, live_price):
             str(result.get("reason", "No BUY/SELL decision")).replace("\n", " ")[:180],
             candle_time,
         )
-        return
+        return True
 
     if active_trade is not None:
         logging.info(
@@ -939,14 +939,14 @@ async def publish_signal(app, result, candle_time, live_price):
             "Signal skipped: another trade is active",
             flush=True
         )
-        return
+        return True
 
     if candle_time == last_signal_candle:
         logging.info(
             "SIGNAL_PIPELINE_REJECTED stage=DUPLICATE_CANDLE candle=%s",
             candle_time,
         )
-        return
+        return True
 
     if not validate_entry_zone(result, live_price):
         logging.info(
@@ -957,7 +957,9 @@ async def publish_signal(app, result, candle_time, live_price):
             live_price,
             result.get("entry_zone"),
         )
-        return
+        # Keep this closed M5 candle eligible for another check on the next
+        # completed M1 candle; the setup expires when a newer M5 bar arrives.
+        return False
 
     logging.info(
         "SIGNAL_PIPELINE_ACCEPTED signal=%s candle=%s live_price=%s entry_zone=%s",
@@ -1050,6 +1052,7 @@ async def publish_signal(app, result, candle_time, live_price):
         "Original signal publication references saved.",
         flush=True
     )
+    return True
 
 
 # ==========================================
@@ -1763,17 +1766,26 @@ async def process_price(data, app):
         "low": candle["low"],
         "close": candle["close"],
     } for candle in mtf_candles["M5"]], mtf_candles=mtf_candles)
-    LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
     print(
         f"Gold analysis (M5 entry candle {m5_candle['time']}): {analysis}",
         flush=True
     )
-    await publish_signal(
+    consumed = await publish_signal(
         app,
         analysis,
         m5_candle["time"],
         price
     )
+    if consumed is False:
+        logging.info(
+            "ENTRY_GATE_PENDING reason=WAITING_FOR_ENTRY_ZONE m5_candle=%s "
+            "live_price=%s entry_zone=%s; retrying on the next completed M1 candle",
+            m5_candle["time"],
+            price,
+            analysis.get("entry_zone"),
+        )
+        return
+    LAST_ANALYZED_M5_CANDLE = m5_candle["time"]
 
 
 async def smc_ict_timeframe_loop():
