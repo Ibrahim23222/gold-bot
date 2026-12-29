@@ -326,6 +326,17 @@ def build_replay_trade_record(
         ),
     }
 
+def live_confirmed_variant_signal(analysis: dict) -> dict | None:
+    """Return only an actual BUY/SELL decision emitted by the live engine.
+
+    Research threshold variants must not synthesize a trade from a WAIT result.
+    The separate neutral-H1 fallback portfolio measures that policy independently.
+    """
+    if not isinstance(analysis, dict) or analysis.get("signal") not in ("BUY", "SELL"):
+        return None
+    return analysis
+
+
 def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, outcome_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
@@ -652,30 +663,13 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         threshold_future_end = closed_bar_end_index(m5_close_times, outcome_bound)
         threshold_future = m5[threshold_future_start:threshold_future_end]
         for variant_name, variant_analysis in threshold_variant_analyses.items():
-            variant_side = variant_analysis.get("signal")
-            if variant_side not in ("BUY", "SELL"):
-                variant_setup = variant_analysis.get("base_setup")
-                variant_smc = variant_analysis.get("smc_ict", {})
-                if variant_setup not in ("BUY", "SELL") or not smc_neutral_h1_fallback_passes(variant_setup, variant_smc):
-                    continue
-                variant_side = variant_setup
-                variant_entry = float(window[-1]["close"])
-                variant_atr = float(variant_analysis["atr"])
-                variant_zone_low, variant_zone_high, variant_reference_entry = calculate_entry_zone(
-                    variant_entry, variant_atr
-                )
-                variant_stop, variant_targets, _ = calculate_risk_levels(
-                    variant_reference_entry, variant_atr, variant_side
-                )
-                variant_signal = {
-                    "signal": variant_side,
-                    "entry": variant_reference_entry,
-                    "entry_zone": [variant_zone_low, variant_zone_high],
-                    "stop_loss": round(variant_stop, 2),
-                    "take_profit": [round(target, 2) for target in variant_targets],
-                }
-            else:
-                variant_signal = variant_analysis
+            # Keep threshold comparisons equivalent to the live engine: only an
+            # emitted BUY/SELL is eligible. H1-neutral fallback is reported in
+            # its own independent portfolio and must not be silently mixed here.
+            variant_signal = live_confirmed_variant_signal(variant_analysis)
+            if variant_signal is None:
+                continue
+            variant_side = variant_signal["signal"]
 
             portfolio = threshold_variant_replays[variant_name]
             active_until = threshold_variant_active_until[variant_name]
@@ -937,7 +931,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "risk_metrics": calculate_trade_risk_metrics(portfolio["trades"]),
             "filled_trade_count": len(portfolio["trades"]),
             "trades": portfolio["trades"],
-            "h1_neutral_fallback": "allowed only with same-side M15 trigger, M5 structure, M5 BOS/CHoCH and premium/discount alignment; opposing H1 is never bypassed",
+            "h1_neutral_fallback": "excluded from threshold comparison; measured separately in smc_neutral_h1_fallback_independent_chronological_replay",
         }
     news_filter_summary = {}
     for minutes, portfolio in news_filter_portfolios.items():
