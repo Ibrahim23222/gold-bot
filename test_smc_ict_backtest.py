@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import build_replay_trade_record, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, live_confirmed_variant_signal, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
+from smc_ict_backtest import build_replay_trade_record, build_rsi_30_70_reversal_signal, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, live_confirmed_variant_signal, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
@@ -364,6 +364,71 @@ class SmcIctBacktestTests(unittest.TestCase):
         self.assertEqual(record["exit_candle_close_utc"], "2026-03-01T10:10:00+00:00")
         self.assertEqual(record["points"], -100)
         self.assertEqual(record["bars_from_first_zone_touch_to_resolution"], 2)
+
+
+    def test_rsi_30_70_reversal_buy_requires_recent_oversold_and_close_above_previous_high(self):
+        candles = [
+            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+            for _ in range(200)
+        ]
+        candles[-2] = {"open": 99.5, "high": 101.0, "low": 99.0, "close": 100.5}
+        candles[-1] = {"open": 100.5, "high": 102.5, "low": 100.4, "close": 102.0}
+        rsi_values = [None] * 196 + [28.0, 32.0, 35.0, 40.0]
+        smc = {
+            "confirmed": True, "bias": "BULLISH",
+            "m15_trigger_confirmations": ["FVG_RETEST"],
+            "location_aligned": True,
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        with patch("smc_ict_backtest.calculate_rsi_series", return_value=rsi_values):
+            signal = build_rsi_30_70_reversal_signal(candles, {"atr": 2.0}, smc)
+        self.assertIsNotNone(signal)
+        self.assertEqual(signal["signal"], "BUY")
+        self.assertEqual(signal["rsi_extreme_value"], 28.0)
+        self.assertEqual(signal["reversal_confirmation"], "closed_m5_bullish_close_above_previous_high")
+        self.assertEqual(signal["stop_loss"], signal["entry"] - 10.0)
+
+    def test_rsi_30_70_reversal_sell_requires_recent_overbought_and_close_below_previous_low(self):
+        candles = [
+            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+            for _ in range(200)
+        ]
+        candles[-2] = {"open": 100.5, "high": 101.0, "low": 99.0, "close": 99.5}
+        candles[-1] = {"open": 99.5, "high": 99.6, "low": 97.5, "close": 98.0}
+        rsi_values = [None] * 196 + [72.0, 68.0, 65.0, 60.0]
+        smc = {
+            "confirmed": True, "bias": "BEARISH",
+            "m15_trigger_confirmations": ["BREAKER_BLOCK"],
+            "location_aligned": True,
+            "m5_structure": {"bias": "BEARISH", "bos": "BEARISH", "choch": None},
+        }
+        with patch("smc_ict_backtest.calculate_rsi_series", return_value=rsi_values):
+            signal = build_rsi_30_70_reversal_signal(candles, {"atr": 2.0}, smc)
+        self.assertIsNotNone(signal)
+        self.assertEqual(signal["signal"], "SELL")
+        self.assertEqual(signal["rsi_extreme_value"], 72.0)
+        self.assertEqual(signal["reversal_confirmation"], "closed_m5_bearish_close_below_previous_low")
+        self.assertEqual(signal["stop_loss"], signal["entry"] + 10.0)
+
+    def test_rsi_30_70_reversal_rejects_missing_price_break_or_smc_confirmation(self):
+        candles = [
+            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+            for _ in range(200)
+        ]
+        candles[-2] = {"open": 99.5, "high": 101.0, "low": 99.0, "close": 100.5}
+        candles[-1] = {"open": 100.5, "high": 100.9, "low": 100.2, "close": 100.8}
+        rsi_values = [None] * 196 + [28.0, 32.0, 35.0, 40.0]
+        smc = {
+            "confirmed": True, "bias": "BULLISH",
+            "m15_trigger_confirmations": ["FVG_RETEST"],
+            "location_aligned": True,
+            "m5_structure": {"bias": "BULLISH", "bos": "BULLISH", "choch": None},
+        }
+        with patch("smc_ict_backtest.calculate_rsi_series", return_value=rsi_values):
+            self.assertIsNone(build_rsi_30_70_reversal_signal(candles, {"atr": 2.0}, smc))
+            candles[-1]["close"] = 102.0
+            smc["confirmed"] = False
+            self.assertIsNone(build_rsi_30_70_reversal_signal(candles, {"atr": 2.0}, smc))
 
 
 if __name__ == "__main__":

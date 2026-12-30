@@ -12,7 +12,7 @@ from time import perf_counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from analysis_engine import analyze_gold, calculate_entry_zone, calculate_risk_levels
+from analysis_engine import analyze_gold, calculate_entry_zone, calculate_risk_levels, calculate_rsi_series
 from smc_ict import analyze_smc_ict
 from biquote_timeframes import fetch_backtest_timeframes
 from news_calendar_filter import is_in_news_blackout
@@ -337,6 +337,97 @@ def live_confirmed_variant_signal(analysis: dict) -> dict | None:
     return analysis
 
 
+def build_rsi_30_70_reversal_signal(
+    candles: list[dict],
+    analysis: dict,
+    smc: dict,
+    *,
+    lookback: int = 3,
+    oversold: float = 30.0,
+    overbought: float = 70.0,
+) -> dict | None:
+    """Build a research-only RSI exhaustion + closed-M5 price-reversal candidate.
+
+    An extreme RSI must occur in one of the preceding closed M5 candles.
+    The current closed M5 candle must then close beyond the prior candle's
+    high/low in the reversal direction. EMA/ADX/DI and the baseline RSI band
+    are deliberately not reused; same-side confirmed SMC/ICT remains required.
+    """
+    if (
+        not isinstance(candles, list)
+        or len(candles) < max(lookback + 16, 2)
+        or not isinstance(analysis, dict)
+        or not isinstance(smc, dict)
+        or type(lookback) is not int
+        or lookback < 1
+    ):
+        return None
+
+    try:
+        closes = [float(candle["close"]) for candle in candles]
+        rsi_values = calculate_rsi_series(closes, period=14)
+        recent_rsi = [
+            float(value)
+            for value in rsi_values[-(lookback + 1):-1]
+            if value is not None
+        ]
+        previous = candles[-2]
+        current = candles[-1]
+        previous_high = float(previous["high"])
+        previous_low = float(previous["low"])
+        current_open = float(current["open"])
+        current_close = float(current["close"])
+        atr = float(analysis["atr"])
+        if not (atr > 0 and atr < float("inf")):
+            return None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+    oversold_values = [value for value in recent_rsi if 0.0 <= value <= oversold]
+    overbought_values = [value for value in recent_rsi if overbought <= value <= 100.0]
+    buy_reversal = (
+        bool(oversold_values)
+        and current_close > current_open
+        and current_close > previous_high
+    )
+    sell_reversal = (
+        bool(overbought_values)
+        and current_close < current_open
+        and current_close < previous_low
+    )
+    if buy_reversal == sell_reversal:
+        return None
+
+    side = "BUY" if buy_reversal else "SELL"
+    expected_bias = "BULLISH" if side == "BUY" else "BEARISH"
+    if (
+        smc.get("confirmed") is not True
+        or smc.get("bias") != expected_bias
+        or not smc_required_gates_pass_for_setup(side, smc)
+    ):
+        return None
+
+    zone_low, zone_high, reference_entry = calculate_entry_zone(current_close, atr)
+    stop_loss, targets, risk = calculate_risk_levels(reference_entry, atr, side)
+    trigger_rsi = min(oversold_values) if side == "BUY" else max(overbought_values)
+    return {
+        "signal": side,
+        "entry": reference_entry,
+        "entry_zone": [zone_low, zone_high],
+        "stop_loss": round(stop_loss, 2),
+        "take_profit": [round(target, 2) for target in targets],
+        "risk": round(risk, 2),
+        "rsi_extreme_value": round(trigger_rsi, 2),
+        "rsi_extreme_threshold": oversold if side == "BUY" else overbought,
+        "rsi_extreme_lookback_bars": lookback,
+        "reversal_confirmation": (
+            "closed_m5_bullish_close_above_previous_high"
+            if side == "BUY"
+            else "closed_m5_bearish_close_below_previous_low"
+        ),
+    }
+
+
 def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datetime | str | None = None, decision_end: datetime | str | None = None, outcome_end: datetime | str | None = None, news_event_times: list[datetime] | None = None) -> dict:
     m1 = data["M1"]
     m5 = data["M5"]
@@ -450,6 +541,14 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         name: {"signals_considered": 0, "skipped_while_trade_active": 0,
                "outcomes": {}, "net_approved_points": 0, "trades": []}
         for name in threshold_variant_specs
+    }
+    rsi_reversal_active_until = None
+    rsi_reversal_replay = {
+        "signals_considered": 0,
+        "skipped_while_trade_active": 0,
+        "outcomes": {},
+        "net_approved_points": 0,
+        "trades": [],
     }
     news_event_times = sorted(news_event_times or [])
     news_minutes = (10, 30, 60)
@@ -669,6 +768,47 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         threshold_future_start = bisect_left(m5_times, decision_time)
         threshold_future_end = closed_bar_end_index(m5_close_times, outcome_bound)
         threshold_future = m5[threshold_future_start:threshold_future_end]
+
+        # Independent price-confirmed RSI exhaustion portfolio. Unlike the
+        # threshold-only variant, this may create a candidate from baseline
+        # WAIT, but only from closed M5 candles and confirmed same-side SMC/ICT.
+        reversal_signal = build_rsi_30_70_reversal_signal(
+            window, analysis, cached_smc, lookback=3, oversold=30.0, overbought=70.0
+        )
+        if reversal_signal is not None:
+            if (
+                rsi_reversal_active_until is not None
+                and decision_time < rsi_reversal_active_until
+            ):
+                rsi_reversal_replay["skipped_while_trade_active"] += 1
+            else:
+                reversal_result = simulate_outcome(
+                    reversal_signal, threshold_future, stop_distance=10.0
+                )
+                rsi_reversal_replay["signals_considered"] += 1
+                reversal_trade = build_replay_trade_record(
+                    decision_time, reversal_signal["signal"], reversal_signal,
+                    threshold_future, reversal_result,
+                )
+                if reversal_trade is not None:
+                    reversal_trade.update({
+                        "rsi_extreme_value": reversal_signal["rsi_extreme_value"],
+                        "rsi_extreme_threshold": reversal_signal["rsi_extreme_threshold"],
+                        "rsi_extreme_lookback_bars": reversal_signal["rsi_extreme_lookback_bars"],
+                        "reversal_confirmation": reversal_signal["reversal_confirmation"],
+                    })
+                    rsi_reversal_replay["trades"].append(reversal_trade)
+                reversal_outcome = reversal_result["outcome"]
+                rsi_reversal_replay["outcomes"][reversal_outcome] = (
+                    rsi_reversal_replay["outcomes"].get(reversal_outcome, 0) + 1
+                )
+                rsi_reversal_replay["net_approved_points"] += reversal_result["points"]
+                reversal_last_bar = reversal_result.get("last_bar_index")
+                if reversal_last_bar is not None and 0 <= reversal_last_bar < len(threshold_future):
+                    rsi_reversal_active_until = (
+                        _time(threshold_future[reversal_last_bar]["time"]) + DURATIONS["M5"]
+                    )
+
         for variant_name, variant_analysis in threshold_variant_analyses.items():
             # Keep threshold comparisons equivalent to the live engine: only an
             # emitted BUY/SELL is eligible. H1-neutral fallback is reported in
@@ -940,6 +1080,36 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "trades": portfolio["trades"],
             "h1_neutral_fallback": "excluded from threshold comparison; measured separately in smc_neutral_h1_fallback_independent_chronological_replay",
         }
+    reversal_outcomes = rsi_reversal_replay["outcomes"]
+    reversal_resolved = sum(
+        count for outcome, count in reversal_outcomes.items()
+        if outcome not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN")
+    )
+    reversal_wins = sum(
+        count for outcome, count in reversal_outcomes.items()
+        if outcome.endswith("_PROTECTED") or outcome == "TP3"
+    )
+    rsi_reversal_summary = {
+        "signals_considered": rsi_reversal_replay["signals_considered"],
+        "skipped_while_trade_active": rsi_reversal_replay["skipped_while_trade_active"],
+        "outcomes": reversal_outcomes,
+        "resolved_trades": reversal_resolved,
+        "wins": reversal_wins,
+        "losses": reversal_resolved - reversal_wins,
+        "win_rate_percent": round(100 * reversal_wins / reversal_resolved, 2) if reversal_resolved else None,
+        "net_approved_points": rsi_reversal_replay["net_approved_points"],
+        "stop_distance_usd": 10,
+        "portfolio_lock": "independent chronological lock for RSI price-reversal portfolio",
+        "strategy": (
+            "RSI <= 30 or >= 70 in one of the preceding 3 closed M5 candles; "
+            "then a closed bullish candle must close above the prior high, or a "
+            "closed bearish candle must close below the prior low. EMA/ADX/DI and "
+            "baseline RSI-band gates are replaced; same-side confirmed SMC/ICT is required."
+        ),
+        "risk_metrics": calculate_trade_risk_metrics(rsi_reversal_replay["trades"]),
+        "filled_trade_count": len(rsi_reversal_replay["trades"]),
+        "trades": rsi_reversal_replay["trades"],
+    }
     news_filter_summary = {}
     for minutes, portfolio in news_filter_portfolios.items():
         news_outcomes = portfolio["outcomes"]
@@ -1043,6 +1213,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "smc_gate_drop_independent_chronological_replays": gate_drop_summary,
         "smc_neutral_h1_fallback_independent_chronological_replay": neutral_h1_summary,
         "adx_rsi_threshold_independent_chronological_replays": threshold_variant_summary,
+        "rsi_30_70_price_reversal_independent_chronological_replay": rsi_reversal_summary,
         "news_calendar_events_used": len(news_event_times),
         "news_calendar_unique_release_times": len(set(news_event_times)),
         "news_calendar_timezone": "UTC (source calendar labels times GMT)",
@@ -1057,6 +1228,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "Ambiguous same-candle stop/target events resolve conservatively to the stop.",
             "Slippage, commissions and intra-candle tick ordering are not fully modelled.",
             "A small recent sample is diagnostic only and cannot establish profitability.",
+            "The RSI 30/70 price-reversal replay uses the preceding three closed M5 bars for the extreme and requires the current closed M5 close to break the prior candle high/low; same-side confirmed SMC/ICT is retained while EMA/ADX/DI gates are replaced for this isolated research strategy.",
         ],
         "trades": trade_log,
     }
