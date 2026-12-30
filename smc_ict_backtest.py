@@ -337,6 +337,30 @@ def live_confirmed_variant_signal(analysis: dict) -> dict | None:
     return analysis
 
 
+def _has_directional_m15_reversal_trigger(smc: dict, side: str) -> bool:
+    """Check raw M15 event direction without inheriting the H1 trend label."""
+    if not isinstance(smc, dict) or smc.get("ready") is not True:
+        return False
+    direction = "bullish" if side == "BUY" else "bearish"
+    sweep = smc.get("m15_liquidity_sweep", {})
+    if isinstance(sweep, dict) and sweep.get(direction) is True:
+        return True
+    for key in (
+        "m15_fvg_retest",
+        "m15_ifvg",
+        "m15_order_block_retest",
+        "m15_breaker_block",
+    ):
+        value = smc.get(key, {})
+        zone = value.get(direction) if isinstance(value, dict) else None
+        if isinstance(zone, list) and len(zone) == 2:
+            return True
+    supply_demand = smc.get("m15_supply_demand", {})
+    zone_key = "demand" if side == "BUY" else "supply"
+    zone = supply_demand.get(zone_key) if isinstance(supply_demand, dict) else None
+    return isinstance(zone, list) and len(zone) == 2
+
+
 def build_rsi_30_70_reversal_signal(
     candles: list[dict],
     analysis: dict,
@@ -345,13 +369,15 @@ def build_rsi_30_70_reversal_signal(
     lookback: int = 3,
     oversold: float = 30.0,
     overbought: float = 70.0,
+    confirmation_policy: str = "FULL_SMC",
 ) -> dict | None:
     """Build a research-only RSI exhaustion + closed-M5 price-reversal candidate.
 
     An extreme RSI must occur in one of the preceding closed M5 candles.
     The current closed M5 candle must then close beyond the prior candle's
-    high/low in the reversal direction. EMA/ADX/DI and the baseline RSI band
-    are deliberately not reused; same-side confirmed SMC/ICT remains required.
+    high/low in the reversal direction. FULL_SMC keeps aligned H1 confirmation;
+    LOCAL_MTF instead requires a directional M15 trigger and M5 structure break
+    while allowing a reversal against the H1 trend.
     """
     if (
         not isinstance(candles, list)
@@ -400,11 +426,30 @@ def build_rsi_30_70_reversal_signal(
 
     side = "BUY" if buy_reversal else "SELL"
     expected_bias = "BULLISH" if side == "BUY" else "BEARISH"
-    if (
-        smc.get("confirmed") is not True
-        or smc.get("bias") != expected_bias
-        or not smc_required_gates_pass_for_setup(side, smc)
-    ):
+    m5_structure = smc.get("m5_structure", {})
+    local_m5_break = (
+        isinstance(m5_structure, dict)
+        and m5_structure.get("bias") == expected_bias
+        and (
+            m5_structure.get("bos") == expected_bias
+            or m5_structure.get("choch") == expected_bias
+        )
+    )
+    if confirmation_policy == "FULL_SMC":
+        confirmations_pass = (
+            smc.get("confirmed") is True
+            and smc.get("bias") == expected_bias
+            and smc_required_gates_pass_for_setup(side, smc)
+        )
+    elif confirmation_policy == "LOCAL_MTF":
+        confirmations_pass = (
+            smc.get("ready") is True
+            and _has_directional_m15_reversal_trigger(smc, side)
+            and local_m5_break
+        )
+    else:
+        raise ValueError("confirmation_policy must be FULL_SMC or LOCAL_MTF")
+    if not confirmations_pass:
         return None
 
     zone_low, zone_high, reference_entry = calculate_entry_zone(current_close, atr)
@@ -425,6 +470,7 @@ def build_rsi_30_70_reversal_signal(
             if side == "BUY"
             else "closed_m5_bearish_close_below_previous_low"
         ),
+        "confirmation_policy": confirmation_policy,
     }
 
 
@@ -544,6 +590,14 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
     }
     rsi_reversal_active_until = None
     rsi_reversal_replay = {
+        "signals_considered": 0,
+        "skipped_while_trade_active": 0,
+        "outcomes": {},
+        "net_approved_points": 0,
+        "trades": [],
+    }
+    rsi_local_mtf_active_until = None
+    rsi_local_mtf_replay = {
         "signals_considered": 0,
         "skipped_while_trade_active": 0,
         "outcomes": {},
@@ -775,6 +829,45 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         reversal_signal = build_rsi_30_70_reversal_signal(
             window, analysis, cached_smc, lookback=3, oversold=30.0, overbought=70.0
         )
+
+        local_mtf_signal = build_rsi_30_70_reversal_signal(
+            window, analysis, cached_smc, lookback=3, oversold=30.0,
+            overbought=70.0, confirmation_policy="LOCAL_MTF"
+        )
+        if local_mtf_signal is not None:
+            if (
+                rsi_local_mtf_active_until is not None
+                and decision_time < rsi_local_mtf_active_until
+            ):
+                rsi_local_mtf_replay["skipped_while_trade_active"] += 1
+            else:
+                local_mtf_result = simulate_outcome(
+                    local_mtf_signal, threshold_future, stop_distance=10.0
+                )
+                rsi_local_mtf_replay["signals_considered"] += 1
+                local_mtf_trade = build_replay_trade_record(
+                    decision_time, local_mtf_signal["signal"], local_mtf_signal,
+                    threshold_future, local_mtf_result,
+                )
+                if local_mtf_trade is not None:
+                    local_mtf_trade.update({
+                        "rsi_extreme_value": local_mtf_signal["rsi_extreme_value"],
+                        "rsi_extreme_threshold": local_mtf_signal["rsi_extreme_threshold"],
+                        "rsi_extreme_lookback_bars": local_mtf_signal["rsi_extreme_lookback_bars"],
+                        "reversal_confirmation": local_mtf_signal["reversal_confirmation"],
+                        "confirmation_policy": "LOCAL_MTF",
+                    })
+                    rsi_local_mtf_replay["trades"].append(local_mtf_trade)
+                local_outcome = local_mtf_result["outcome"]
+                rsi_local_mtf_replay["outcomes"][local_outcome] = (
+                    rsi_local_mtf_replay["outcomes"].get(local_outcome, 0) + 1
+                )
+                rsi_local_mtf_replay["net_approved_points"] += local_mtf_result["points"]
+                local_last_bar = local_mtf_result.get("last_bar_index")
+                if local_last_bar is not None and 0 <= local_last_bar < len(threshold_future):
+                    rsi_local_mtf_active_until = (
+                        _time(threshold_future[local_last_bar]["time"]) + DURATIONS["M5"]
+                    )
         if reversal_signal is not None:
             if (
                 rsi_reversal_active_until is not None
@@ -1110,6 +1203,37 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "filled_trade_count": len(rsi_reversal_replay["trades"]),
         "trades": rsi_reversal_replay["trades"],
     }
+    local_outcomes = rsi_local_mtf_replay["outcomes"]
+    local_resolved = sum(
+        count for outcome, count in local_outcomes.items()
+        if outcome not in ("NOT_FILLED", "UNRESOLVED", "TP1_OPEN", "TP2_OPEN")
+    )
+    local_wins = sum(
+        count for outcome, count in local_outcomes.items()
+        if outcome.endswith("_PROTECTED") or outcome == "TP3"
+    )
+    rsi_local_mtf_summary = {
+        "signals_considered": rsi_local_mtf_replay["signals_considered"],
+        "skipped_while_trade_active": rsi_local_mtf_replay["skipped_while_trade_active"],
+        "outcomes": local_outcomes,
+        "resolved_trades": local_resolved,
+        "wins": local_wins,
+        "losses": local_resolved - local_wins,
+        "win_rate_percent": round(100 * local_wins / local_resolved, 2) if local_resolved else None,
+        "net_approved_points": rsi_local_mtf_replay["net_approved_points"],
+        "stop_distance_usd": 10,
+        "portfolio_lock": "independent chronological lock for RSI local-MTF reversal portfolio",
+        "strategy": (
+            "RSI <= 30 or >= 70 in one of the preceding 3 closed M5 bars, "
+            "followed by a closed M5 reversal candle breaking the prior candle high/low. "
+            "Requires a same-direction raw M15 liquidity sweep/FVG retest/IFVG/OB retest/"
+            "breaker/supply-demand retest and a same-direction M5 structure BOS/CHoCH; "
+            "H1 bias is context only and does not veto a valid local reversal."
+        ),
+        "risk_metrics": calculate_trade_risk_metrics(rsi_local_mtf_replay["trades"]),
+        "filled_trade_count": len(rsi_local_mtf_replay["trades"]),
+        "trades": rsi_local_mtf_replay["trades"],
+    }
     news_filter_summary = {}
     for minutes, portfolio in news_filter_portfolios.items():
         news_outcomes = portfolio["outcomes"]
@@ -1214,6 +1338,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "smc_neutral_h1_fallback_independent_chronological_replay": neutral_h1_summary,
         "adx_rsi_threshold_independent_chronological_replays": threshold_variant_summary,
         "rsi_30_70_price_reversal_independent_chronological_replay": rsi_reversal_summary,
+        "rsi_30_70_local_mtf_reversal_independent_chronological_replay": rsi_local_mtf_summary,
         "news_calendar_events_used": len(news_event_times),
         "news_calendar_unique_release_times": len(set(news_event_times)),
         "news_calendar_timezone": "UTC (source calendar labels times GMT)",

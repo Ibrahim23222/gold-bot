@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from analysis_engine import calculate_risk_levels
-from smc_ict_backtest import build_replay_trade_record, build_rsi_30_70_reversal_signal, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, live_confirmed_variant_signal, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
+from smc_ict_backtest import build_replay_trade_record, build_rsi_30_70_reversal_signal, _has_directional_m15_reversal_trigger, calculate_trade_risk_metrics, closed_asof, closed_bar_end_index, decision_in_window, live_confirmed_variant_signal, run_backtest, simulate_outcome, smc_gate_checks_for_setup, smc_gate_drop_passes, smc_required_gates_pass_for_setup, smc_neutral_h1_fallback_passes
 
 
 class SmcIctBacktestTests(unittest.TestCase):
@@ -409,6 +409,56 @@ class SmcIctBacktestTests(unittest.TestCase):
         self.assertEqual(signal["rsi_extreme_value"], 72.0)
         self.assertEqual(signal["reversal_confirmation"], "closed_m5_bearish_close_below_previous_low")
         self.assertEqual(signal["stop_loss"], signal["entry"] + 10.0)
+
+    def test_local_mtf_reversal_accepts_counter_h1_direction_with_same_side_m15_m5(self):
+        candles = [
+            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+            for _ in range(200)
+        ]
+        candles[-2] = {"open": 99.5, "high": 101.0, "low": 99.0, "close": 100.5}
+        candles[-1] = {"open": 100.5, "high": 102.5, "low": 100.4, "close": 102.0}
+        rsi_values = [None] * 196 + [28.0, 32.0, 35.0, 40.0]
+        smc = {
+            "ready": True,
+            "bias": "BEARISH",
+            "confirmed": False,
+            "m15_liquidity_sweep": {"bullish": True, "bearish": False},
+            "m15_fvg_retest": {"bullish": None, "bearish": None},
+            "m15_ifvg": {"bullish": None, "bearish": None},
+            "m15_order_block_retest": {"bullish": None, "bearish": None},
+            "m15_breaker_block": {"bullish": None, "bearish": None},
+            "m15_supply_demand": {"demand": None, "supply": None},
+            "m5_structure": {"bias": "BULLISH", "bos": None, "choch": "BULLISH"},
+        }
+        with patch("smc_ict_backtest.calculate_rsi_series", return_value=rsi_values):
+            signal = build_rsi_30_70_reversal_signal(
+                candles, {"atr": 2.0}, smc, confirmation_policy="LOCAL_MTF"
+            )
+        self.assertIsNotNone(signal)
+        self.assertEqual(signal["signal"], "BUY")
+        self.assertEqual(signal["confirmation_policy"], "LOCAL_MTF")
+
+    def test_local_mtf_reversal_rejects_wrong_direction_m15_or_missing_m5_break(self):
+        smc = {
+            "ready": True,
+            "bias": "BEARISH",
+            "m15_liquidity_sweep": {"bullish": False, "bearish": True},
+            "m15_fvg_retest": {"bullish": None, "bearish": None},
+            "m15_ifvg": {"bullish": None, "bearish": None},
+            "m15_order_block_retest": {"bullish": None, "bearish": None},
+            "m15_breaker_block": {"bullish": None, "bearish": None},
+            "m15_supply_demand": {"demand": None, "supply": None},
+            "m5_structure": {"bias": "BULLISH", "bos": None, "choch": "BULLISH"},
+        }
+        self.assertFalse(_has_directional_m15_reversal_trigger(smc, "BUY"))
+        smc["m15_liquidity_sweep"]["bullish"] = True
+        smc["m5_structure"]["choch"] = None
+        self.assertFalse(
+            build_rsi_30_70_reversal_signal(
+                [{"open": 1, "high": 2, "low": 0, "close": 1}] * 200,
+                {"atr": 1.0}, smc, confirmation_policy="LOCAL_MTF"
+            ) is not None
+        )
 
     def test_rsi_30_70_reversal_rejects_missing_price_break_or_smc_confirmation(self):
         candles = [
