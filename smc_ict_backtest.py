@@ -438,6 +438,12 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
             "rsi_buy_range": (50, 70),
             "rsi_sell_range": (30, 50),
         },
+        # Boundary-inclusive RSI exhaustion test, preserving every other gate.
+        "RSI_EXTREME_30_70": {
+            "adx_minimum": 20,
+            "rsi_buy_range": (-0.001, 30.001),
+            "rsi_sell_range": (69.999, 100.001),
+        },
     }
     threshold_variant_active_until = {name: None for name in threshold_variant_specs}
     threshold_variant_replays = {
