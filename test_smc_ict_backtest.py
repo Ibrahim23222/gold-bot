@@ -319,7 +319,7 @@ class SmcIctBacktestTests(unittest.TestCase):
             result = run_backtest(data)
 
         # Six M5 decisions each run the baseline plus six research variants.
-        self.assertEqual(len(observed_windows), 6 * (1 + 6))
+        self.assertEqual(len(observed_windows), 6 * (1 + 7))
         self.assertTrue(all(len(window) == 288 for window in observed_windows))
         self.assertEqual(observed_windows[0][0]["time"], m5[0]["time"])
         self.assertEqual(observed_windows[0][-1]["time"], m5[287]["time"])
