@@ -429,6 +429,7 @@ def run_backtest(data: dict, *, provider: str = "BiQuote", decision_start: datet
         "ADX>=18": {"adx_minimum": 18, "rsi_buy_range": (52, 68), "rsi_sell_range": (32, 48)},
         "ADX>=16": {"adx_minimum": 16, "rsi_buy_range": (52, 68), "rsi_sell_range": (32, 48)},
         "RSI_wide": {"adx_minimum": 20, "rsi_buy_range": (50, 70), "rsi_sell_range": (30, 50)},
+        "RSI_wider_48_72": {"adx_minimum": 20, "rsi_buy_range": (48, 72), "rsi_sell_range": (28, 52)},
         "ADX>=18+RSI_wide": {"adx_minimum": 18, "rsi_buy_range": (50, 70), "rsi_sell_range": (30, 50)},
         "EMA_FAST_WITH_200": {"ema_alignment_mode": "FAST_WITH_200"},
         "EMA_FAST_WITH_200+ADX18+RSI_wide": {
