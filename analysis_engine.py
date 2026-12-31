@@ -564,6 +564,44 @@ def analyze_gold(
         },
     }
 
+    smc_gate = entry_diagnostics["smc_ict_gate"]
+    smc_bias = smc_gate.get("bias")
+    smc_gate["confirmation_checks"] = {
+        "ready": smc_gate.get("ready") is True,
+        "h1_bias_bullish": smc_bias == "BULLISH",
+        "h1_bias_bearish": smc_bias == "BEARISH",
+        "m15_trigger_present": smc_gate.get("m15_trigger_count", 0) > 0,
+        "m5_structure_bullish": smc_gate.get("m5_structure_bias") == "BULLISH",
+        "m5_structure_bearish": smc_gate.get("m5_structure_bias") == "BEARISH",
+        "m5_break_bullish": (
+            smc_gate.get("m5_bos") == "BULLISH"
+            or smc_gate.get("m5_choch") == "BULLISH"
+        ),
+        "m5_break_bearish": (
+            smc_gate.get("m5_bos") == "BEARISH"
+            or smc_gate.get("m5_choch") == "BEARISH"
+        ),
+    }
+    entry_diagnostics["gate_failures"] = {}
+    for side, h1_bias in (("BUY", "BULLISH"), ("SELL", "BEARISH")):
+        failed = [
+            name for name, passed in entry_diagnostics["entry_gates"][side].items()
+            if name != "base_setup" and passed is False
+        ]
+        checks = smc_gate["confirmation_checks"]
+        required_smc = (
+            ("ready", "ready"),
+            ("h1_bias_" + side.lower(), "h1_bias_" + side.lower()),
+            ("m15_trigger_present", "m15_trigger_present"),
+            ("m5_structure_" + side.lower(), "m5_structure_" + side.lower()),
+            ("m5_break_" + side.lower(), "m5_break_" + side.lower()),
+        )
+        failed.extend(
+            "smc_" + label for check, label in required_smc
+            if checks.get(check) is not True
+        )
+        entry_diagnostics["gate_failures"][side] = failed
+
     common_data = {
         "diagnostics": entry_diagnostics,
         "base_setup": base_setup,
