@@ -1759,13 +1759,26 @@ async def process_price(data, app):
     # Analyze first. If the analysis itself raises, leave this candle
     # eligible for the next valid processing cycle instead of silently
     # consuming it. Once analysis returns, mark it before any Telegram send.
-    analysis = analyze_gold([{
-        "time": candle["time"],
-        "open": candle["open"],
-        "high": candle["high"],
-        "low": candle["low"],
-        "close": candle["close"],
-    } for candle in mtf_candles["M5"]], mtf_candles=mtf_candles)
+    # TEST-only signal-frequency profile selected from historical replay comparisons.
+    # It relaxes indicator confluence while preserving DI, the closed-M5 candle,
+    # full H1/M15/M5 SMC confirmation, entry-zone validation and unchanged risk.
+    analysis = analyze_gold([
+        {
+            "time": candle["time"],
+            "open": candle["open"],
+            "high": candle["high"],
+            "low": candle["low"],
+            "close": candle["close"],
+        } for candle in mtf_candles["M5"]
+    ], mtf_candles=mtf_candles,
+       adx_minimum=18,
+       rsi_buy_range=(50, 70),
+       rsi_sell_range=(30, 50),
+       ema_alignment_mode="FAST_WITH_200")
+    logging.info(
+        "SIGNAL_PROFILE=TEST_FAST_EMA200_ADX18_RSI50_70_BUY_30_50_SELL "
+        "risk_sl_usd=10 smc_policy=FULL_H1_M15_M5"
+    )
     print(
         f"Gold analysis (M5 entry candle {m5_candle['time']}): {analysis}",
         flush=True
