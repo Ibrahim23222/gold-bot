@@ -72,6 +72,9 @@ last_signal_candle = None
 
 PUBLIC_SIGNALS_SENT = 0
 PUBLIC_SIGNALS_DATE = None
+SIGNAL_DIAGNOSTIC_CANDLES = 0
+SIGNAL_GATE_REJECTIONS = {}
+
 
 SAUDI_TZ = timezone(timedelta(hours=3))
 
@@ -1775,6 +1778,40 @@ async def process_price(data, app):
        rsi_buy_range=(50, 70),
        rsi_sell_range=(30, 50),
        ema_alignment_mode="FAST_WITH_200")
+    diagnostics = analysis.get("diagnostics", {})
+    gate_failures = diagnostics.get("gate_failures", {})
+    global SIGNAL_DIAGNOSTIC_CANDLES
+    SIGNAL_DIAGNOSTIC_CANDLES += 1
+    for side, failures in gate_failures.items():
+        if not isinstance(failures, list):
+            continue
+        for gate in failures:
+            key = f"{side}.{gate}"
+            SIGNAL_GATE_REJECTIONS[key] = SIGNAL_GATE_REJECTIONS.get(key, 0) + 1
+    smc_diagnostics = diagnostics.get("smc_ict_gate", {})
+    logging.info(
+        "SIGNAL_DIAGNOSTICS candle=%s signal=%s base_setup=%s "
+        "gate_failures=%s smc=%s",
+        m5_candle["time"],
+        analysis.get("signal"),
+        analysis.get("base_setup"),
+        json.dumps(gate_failures, sort_keys=True, separators=(",", ":")),
+        json.dumps({
+            "ready": smc_diagnostics.get("ready"),
+            "reason": smc_diagnostics.get("reason"),
+            "bias": smc_diagnostics.get("bias"),
+            "m15_trigger_count": smc_diagnostics.get("m15_trigger_count"),
+            "m5_structure_bias": smc_diagnostics.get("m5_structure_bias"),
+            "m5_bos": smc_diagnostics.get("m5_bos"),
+            "m5_choch": smc_diagnostics.get("m5_choch"),
+            "confirmation_checks": smc_diagnostics.get("confirmation_checks"),
+        }, sort_keys=True, separators=(",", ":")),
+    )
+    logging.info(
+        "SIGNAL_GATE_REJECTION_COUNTS evaluated_m5=%s counts=%s",
+        SIGNAL_DIAGNOSTIC_CANDLES,
+        json.dumps(SIGNAL_GATE_REJECTIONS, sort_keys=True, separators=(",", ":")),
+    )
     logging.info(
         "SIGNAL_PROFILE=TEST_FAST_EMA200_ADX18_RSI50_70_BUY_30_50_SELL "
         "risk_sl_usd=10 smc_policy=FULL_H1_M15_M5"
