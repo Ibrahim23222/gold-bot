@@ -27,8 +27,9 @@ async def run_feed():
             output = normalize_tick(data, received_at=received_at)
             print(json.dumps(output), flush=True)
             logging.info(
-                "TICK | time=%s | bid=%.3f | ask=%.3f | mid=%.3f",
-                output["received_at"], output["bid"], output["ask"], output["mid"]
+                "TICK | time=%s | provider_time=%s | bid=%.3f | ask=%.3f | mid=%.3f",
+                output["received_at"], output["timestamp"],
+                output["bid"], output["ask"], output["mid"]
             )
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             logging.error("Invalid gold tick; error_type=%s", type(exc).__name__)
