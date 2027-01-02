@@ -1611,6 +1611,7 @@ def _record_initial_feed_gap(tick_minute):
         "gap_from_utc": expected_minute.isoformat().replace("+00:00", "Z"),
         "gap_to_utc": tick_minute.isoformat().replace("+00:00", "Z"),
     })
+    CANDLES.clear()
     logging.critical(
         "STARTUP MARKET GAP: entry analysis paused for this process; "
         "missing_minutes=%s pending_gap=%s",
@@ -1678,6 +1679,7 @@ async def process_price(data, app):
                 result["missing_minutes"],
                 observation.get("pending_gap"),
             )
+        CANDLES.clear()
         # Continue SL/TP monitoring from the live price, but fail closed on
         # candle-dependent early-exit evidence after a continuity break.
         await check_active_trade(app, price, None)
