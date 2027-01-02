@@ -766,6 +766,19 @@ class BotPersistenceFailureTests(unittest.TestCase):
             )
         self.assertIs(consumed, False)
 
+    def test_scheduled_weekend_closure_does_not_trip_market_gap_guard(self):
+        self._seed_history()
+        bot.CANDLES[-1]["time"] = "2026-12-11T21:59:00Z"
+        tick = self._live_tick("2026-12-13T23:00:10Z")
+        with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
+            with mock.patch.object(bot, "analyze_gold") as analyze:
+                asyncio.run(bot.process_price(tick, None))
+        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(bot.CANDLES, [])
+        self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-13T23:00:00Z")
+        monitor.assert_awaited_once_with(None, 2000.0, bot.CANDLES)
+        analyze.assert_not_called()
+
     def test_startup_history_to_live_gap_discards_stale_baseline(self):
         self._seed_history()
         tick = self._live_tick("2026-12-14T10:03:10Z")
