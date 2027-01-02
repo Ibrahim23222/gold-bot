@@ -30,7 +30,7 @@ from biquote_history import fetch_biquote_ohlc_backfill
 from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
 from m5_entry_gate import select_new_closed_m5_candle
-from market_gap_guard import MarketGapGuard
+from market_gap_guard import MarketGapGuard, is_expected_market_session_gap
 from startup_guard import StartupStateBlocked, require_valid_startup_state, start_hold_enabled
 from smart_early_exit import evaluate_smart_early_exit, should_execute_smart_early_exit
 from legacy_state_importer import inspect_state_file
@@ -1606,10 +1606,24 @@ def _record_initial_feed_gap(tick_minute):
     if missing <= 0:
         return False
 
+    gap_from_utc = expected_minute.isoformat().replace("+00:00", "Z")
+    gap_to_utc = tick_minute.isoformat().replace("+00:00", "Z")
+    if (
+        not MARKET_GAP_GUARD.paused
+        and is_expected_market_session_gap(gap_from_utc, gap_to_utc)
+    ):
+        CANDLES.clear()
+        logging.info(
+            "STARTUP MARKET SESSION GAP: scheduled closure accepted; "
+            "fresh M1 buffer will rebuild after reopen; missing_minutes=%s",
+            missing,
+        )
+        return True
+
     observation = MARKET_GAP_GUARD.observe({
         "missing_minutes": missing,
-        "gap_from_utc": expected_minute.isoformat().replace("+00:00", "Z"),
-        "gap_to_utc": tick_minute.isoformat().replace("+00:00", "Z"),
+        "gap_from_utc": gap_from_utc,
+        "gap_to_utc": gap_to_utc,
     })
     CANDLES.clear()
     logging.critical(
@@ -1663,6 +1677,21 @@ async def process_price(data, app):
         return
 
     if result["missing_minutes"]:
+        if (
+            not MARKET_GAP_GUARD.paused
+            and is_expected_market_session_gap(
+                result.get("gap_from_utc"), result.get("gap_to_utc")
+            )
+        ):
+            CANDLES.clear()
+            logging.info(
+                "MARKET SESSION GAP: scheduled closure accepted; "
+                "fresh M1 buffer will rebuild after reopen; missing_minutes=%s",
+                result["missing_minutes"],
+            )
+            await check_active_trade(app, price, None)
+            return
+
         observation = MARKET_GAP_GUARD.observe(result)
         if observation.get("additional_gap"):
             logging.warning(
