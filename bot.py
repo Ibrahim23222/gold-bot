@@ -1595,7 +1595,7 @@ def _utc_minute_from_text(value):
 
 
 def _record_initial_feed_gap(tick_minute):
-    """Discard stale history when the first live tick is not contiguous."""
+    """Trip the process-lifetime entry pause when startup history is not contiguous."""
     if not CANDLES:
         return False
     last_history_minute = _utc_minute_from_text(CANDLES[-1]["time"])
@@ -1605,13 +1605,17 @@ def _record_initial_feed_gap(tick_minute):
     missing = int((tick_minute - expected_minute).total_seconds() // 60)
     if missing <= 0:
         return False
-    # Never bridge an unknown interval. Keep this live tick as the seed candle.
-    CANDLES.clear()
-    MARKET_GAP_GUARD.reset_after_discarding_history()
+
+    observation = MARKET_GAP_GUARD.observe({
+        "missing_minutes": missing,
+        "gap_from_utc": expected_minute.isoformat().replace("+00:00", "Z"),
+        "gap_to_utc": tick_minute.isoformat().replace("+00:00", "Z"),
+    })
     logging.critical(
-        "STARTUP HISTORY DISCARDED: first live tick is not contiguous; "
-        "missing_minutes=%s; collecting 200 consecutive live candles before analysis",
+        "STARTUP MARKET GAP: entry analysis paused for this process; "
+        "missing_minutes=%s pending_gap=%s",
         missing,
+        observation.get("pending_gap", MARKET_GAP_GUARD.pending_gap),
     )
     return True
 
@@ -1646,54 +1650,46 @@ async def process_price(data, app):
         return
 
     price = float(data["mid"])
-
-    # Valid market ticks continue managing an already-open trade even while
-    # entry analysis is paused because of a continuity gap.
-    await check_active_trade(app, price, CANDLES)
-
     current_candle = MARKET_CANDLE_BUILDER.current_candle
 
     if result["status"] == "started":
         _record_initial_feed_gap(tick_minute)
+        # Price-only protection remains active; stale M1 candles cannot drive
+        # Smart Early Exit while the feed is paused.
+        await check_active_trade(
+            app, price, None if MARKET_GAP_GUARD.paused else CANDLES
+        )
         return
 
     if result["missing_minutes"]:
-        # Rebuild the analysis window from verified provider history instead
-        # of waiting 200 live minutes after every brief feed interruption.
-        discarded = len(CANDLES)
-        try:
-            recovered = await asyncio.to_thread(load_historical_candles)
-            latest_recovered = _utc_minute_from_text(recovered[-1]["time"])
-            expected_latest = tick_minute - timedelta(minutes=1)
-            if latest_recovered != expected_latest:
-                raise RuntimeError(
-                    "BiQuote recovery history does not end at the last closed minute"
-                )
-            CANDLES.clear()
-            CANDLES.extend(recovered)
-            MARKET_GAP_GUARD.reset_after_discarding_history()
+        observation = MARKET_GAP_GUARD.observe(result)
+        if observation.get("additional_gap"):
             logging.warning(
-                "MARKET FEED GAP RECOVERED: loaded %s verified contiguous provider "
-                "candles; missing_minutes=%s; no synthetic candles generated",
-                len(CANDLES),
-                result["missing_minutes"],
+                "MARKET FEED ADDITIONAL GAP while entry analysis remains paused; "
+                "additional_from=%s additional_to=%s original_pending_gap=%s",
+                observation.get("additional_gap_from_utc"),
+                observation.get("additional_gap_to_utc"),
+                observation.get("pending_gap"),
             )
-        except Exception as exc:
-            CANDLES.clear()
-            MARKET_GAP_GUARD.reset_after_discarding_history()
+        elif observation.get("gap_detected"):
             logging.critical(
-                "MARKET FEED GAP: recovery history unavailable or not aligned; "
-                "discarded M1 buffer; waiting for fresh validated MTF candles; discarded=%s; "
-                "missing_minutes=%s; error_type=%s",
-                discarded,
+                "MARKET FEED GAP: entry analysis paused for this process; "
+                "missing_minutes=%s pending_gap=%s",
                 result["missing_minutes"],
-                type(exc).__name__,
+                observation.get("pending_gap"),
             )
+        # Continue SL/TP monitoring from the live price, but fail closed on
+        # candle-dependent early-exit evidence after a continuity break.
+        await check_active_trade(app, price, None)
         return
 
+    # Continue SL/TP monitoring during a pause, but never use the pre-gap
+    # candle buffer for Smart Early Exit or new-entry analysis.
+    await check_active_trade(
+        app, price, None if MARKET_GAP_GUARD.paused else CANDLES
+    )
+
     if MARKET_GAP_GUARD.paused:
-        # Keep validating/monitoring ticks, but never append post-gap candles
-        # or resume signal generation in this process.
         return
 
     closed = result.get("completed_candle")
