@@ -86,6 +86,7 @@ class MarketGapGuard:
                     "paused": True,
                     "gap_detected": False,
                     "already_pending": True,
+                    "additional_gap": False,
                     "pending_gap": pending,
                 }
             # Preserve the first unresolved interval. Record later gaps as
