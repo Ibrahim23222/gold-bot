@@ -1,6 +1,23 @@
 import unittest
 
-from market_gap_guard import MarketGapGuard
+from market_gap_guard import MarketGapGuard, is_expected_market_session_gap
+
+
+class MarketSessionGapTests(unittest.TestCase):
+    def test_daily_scheduled_maintenance_gap_is_allowed(self):
+        self.assertTrue(is_expected_market_session_gap(
+            "2026-12-15T21:00:00Z", "2026-12-15T22:00:00Z"
+        ))
+
+    def test_weekend_market_closure_is_allowed(self):
+        self.assertTrue(is_expected_market_session_gap(
+            "2026-12-11T22:00:00Z", "2026-12-13T23:00:00Z"
+        ))
+
+    def test_unexpected_weekday_outage_is_not_allowed(self):
+        self.assertFalse(is_expected_market_session_gap(
+            "2026-12-15T12:01:00Z", "2026-12-15T12:05:00Z"
+        ))
 
 
 class MarketGapGuardTests(unittest.TestCase):
