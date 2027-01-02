@@ -773,26 +773,39 @@ class BotPersistenceFailureTests(unittest.TestCase):
             with mock.patch.object(bot, "analyze_gold") as analyze:
                 asyncio.run(bot.process_price(tick, None))
         self.assertEqual(bot.CANDLES, [])
-        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(
+            bot.MARKET_GAP_GUARD.pending_gap["gap_from_utc"],
+            "2026-12-14T10:01:00+00:00",
+        )
         self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:03:00Z")
-        monitor.assert_awaited_once_with(None, 2000.0, bot.CANDLES)
+        monitor.assert_awaited_once_with(None, 2000.0, None)
         analyze.assert_not_called()
 
-    def test_reconnect_gap_discards_pre_gap_candles_and_restarts_live_window(self):
+    def test_reconnect_gap_pauses_entries_until_controlled_restart(self):
         self._seed_history()
         first = self._live_tick("2026-12-14T10:01:10Z")
         gap_tick = self._live_tick("2026-12-14T10:04:10Z", mid=2002.0)
         next_tick = self._live_tick("2026-12-14T10:05:10Z", mid=2003.0)
+        second_gap = self._live_tick("2026-12-14T10:08:10Z", mid=2004.0)
         with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
             with mock.patch.object(bot, "analyze_gold") as analyze:
                 asyncio.run(bot.process_price(first, None))
                 asyncio.run(bot.process_price(gap_tick, None))
                 asyncio.run(bot.process_price(next_tick, None))
-        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
-        self.assertEqual(len(bot.CANDLES), 1)
-        self.assertEqual(bot.CANDLES[0]["time"], "2026-12-14T10:04:00Z")
-        self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:05:00Z")
-        self.assertEqual(monitor.await_count, 3)
+                asyncio.run(bot.process_price(second_gap, None))
+        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
+        self.assertEqual(bot.MARKET_GAP_GUARD.pending_gap["gap_from_utc"],
+                         "2026-12-14T10:02:00+00:00")
+        self.assertEqual(bot.MARKET_GAP_GUARD.pending_gap["gap_to_utc"],
+                         "2026-12-14T10:04:00+00:00")
+        self.assertEqual(bot.CANDLES, [])
+        self.assertEqual(bot.current_candle["open_time_utc"], "2026-12-14T10:08:00Z")
+        self.assertEqual(monitor.await_count, 4)
+        self.assertEqual(monitor.await_args_list[0].args[2], bot.CANDLES)
+        self.assertIsNone(monitor.await_args_list[1].args[2])
+        self.assertIsNone(monitor.await_args_list[2].args[2])
+        self.assertIsNone(monitor.await_args_list[3].args[2])
         analyze.assert_not_called()
 
     def test_active_trade_monitoring_continues_while_history_is_discarded(self):
@@ -806,9 +819,9 @@ class BotPersistenceFailureTests(unittest.TestCase):
         with mock.patch.object(bot, "check_active_trade", new=mock.AsyncMock()) as monitor:
             with mock.patch.object(bot, "analyze_gold") as analyze:
                 asyncio.run(bot.process_price(tick, None))
-        monitor.assert_awaited_once_with(None, 2000.0, bot.CANDLES)
+        monitor.assert_awaited_once_with(None, 2000.0, None)
         analyze.assert_not_called()
-        self.assertFalse(bot.MARKET_GAP_GUARD.paused)
+        self.assertTrue(bot.MARKET_GAP_GUARD.paused)
         self.assertEqual(bot.CANDLES, [])
 
     def test_out_of_order_tick_is_ignored_before_trade_monitoring(self):
