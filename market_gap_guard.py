@@ -79,10 +79,28 @@ class MarketGapGuard:
         expected = int((end - start).total_seconds() // 60)
         if start >= end or expected != missing:
             raise ValueError("Gap boundaries do not match missing_minutes")
-        if self.paused and (start != self._gap_from or end != self._gap_to):
-            raise RuntimeError("A different unresolved market gap already exists")
+        if self.paused:
+            pending = self.pending_gap
+            if start == self._gap_from and end == self._gap_to:
+                return {
+                    "paused": True,
+                    "gap_detected": False,
+                    "already_pending": True,
+                    "pending_gap": pending,
+                }
+            # Preserve the first unresolved interval. Record later gaps as
+            # diagnostics only so another disconnect cannot clear or replace
+            # the original pause state.
+            return {
+                "paused": True,
+                "gap_detected": False,
+                "additional_gap": True,
+                "additional_gap_from_utc": start.isoformat(),
+                "additional_gap_to_utc": end.isoformat(),
+                "pending_gap": pending,
+            }
         self._gap_from, self._gap_to = start, end
-        return {"paused": True, "gap_detected": True, **self.pending_gap}
+        return {"paused": True, "gap_detected": True, "pending_gap": self.pending_gap}
 
     def validate_backfill(self, candles: list[dict]) -> dict:
         if not self.paused:
