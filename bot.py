@@ -26,7 +26,6 @@ import bot_performance_bridge
 import trade_ledger
 import report_scheduler
 from analysis_engine import analyze_gold
-from biquote_history import fetch_biquote_ohlc_backfill
 from biquote_timeframes import fetch_smc_ict_timeframes
 from market_candles import MinuteCandleBuilder
 from m5_entry_gate import select_new_closed_m5_candle
@@ -592,9 +591,8 @@ def load_historical_candles():
             "required_closed_candles=200"
         )
 
-    # Repair only exact gaps using real, explicitly closed provider candles.
-    # The adapter rejects incomplete, duplicate, open, malformed, or oversized
-    # responses; no synthetic candle is ever created.
+    # Historical/live source provenance has not been independently verified.
+    # Never auto-fill a missing M1 bar from the mixed-source OHLC endpoint.
     initial_times = [
         datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
         for candle in historical
@@ -602,7 +600,7 @@ def load_historical_candles():
     if len(initial_times) != len(set(initial_times)):
         raise RuntimeError(
             "BiQuote historical candles contain duplicate timestamps; "
-            "automatic gap backfill is not safe"
+            "automatic backfill is disabled"
         )
 
     gap_ranges = [
@@ -610,33 +608,16 @@ def load_historical_candles():
         for previous, current in zip(initial_times, initial_times[1:])
         if current - previous > timedelta(minutes=1)
     ]
-    backfilled_count = 0
-    for gap_start, gap_end in gap_ranges:
-        try:
-            backfill = fetch_biquote_ohlc_backfill(
-                gap_from_utc=gap_start.isoformat(),
-                gap_to_utc=gap_end.isoformat(),
-                symbol="XAUUSD",
-                timeout=20,
-            )
-        except Exception as exc:
-            raise RuntimeError(
-                "BiQuote historical gap backfill failed; incomplete history rejected"
-            ) from exc
-
-        historical.extend({
-            "time": candle["open_time_utc"],
-            "open": candle["open"],
-            "high": candle["high"],
-            "low": candle["low"],
-            "close": candle["close"],
-        } for candle in backfill)
-        backfilled_count += len(backfill)
+    if gap_ranges:
+        raise RuntimeError(
+            "BiQuote historical candles contain missing minutes; "
+            "automatic backfill is disabled pending source provenance validation"
+        )
 
     historical.sort(key=lambda candle: candle["time"])
     historical = historical[-200:]
 
-    # Re-validate the final exact 200-bar window after any backfill.
+    # Re-validate the exact 200-bar window; no gap repair is performed.
     parsed_times = [
         datetime.fromisoformat(candle["time"].replace("Z", "+00:00"))
         for candle in historical
@@ -673,19 +654,13 @@ def load_historical_candles():
         raise RuntimeError(
             "BiQuote historical candles are not unique and contiguous; "
             f"received_bars={len(bars)} closed_candles={closed_candle_count} "
-            f"selected_candles={len(historical)} backfilled_candles={backfilled_count} "
+            f"selected_candles={len(historical)} "
             f"duplicate_timestamps={duplicate_count} "
             f"duplicate_samples={duplicate_samples} "
             f"gap_intervals={gap_count} "
             f"other_irregular_intervals={irregular_count} "
             f"gap_samples={gap_samples} "
             f"irregular_samples={irregular_samples}"
-        )
-
-    if backfilled_count:
-        logging.info(
-            "BiQuote historical gaps repaired with %s verified provider candles.",
-            backfilled_count,
         )
 
     return historical
