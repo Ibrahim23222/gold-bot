@@ -26,6 +26,31 @@ def _minute(value: Any, field: str) -> datetime:
     return utc
 
 
+def is_expected_market_session_gap(gap_from_utc: Any, gap_to_utc: Any) -> bool:
+    """Identify the scheduled daily/weekly closures used by MTF validation."""
+    start = _minute(gap_from_utc, "gap_from_utc")
+    end = _minute(gap_to_utc, "gap_to_utc")
+    if start >= end:
+        raise ValueError("market gap interval must be positive")
+
+    previous = start - timedelta(minutes=1)
+    delta = end - previous
+    if (
+        delta > timedelta(hours=2)
+        and previous.weekday() in (3, 4)
+        and previous.hour >= 18
+        and end.weekday() in (5, 6, 0)
+    ):
+        return True
+    if delta <= timedelta(hours=2):
+        cursor = previous.replace(minute=0, second=0, microsecond=0)
+        while cursor <= end:
+            if cursor.hour in (21, 22):
+                return True
+            cursor += timedelta(hours=1)
+    return False
+
+
 def _price(value: Any, field: str) -> float:
     if isinstance(value, bool):
         raise ValueError(f"{field} must be positive and finite")
