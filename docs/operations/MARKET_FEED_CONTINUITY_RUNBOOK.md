@@ -10,9 +10,14 @@ The live signal path now uses the BiQuote provider timestamp to build UTC M1 can
 - Stale ticks at or before the latest closed historical candle are ignored.
 - Out-of-order provider ticks are ignored and cannot update trade monitoring or candle state.
 - A valid tick continues monitoring an already-open trade, including while entry analysis is paused.
-- A missing minute between live provider timestamps, or between the last historical candle and the first live tick, trips the market gap guard.
-- Once tripped, entry analysis and signal publication remain paused for the lifetime of that bot process.
+- A missing minute between live provider timestamps, or between the last historical candle and the first live tick, is checked against the configured scheduled daily/weekly XAUUSD closures.
+- Expected daily/weekly session closures clear the M1 continuity buffer without tripping the outage guard; fresh M1 candles rebuild after reopening.
+- Any other unresolved gap trips the market gap guard. Once tripped, entry analysis and signal publication remain paused for the lifetime of that bot process.
 - No synthetic candles are created and no post-gap live candles are appended to the analysis window while paused.
+
+## Scheduled market closures
+
+The M1 live-feed continuity guard shares the daily/weekly scheduled-closure window used by the H1/M15/M5 validator. These expected closures are not treated as provider outages. The old M1 buffer is cleared at the boundary, and candle-dependent Smart Early Exit waits for enough new live M1 candles. An unexpected weekday gap still causes a process-lifetime entry pause.
 
 ## Recovery rule
 
