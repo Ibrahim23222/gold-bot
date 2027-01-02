@@ -527,40 +527,17 @@ class BotPersistenceFailureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "align to a UTC minute"):
                 bot.load_historical_candles()
 
-    def test_historical_loader_backfills_missing_minute_with_verified_provider_bar(self):
-        bars = self._valid_history_bars()
-        missing = bars.pop(100)
-        extra = self._valid_history_bars()[-1].copy()
-        extra["openTime"] = "2026-12-14T13:20:00Z"
-        bars.append(extra)
-        backfill = [{
-            "open_time_utc": missing["openTime"],
-            "open": missing["open"], "high": missing["high"],
-            "low": missing["low"], "close": missing["close"],
-        }]
-        with self._mock_biquote_history(bars):
-            with mock.patch.object(bot, "fetch_biquote_ohlc_backfill", return_value=backfill) as fetch:
-                candles = bot.load_historical_candles()
-        self.assertEqual(len(candles), 200)
-        self.assertEqual(
-            datetime.fromisoformat(candles[-1]["time"]) - datetime.fromisoformat(candles[0]["time"]),
-            timedelta(minutes=199),
-        )
-        fetch.assert_called_once()
-
-    def test_historical_loader_rejects_gap_when_backfill_is_unavailable(self):
+    def test_historical_loader_rejects_missing_minute_without_automatic_backfill(self):
         bars = self._valid_history_bars()
         bars.pop(100)
         extra = self._valid_history_bars()[-1].copy()
         extra["openTime"] = "2026-12-14T13:20:00Z"
         bars.append(extra)
         with self._mock_biquote_history(bars):
-            with mock.patch.object(
-                bot, "fetch_biquote_ohlc_backfill",
-                side_effect=RuntimeError("provider backfill unavailable"),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "gap backfill failed"):
+            with mock.patch("biquote_history.urlopen") as backfill_fetch:
+                with self.assertRaisesRegex(RuntimeError, "automatic backfill is disabled"):
                     bot.load_historical_candles()
+        backfill_fetch.assert_not_called()
 
     def test_history_failure_falls_back_to_empty_live_collection(self):
         with mock.patch.object(
