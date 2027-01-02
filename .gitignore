@@ -1,0 +1,29 @@
+# Environment secrets and private credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Local databases and backups
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+gold_ai_admin.sqlite3*
+gold_ai_state.json
+gold_ai_state.json.*
+*.persistence_failed
+
+# Local logs and temporary files
+*.log
+*.tmp
