@@ -992,3 +992,36 @@ class PublicResultForwardingTests(BotPersistenceFailureTests):
         analyze.assert_called_once()
         publish.assert_awaited_once()
         self.assertEqual(publish.await_args.args[2], "2026-12-14T10:00:00Z")
+
+class SignalProfileIsolationTests(unittest.TestCase):
+    def test_test_mode_uses_experimental_frequency_profile(self):
+        candles = [{"close": 2000.0}]
+        mtf = {"M5": candles, "M15": [], "H1": []}
+        expected = {
+            "adx_minimum": 18,
+            "rsi_buy_range": (50, 70),
+            "rsi_sell_range": (30, 50),
+            "ema_alignment_mode": "FAST_WITH_200",
+        }
+        with mock.patch.object(bot, "CHANNEL_MODE", "test"):
+            with mock.patch.object(bot, "analyze_gold", return_value={"signal": "WAIT"}) as engine:
+                result = bot.analyze_live_entry(candles, mtf)
+        self.assertEqual(result["signal"], "WAIT")
+        engine.assert_called_once_with(candles, mtf_candles=mtf, **expected)
+
+    def test_production_mode_uses_strict_engine_defaults_without_overrides(self):
+        candles = [{"close": 2000.0}]
+        mtf = {"M5": candles, "M15": [], "H1": []}
+        with mock.patch.object(bot, "CHANNEL_MODE", "production"):
+            with mock.patch.object(bot, "analyze_gold", return_value={"signal": "WAIT"}) as engine:
+                result = bot.analyze_live_entry(candles, mtf)
+        self.assertEqual(result["signal"], "WAIT")
+        engine.assert_called_once_with(candles, mtf_candles=mtf)
+
+    def test_unknown_mode_refuses_to_select_a_signal_profile(self):
+        with mock.patch.object(bot, "CHANNEL_MODE", "unknown"):
+            with mock.patch.object(bot, "analyze_gold") as engine:
+                with self.assertRaisesRegex(RuntimeError, "Unknown channel mode"):
+                    bot.analyze_live_entry([], {})
+        engine.assert_not_called()
+
