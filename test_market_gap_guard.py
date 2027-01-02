@@ -71,13 +71,32 @@ class MarketGapGuardTests(unittest.TestCase):
                 "gap_to_utc": "2026-12-14T10:03:00Z",
             })
 
-    def test_new_gap_cannot_overwrite_unresolved_gap(self):
-        with self.assertRaises(RuntimeError):
-            self.guard.observe({
-                "missing_minutes": 1,
-                "gap_from_utc": "2026-12-14T10:04:00Z",
-                "gap_to_utc": "2026-12-14T10:05:00Z",
-            })
+    def test_new_gap_is_logged_without_overwriting_unresolved_gap(self):
+        observed = self.guard.observe({
+            "missing_minutes": 1,
+            "gap_from_utc": "2026-12-14T10:04:00Z",
+            "gap_to_utc": "2026-12-14T10:05:00Z",
+        })
+        self.assertTrue(observed["paused"])
+        self.assertTrue(observed["additional_gap"])
+        self.assertEqual(
+            observed["pending_gap"]["gap_from_utc"],
+            "2026-12-14T10:01:00+00:00",
+        )
+        self.assertEqual(
+            self.guard.pending_gap["gap_to_utc"],
+            "2026-12-14T10:03:00+00:00",
+        )
+
+    def test_reobserving_same_gap_is_idempotent(self):
+        observed = self.guard.observe({
+            "missing_minutes": 2,
+            "gap_from_utc": "2026-12-14T10:01:00Z",
+            "gap_to_utc": "2026-12-14T10:03:00Z",
+        })
+        self.assertTrue(observed["paused"])
+        self.assertTrue(observed["already_pending"])
+        self.assertFalse(observed["additional_gap"])
 
 
 if __name__ == "__main__":
